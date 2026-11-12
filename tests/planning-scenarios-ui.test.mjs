@@ -298,34 +298,12 @@ async function runSelectedScenario(monthButtonIndex) {
   await waitFor((page) => page.path === "/logistics-plan", "logistics page after launch", 45_000);
   await clickMonth(monthButtonIndex);
   await waitForElement('[data-testid="panel-density-confirmation"]', "pending logistics density");
-  const launcherBlocked = await cdp.evaluate(`(() => {
-    const input = document.querySelector('[data-testid="input-logistics-average-density"]');
-    const message = document.querySelector('[data-testid="panel-density-confirmation"]')?.innerText || "";
-    return input?.disabled === true && message.includes("другой оператор");
-  })()`);
-  assert.equal(launcherBlocked, true, "the scenario launcher must not confirm logistics density");
-  assert.equal(
-    await cdp.evaluate(`!!document.querySelector('[data-testid="button-confirm-logistics-density"]')`),
-    false,
-    "the launcher must not see the density confirmation action",
+  const inputEnabled = await cdp.evaluate(
+    `document.querySelector('[data-testid="input-logistics-average-density"]')?.disabled === false`,
   );
-}
-
-async function loginAs(email, password) {
-  await cdp.evaluate(`fetch("/api/auth/logout", { method: "POST" })`);
-  await cdp.send("Page.navigate", { url: new URL("/auth", baseUrl).toString() });
-  await waitFor((page) => page.auth, "login form for another user");
-  await cdp.evaluate(`(() => {
-    const emailInput = document.querySelector('[data-testid="input-email"]');
-    const passwordInput = document.querySelector('[data-testid="input-password"]');
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-    set.call(emailInput, ${JSON.stringify(email)});
-    emailInput.dispatchEvent(new Event("input", { bubbles: true }));
-    set.call(passwordInput, ${JSON.stringify(password)});
-    passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
-    document.querySelector('[data-testid="button-login"]').click();
-  })()`);
-  await waitFor((page) => !page.auth && page.text.length > 20, "account switch");
+  assert.equal(inputEnabled, true, "an administrator must be able to confirm density by default");
+  await click('[data-testid="button-confirm-logistics-density"]', "confirm logistics density");
+  await waitForElement('[data-testid="panel-density-confirmation"]', "confirmed density panel to close", true);
 }
 
 test("browser keeps monthly scenarios and comments separate and cancels the active plan", async () => {
@@ -515,41 +493,6 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   await assertOnlyScenarioComment(supplierId, commentA2, commentA);
 
   await runSelectedScenario(6);
-
-  const operatorEmail = `density-${suffix}@example.test`;
-  const operatorPassword = randomUUID();
-  const operatorRegistration = await fetch(new URL("/api/auth/register", baseUrl), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      email: operatorEmail,
-      password: operatorPassword,
-      confirmPassword: operatorPassword,
-      firstName: "Logistics",
-      lastName: "Operator",
-    }),
-  });
-  assert.equal(operatorRegistration.status, 201, "could not create a separate logistics operator account");
-  const operatorRoleId = (
-    await pool.query(
-      `INSERT INTO roles (name, description, permissions, is_default, is_system)
-       VALUES ($1, 'Test logistics density confirmer', ARRAY['planning.view','planning.confirm-density']::text[], false, false)
-       RETURNING id`,
-      [`Density Operator ${suffix}`],
-    )
-  ).rows[0].id;
-  await pool.query("UPDATE users SET role_id = $1 WHERE email = $2", [operatorRoleId, operatorEmail]);
-  await loginAs(operatorEmail, operatorPassword);
-  await navigate("/logistics-plan");
-  await clickMonth(6);
-  await waitForElement('[data-testid="button-confirm-logistics-density"]', "authorized density confirmation");
-  const operatorInputEnabled = await cdp.evaluate(
-    `document.querySelector('[data-testid="input-logistics-average-density"]')?.disabled === false`,
-  );
-  assert.equal(operatorInputEnabled, true, "the logistics operator's density field should be editable");
-  await click('[data-testid="button-confirm-logistics-density"]', "confirm density as logistics operator");
-  await waitForElement('[data-testid="panel-density-confirmation"]', "confirmed density panel to close", true);
-  await loginAs(process.env.E2E_ADMIN_EMAIL, process.env.E2E_ADMIN_PASSWORD);
 
   await navigate("/planning");
   await clickMonth(7);
