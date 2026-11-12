@@ -48,6 +48,7 @@ export default function PlanningPage() {
   const [scenarioId, setScenarioId] = useState<string | null>(null);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const scenarioInitializedForRef = useRef<string | null>(null);
+  const restoredSyncRef = useRef<{ periodFrom: string; syncId: string | null } | null>(null);
   const { toast } = useToast();
   const [, navigate] = useLocation();
   const qc = useQueryClient();
@@ -60,17 +61,26 @@ export default function PlanningPage() {
   };
 
   // Check if this month+scenario is already synced
-  const syncStatusKey = ["/api/logistics-plan/sync/status", periodFrom, periodTo, scenarioId];
+  const syncStatusKey = ["/api/logistics-plan/sync/status", periodFrom, periodTo];
   const { data: syncStatus } = useQuery<{ isActive: boolean; sync: any | null; latestSync: any | null }>({
     queryKey: syncStatusKey,
     queryFn: () => {
       const params = new URLSearchParams({ periodFrom, periodTo });
-      if (scenarioId) params.set("scenarioId", scenarioId);
       return apiRequest("GET", `/api/logistics-plan/sync/status?${params}`).then((r) => r.json());
     },
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
   });
   useEffect(() => {
-    if (!syncStatus || scenarioInitializedForRef.current === periodFrom) return;
+    if (!syncStatus) return;
+    const latestMonthSync = syncStatus.sync || syncStatus.latestSync;
+    const syncId = latestMonthSync?.id ?? null;
+    const hasNewSyncState =
+      restoredSyncRef.current?.periodFrom !== periodFrom ||
+      restoredSyncRef.current?.syncId !== syncId;
+    if (scenarioInitializedForRef.current === periodFrom && !hasNewSyncState) return;
+
     const savedScenario = localStorage.getItem(`planning-scenario:${periodFrom}`);
     const restoredScenario = syncStatus.sync
       ? syncStatus.sync.scenarioId || null
@@ -82,6 +92,7 @@ export default function PlanningPage() {
       localStorage.setItem(`planning-scenario:${periodFrom}`, restoredScenario || "");
     }
     scenarioInitializedForRef.current = periodFrom;
+    restoredSyncRef.current = { periodFrom, syncId };
   }, [periodFrom, syncStatus]);
 
   const handleScenarioChange = (nextScenarioId: string | null) => {
@@ -94,7 +105,8 @@ export default function PlanningPage() {
     queryFn: () => apiRequest("GET", `/api/planning/scenarios?periodFrom=${periodFrom}&periodTo=${periodTo}`).then((r) => r.json()),
   });
 
-  const isAlreadySynced = syncStatus?.isActive === true;
+  const isAlreadySynced = !!syncStatus?.sync &&
+    (syncStatus.sync.scenarioId || null) === (scenarioId || null);
   const syncedAt = syncStatus?.sync?.updatedAt || syncStatus?.sync?.createdAt;
   const activeScenarioName = syncStatus?.sync?.scenarioId
     ? monthScenarios.find((s) => s.id === syncStatus.sync.scenarioId)?.name || "Сценарий"

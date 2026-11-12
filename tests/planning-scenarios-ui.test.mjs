@@ -160,6 +160,17 @@ async function setInput(selector, value) {
   assert.equal(result, true, `Could not fill ${selector}`);
 }
 
+async function setSelect(selector, value) {
+  const result = await cdp.evaluate(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    if (!(element instanceof HTMLSelectElement)) return false;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(element, ${JSON.stringify(value)});
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+  assert.equal(result, true, `Could not select ${selector}`);
+}
+
 function monthTitle(periodFrom) {
   const [year, month] = periodFrom.split("-").map(Number);
   const names = [
@@ -171,8 +182,24 @@ function monthTitle(periodFrom) {
 
 async function selectCustomMonth(prefix, yearMonth) {
   await click(`[data-testid="button-${prefix}-custom-month"]`, `open ${prefix} custom month picker`);
-  await waitForElement(`[data-testid="input-${prefix}-custom-month"]`, `${prefix} month and year input`);
-  await setInput(`[data-testid="input-${prefix}-custom-month"]`, yearMonth);
+  const [year, month] = yearMonth.split("-");
+  const calendar = `[data-testid="calendar-${prefix}-custom-month"]`;
+  await waitForElement(calendar, `${prefix} month and year calendar`);
+  await setSelect(`${calendar} .month-period-dropdown-year select`, year);
+  await setSelect(`${calendar} .month-period-dropdown-month select`, String(Number(month) - 1));
+  await waitFor(
+    (page) => page.text.includes(monthTitle(`${yearMonth}-01`)),
+    `${prefix} calendar caption for ${monthTitle(`${yearMonth}-01`)}`,
+  );
+  const selectedDay = await cdp.evaluate(`(() => {
+    const calendar = document.querySelector(${JSON.stringify(calendar)});
+    const day = [...(calendar?.querySelectorAll("button") || [])]
+      .find((button) => button.innerText.trim() === "1");
+    if (!day) return false;
+    day.click();
+    return true;
+  })()`);
+  assert.equal(selectedDay, true, `Could not select the first day of ${yearMonth}`);
   await waitFor(
     (page) => page.text.includes(`Выбран: ${monthTitle(`${yearMonth}-01`)}`),
     `${prefix} custom month selection`,
@@ -554,6 +581,14 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     scenarioB,
     `the latest month sync did not activate scenario B: ${JSON.stringify(activeLogistics)}`,
   );
+  const priorMonthStatus = await cdp.evaluate(`fetch(
+    "/api/logistics-plan/sync/status?periodFrom=${monthA.from}&periodTo=${monthA.to}"
+  ).then((response) => response.json())`);
+  assert.equal(
+    priorMonthStatus.sync?.scenarioId,
+    scenarioA2,
+    `launching scenario B retired the prior month's active scenario: ${JSON.stringify(priorMonthStatus)}`,
+  );
   await selectCustomMonth("logistics", monthB.from.slice(0, 7));
   await waitFor(
     (page) => page.text.includes(`В логистике актуален сценарий «${scenarioBName}»`),
@@ -565,6 +600,13 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   );
 
   await navigate("/planning");
+  await selectCustomMonth("planning", monthA.from.slice(0, 7));
+  await waitFor(
+    async () => await cdp.evaluate(
+      `document.querySelector('[data-testid="button-scenario-selector"]')?.innerText.includes(${JSON.stringify(scenarioA2Name)}) || false`,
+    ),
+    "the active prior-month scenario restored in planning",
+  );
   await selectCustomMonth("planning", monthB.from.slice(0, 7));
   await waitFor(
     (page) => page.text.includes(scenarioBName),
@@ -597,5 +639,13 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   assert.ok(
     (await cdp.evaluate("document.querySelector('main')?.innerText || ''")).includes("Ежемесячный план ещё не запущен"),
     "the logistics plan was not empty after cancellation",
+  );
+  const priorMonthAfterCancel = await cdp.evaluate(`fetch(
+    "/api/logistics-plan/sync/status?periodFrom=${monthA.from}&periodTo=${monthA.to}"
+  ).then((response) => response.json())`);
+  assert.equal(
+    priorMonthAfterCancel.sync?.scenarioId,
+    scenarioA2,
+    `cancelling scenario B affected the prior month's active scenario: ${JSON.stringify(priorMonthAfterCancel)}`,
   );
 });

@@ -3,7 +3,7 @@ import { addMonths, endOfMonth, format, startOfMonth } from "date-fns";
 import { ru } from "date-fns/locale";
 import { CalendarDays } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 interface MonthPeriodSelectorProps {
@@ -18,10 +18,10 @@ export function MonthPeriodSelector({
   testIdPrefix,
 }: MonthPeriodSelectorProps) {
   const [open, setOpen] = useState(false);
-  const [monthValue, setMonthValue] = useState(format(selectedMonth, "yyyy-MM"));
+  const [displayMonth, setDisplayMonth] = useState(startOfMonth(selectedMonth));
 
   useEffect(() => {
-    setMonthValue(format(selectedMonth, "yyyy-MM"));
+    setDisplayMonth(startOfMonth(selectedMonth));
   }, [selectedMonth]);
 
   const quickMonths = Array.from({ length: 13 }, (_, index) => {
@@ -33,15 +33,10 @@ export function MonthPeriodSelector({
     };
   });
 
-  const selectMonth = (month: string) => {
-    const match = /^(\d{4})-(\d{2})$/.exec(month);
-    if (!match) return;
-    const year = Number(match[1]);
-    const monthNumber = Number(match[2]);
-    if (monthNumber < 1 || monthNumber > 12) return;
-
-    const date = new Date(year, monthNumber - 1, 1);
-    onSelect(startOfMonth(date), endOfMonth(date));
+  const selectMonth = (date?: Date) => {
+    if (!date) return;
+    const from = startOfMonth(date);
+    onSelect(from, endOfMonth(from));
     setOpen(false);
   };
 
@@ -73,26 +68,39 @@ export function MonthPeriodSelector({
             Другой месяц
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-64 space-y-3">
-          <label
-            htmlFor={`${testIdPrefix}-month-input`}
-            className="text-sm font-medium"
-          >
-            Выберите месяц и год
-          </label>
-          <Input
-            id={`${testIdPrefix}-month-input`}
-            type="month"
-            value={monthValue}
-            onChange={(event) => {
-              setMonthValue(event.target.value);
-              selectMonth(event.target.value);
-            }}
-            data-testid={`input-${testIdPrefix}-custom-month`}
-          />
-          <p className="text-xs text-muted-foreground">
-            Сейчас выбран: {format(selectedMonth, "LLLL yyyy", { locale: ru })}
-          </p>
+        <PopoverContent
+          align="end"
+          className="w-auto p-0"
+          data-testid={`popover-${testIdPrefix}-custom-month`}
+        >
+          <div className="border-b px-4 py-3">
+            <p className="text-sm font-medium">Выберите месяц и год</p>
+            <p className="text-xs text-muted-foreground">
+              Сейчас выбран: {format(selectedMonth, "LLLL yyyy", { locale: ru })}
+            </p>
+          </div>
+          <div data-testid={`calendar-${testIdPrefix}-custom-month`}>
+            <Calendar
+              mode="single"
+              locale={ru}
+              selected={selectedMonth}
+              month={displayMonth}
+              onMonthChange={setDisplayMonth}
+              onSelect={selectMonth}
+              captionLayout="dropdown-buttons"
+              fromYear={1900}
+              toYear={2100}
+              showOutsideDays={false}
+              className="p-3"
+              classNames={{
+                caption_dropdowns: "flex items-center justify-center gap-2",
+                dropdown_month: "month-period-dropdown-month relative inline-flex h-8 items-center rounded-md border border-input bg-background px-2 shadow-sm",
+                dropdown_year: "month-period-dropdown-year relative inline-flex h-8 items-center rounded-md border border-input bg-background px-2 shadow-sm",
+                dropdown: "absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0",
+                dropdown_icon: "ml-1 h-3 w-3",
+              }}
+            />
+          </div>
         </PopoverContent>
       </Popover>
       <span

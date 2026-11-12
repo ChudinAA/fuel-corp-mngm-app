@@ -289,8 +289,12 @@ export class LogisticsPlanStorage implements ILogisticsPlanStorage {
 
   async getActiveSyncs(periodFrom?: string, periodTo?: string): Promise<LogisticsMonthlySync[]> {
     const conditions = [eq(logisticsMonthlySyncs.status, "active")];
-    if (periodFrom) conditions.push(gte(logisticsMonthlySyncs.periodTo, periodFrom));
-    if (periodTo) conditions.push(lte(logisticsMonthlySyncs.periodFrom, periodTo));
+    if (periodFrom) {
+      conditions.push(sql`date_trunc('month', ${logisticsMonthlySyncs.periodFrom}) = date_trunc('month', ${periodFrom}::timestamp)`);
+    }
+    if (periodTo) {
+      conditions.push(sql`date_trunc('month', ${logisticsMonthlySyncs.periodTo}) = date_trunc('month', ${periodTo}::timestamp)`);
+    }
     return db
       .select()
       .from(logisticsMonthlySyncs)

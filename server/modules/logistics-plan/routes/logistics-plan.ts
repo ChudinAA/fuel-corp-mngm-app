@@ -594,7 +594,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
 
         const entries = await db.select().from(planEntries).where(and(...conditions));
 
-        // Only one logistics scenario can be active at a time.
+        // A month has one active scenario; launching another month must not retire this one.
         const existingSync = await storage.logisticsPlan.getSyncByPeriodAndScenario(
           periodFrom,
           periodTo,
@@ -609,6 +609,8 @@ export function registerLogisticsPlanRoutes(app: Express) {
             .set({ status: "outdated", updatedAt: sql`NOW()` })
             .where(and(
               eq(logisticsMonthlySyncs.status, "active"),
+              sql`date_trunc('month', ${logisticsMonthlySyncs.periodFrom}) = date_trunc('month', ${periodFrom}::timestamp)`,
+              sql`date_trunc('month', ${logisticsMonthlySyncs.periodTo}) = date_trunc('month', ${periodTo}::timestamp)`,
               sql`${logisticsMonthlySyncs.id} <> ${existingSync.id}`,
             ));
           // Re-sync: update snapshot
@@ -640,9 +642,13 @@ export function registerLogisticsPlanRoutes(app: Express) {
           await db
             .update(logisticsMonthlySyncs)
             .set({ status: "outdated", updatedAt: sql`NOW()` })
-            .where(eq(logisticsMonthlySyncs.status, "active"));
+            .where(and(
+              eq(logisticsMonthlySyncs.status, "active"),
+              sql`date_trunc('month', ${logisticsMonthlySyncs.periodFrom}) = date_trunc('month', ${periodFrom}::timestamp)`,
+              sql`date_trunc('month', ${logisticsMonthlySyncs.periodTo}) = date_trunc('month', ${periodTo}::timestamp)`,
+            ));
 
-          // First sync for this scenario. Other active scenarios are superseded.
+          // First sync for this scenario. Only the previously active scenario in this month is superseded.
           sync = await storage.logisticsPlan.createSync({
             scenarioId: scenarioId || null,
             periodFrom,

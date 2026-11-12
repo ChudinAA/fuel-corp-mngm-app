@@ -1472,6 +1472,9 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
         `/api/logistics-plan/calendar?periodFrom=${periodFrom}&periodTo=${periodTo}`,
       ).then((r) => r.json()),
     refetchInterval: 30_000,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
   });
 
   // Show toast when new unread notifications arrive (plan updated externally)
@@ -1494,6 +1497,9 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
         "GET",
         `/api/logistics-plan/sync?periodFrom=${periodFrom}&periodTo=${periodTo}`,
       ).then((r) => r.json()),
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
   });
   const activeSync = syncData?.latest;
   const canConfirmDensity = hasPermission("planning", "confirm-density");
