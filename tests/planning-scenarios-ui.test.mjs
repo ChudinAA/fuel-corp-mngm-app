@@ -114,6 +114,18 @@ async function openScenarioSelector() {
   await waitForElement('[data-testid="scenario-option-default"]', "open scenario selector");
 }
 
+async function openSelect(selector, description) {
+  const focused = await cdp.evaluate(`(() => {
+    const trigger = document.querySelector(${JSON.stringify(selector)});
+    if (!trigger) return false;
+    trigger.focus();
+    return document.activeElement === trigger;
+  })()`);
+  assert.equal(focused, true, `Could not focus ${description}`);
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter" });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter" });
+}
+
 async function selectScenario(scenarioId, scenarioName) {
   await openScenarioSelector();
   const option = `[data-testid="scenario-option-${scenarioId}"]`;
@@ -160,17 +172,6 @@ async function setInput(selector, value) {
   assert.equal(result, true, `Could not fill ${selector}`);
 }
 
-async function setSelect(selector, value) {
-  const result = await cdp.evaluate(`(() => {
-    const element = document.querySelector(${JSON.stringify(selector)});
-    if (!(element instanceof HTMLSelectElement)) return false;
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(element, ${JSON.stringify(value)});
-    element.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  })()`);
-  assert.equal(result, true, `Could not select ${selector}`);
-}
-
 function monthTitle(periodFrom) {
   const [year, month] = periodFrom.split("-").map(Number);
   const names = [
@@ -183,23 +184,22 @@ function monthTitle(periodFrom) {
 async function selectCustomMonth(prefix, yearMonth) {
   await click(`[data-testid="button-${prefix}-custom-month"]`, `open ${prefix} custom month picker`);
   const [year, month] = yearMonth.split("-");
-  const calendar = `[data-testid="calendar-${prefix}-custom-month"]`;
-  await waitForElement(calendar, `${prefix} month and year calendar`);
-  await setSelect(`${calendar} .month-period-dropdown-year select`, year);
-  await setSelect(`${calendar} .month-period-dropdown-month select`, String(Number(month) - 1));
-  await waitFor(
-    (page) => page.text.includes(monthTitle(`${yearMonth}-01`)),
-    `${prefix} calendar caption for ${monthTitle(`${yearMonth}-01`)}`,
+  const popover = `[data-testid="popover-${prefix}-custom-month"]`;
+  await waitForElement(popover, `${prefix} month and year picker`);
+  await setInput(`[data-testid="input-${prefix}-custom-year"]`, String(Number(year)));
+  await openSelect(`[data-testid="select-${prefix}-custom-month"]`, `${prefix} month selector`);
+  await waitForElement(`[data-testid="option-${prefix}-month-${Number(month)}"]`, "Russian month choice");
+  await click(`[data-testid="option-${prefix}-month-${Number(month)}"]`, "select Russian month");
+  const pickerText = await cdp.evaluate(
+    `document.querySelector(${JSON.stringify(popover)})?.innerText || ""`,
   );
-  const selectedDay = await cdp.evaluate(`(() => {
-    const calendar = document.querySelector(${JSON.stringify(calendar)});
-    const day = [...(calendar?.querySelectorAll("button") || [])]
-      .find((button) => button.innerText.trim() === "1");
-    if (!day) return false;
-    day.click();
-    return true;
-  })()`);
-  assert.equal(selectedDay, true, `Could not select the first day of ${yearMonth}`);
+  assert.doesNotMatch(pickerText, /\b(Month|Year)\b/i, "the picker should not show English labels");
+  assert.equal(
+    await cdp.evaluate(`!!document.querySelector('[data-testid="calendar-${prefix}-custom-month"]')`),
+    false,
+    "the month picker should not contain day selection",
+  );
+  await click(`[data-testid="button-${prefix}-apply-custom-month"]`, "apply custom month");
   await waitFor(
     (page) => page.text.includes(`Выбран: ${monthTitle(`${yearMonth}-01`)}`),
     `${prefix} custom month selection`,

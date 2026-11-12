@@ -3,8 +3,10 @@ import { addMonths, endOfMonth, format, startOfMonth } from "date-fns";
 import { ru } from "date-fns/locale";
 import { CalendarDays } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 interface MonthPeriodSelectorProps {
   selectedMonth: Date;
@@ -18,10 +20,12 @@ export function MonthPeriodSelector({
   testIdPrefix,
 }: MonthPeriodSelectorProps) {
   const [open, setOpen] = useState(false);
-  const [displayMonth, setDisplayMonth] = useState(startOfMonth(selectedMonth));
+  const [draftMonth, setDraftMonth] = useState(String(selectedMonth.getMonth() + 1));
+  const [draftYear, setDraftYear] = useState(String(selectedMonth.getFullYear()));
 
   useEffect(() => {
-    setDisplayMonth(startOfMonth(selectedMonth));
+    setDraftMonth(String(selectedMonth.getMonth() + 1));
+    setDraftYear(String(selectedMonth.getFullYear()));
   }, [selectedMonth]);
 
   const quickMonths = Array.from({ length: 13 }, (_, index) => {
@@ -33,9 +37,21 @@ export function MonthPeriodSelector({
     };
   });
 
-  const selectMonth = (date?: Date) => {
-    if (!date) return;
-    const from = startOfMonth(date);
+  const monthNumber = Number(draftMonth);
+  const yearNumber = Number(draftYear);
+  const isValidSelection =
+    Number.isInteger(monthNumber) &&
+    monthNumber >= 1 &&
+    monthNumber <= 12 &&
+    Number.isInteger(yearNumber) &&
+    yearNumber >= 1 &&
+    yearNumber <= 9999;
+
+  const applyMonth = () => {
+    if (!isValidSelection) return;
+    const from = new Date(0);
+    from.setFullYear(yearNumber, monthNumber - 1, 1);
+    from.setHours(0, 0, 0, 0);
     onSelect(from, endOfMonth(from));
     setOpen(false);
   };
@@ -57,7 +73,16 @@ export function MonthPeriodSelector({
         );
       })}
 
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) {
+            setDraftMonth(String(selectedMonth.getMonth() + 1));
+            setDraftYear(String(selectedMonth.getFullYear()));
+          }
+          setOpen(nextOpen);
+        }}
+      >
         <PopoverTrigger asChild>
           <Button
             variant="outline"
@@ -70,37 +95,71 @@ export function MonthPeriodSelector({
         </PopoverTrigger>
         <PopoverContent
           align="end"
-          className="w-auto p-0"
+          className="w-[280px] space-y-4 p-4"
           data-testid={`popover-${testIdPrefix}-custom-month`}
         >
-          <div className="border-b px-4 py-3">
+          <div className="space-y-1">
             <p className="text-sm font-medium">Выберите месяц и год</p>
             <p className="text-xs text-muted-foreground">
               Сейчас выбран: {format(selectedMonth, "LLLL yyyy", { locale: ru })}
             </p>
           </div>
-          <div data-testid={`calendar-${testIdPrefix}-custom-month`}>
-            <Calendar
-              mode="single"
-              locale={ru}
-              selected={selectedMonth}
-              month={displayMonth}
-              onMonthChange={setDisplayMonth}
-              onSelect={selectMonth}
-              captionLayout="dropdown-buttons"
-              fromYear={1900}
-              toYear={2100}
-              showOutsideDays={false}
-              className="p-3"
-              classNames={{
-                caption_dropdowns: "flex items-center justify-center gap-2",
-                dropdown_month: "month-period-dropdown-month relative inline-flex h-8 items-center rounded-md border border-input bg-background px-2 shadow-sm",
-                dropdown_year: "month-period-dropdown-year relative inline-flex h-8 items-center rounded-md border border-input bg-background px-2 shadow-sm",
-                dropdown: "absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0",
-                dropdown_icon: "ml-1 h-3 w-3",
-              }}
-            />
+          <div className="grid grid-cols-[1fr_0.75fr] gap-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs text-muted-foreground" htmlFor={`${testIdPrefix}-month`}>
+                Месяц
+              </Label>
+              <Select value={draftMonth} onValueChange={setDraftMonth}>
+                <SelectTrigger
+                  id={`${testIdPrefix}-month`}
+                  className="h-9"
+                  data-testid={`select-${testIdPrefix}-custom-month`}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[
+                    "январь", "февраль", "март", "апрель", "май", "июнь",
+                    "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь",
+                  ].map((month, index) => (
+                    <SelectItem
+                      key={month}
+                      value={String(index + 1)}
+                      data-testid={`option-${testIdPrefix}-month-${index + 1}`}
+                    >
+                      {month}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs text-muted-foreground" htmlFor={`${testIdPrefix}-year`}>
+                Год
+              </Label>
+              <Input
+                id={`${testIdPrefix}-year`}
+                type="number"
+                min={1}
+                max={9999}
+                step={1}
+                value={draftYear}
+                onChange={(event) => setDraftYear(event.target.value)}
+                className="h-9"
+                data-testid={`input-${testIdPrefix}-custom-year`}
+              />
+            </div>
           </div>
+          <Button
+            type="button"
+            size="sm"
+            className="w-full"
+            disabled={!isValidSelection}
+            onClick={applyMonth}
+            data-testid={`button-${testIdPrefix}-apply-custom-month`}
+          >
+            Применить
+          </Button>
         </PopoverContent>
       </Popover>
       <span

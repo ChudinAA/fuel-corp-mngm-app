@@ -56,8 +56,9 @@ export default function PlanningPage() {
   const periodFrom = toInputDate(period.from);
   const periodTo = toInputDate(period.to);
   const changeMonth = (from: Date, to: Date) => {
+    const isSameMonth = toInputDate(from) === periodFrom;
     setPeriod({ from, to });
-    setScenarioId(null);
+    if (!isSameMonth) setScenarioId(null);
   };
 
   // Check if this month+scenario is already synced
