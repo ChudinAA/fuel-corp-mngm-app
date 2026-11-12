@@ -13,7 +13,7 @@
 - [Audit double-normalization fix](audit-double-normalization.md) — root cause: middleware called normalizeAuditData before AuditService.log which also normalizes; arrays (services, baseIds, priceValues) were destroyed; fix: pass raw data to AuditService.log.
 - [SSE real-time updates](sse-realtime-updates.md) — entity_changed SSE event covers all transactional entities; clientId header filters initiator; 30s polling fallback; onerror must NOT close EventSource.
 - [Contracts and nomenclature compatibility](contracts-nomenclature-compatibility.md) — product types differ from integration kinds; preserve historical mappings and shared dialog mechanics.
-- [Browser verification constraints](browser-verification.md) — Chromium includes non-page targets; verify the app target and active dialogs before trusting UI test results.
+- [Browser verification constraints](browser-verification.md) — verify the app page target; portal dialogs sit outside `main`, and async defaults can reset inputs.
 - [Stock-test database isolation](stock-test-database-isolation.md) — использовать только временный локальный PostgreSQL-кластер, без отдельно настраиваемой тестовой БД.
 - [Integration test process isolation](test-process-isolation.md) — каждый отдельный API-test процесс должен самостоятельно получать свою авторизованную HTTP-сессию.
 - [Правила мастер-данных 1С](1c-counterparty-master-data.md) — ИНН и названия контрагентов принадлежат 1С; новые записи ожидают проверки администратора.

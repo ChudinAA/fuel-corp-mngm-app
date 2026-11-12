@@ -75,12 +75,20 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     const scenarioA = await api("/api/planning/scenarios", {
       method: "POST",
       status: 201,
-      body: { name: `Regression A ${randomUUID()}` },
+      body: {
+        name: `Regression A ${randomUUID()}`,
+        periodFrom: "2026-10-01",
+        periodTo: "2026-10-31",
+      },
     });
     const scenarioB = await api("/api/planning/scenarios", {
       method: "POST",
       status: 201,
-      body: { name: `Regression B ${randomUUID()}` },
+      body: {
+        name: `Regression B ${randomUUID()}`,
+        periodFrom: "2026-10-01",
+        periodTo: "2026-10-31",
+      },
     });
     scenarioIds.push(scenarioA.id, scenarioB.id);
 
@@ -169,34 +177,15 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       if (scenarioId) params.set("scenarioId", scenarioId);
       return `/api/logistics-plan/routes?${params}`;
     };
-    assert.deepEqual(await api(routeQuery(scenarioA.id)).then((rows) => rows.map((row) => row.id)), [routeA.id]);
-    assert.deepEqual(await api(routeQuery(scenarioB.id)).then((rows) => rows.map((row) => row.id)), [routeB.id]);
-    assert.deepEqual(
-      await api(routeQuery(null)).then((rows) => rows.map((row) => row.id)),
-      [],
-      "unselected scenario routes are not mixed into the default plan",
-    );
-
-    const unassignedA = await api(
-      `/api/logistics-plan/routes/unassigned?periodFrom=2026-10-01&periodTo=2026-10-31&scenarioId=${scenarioA.id}`,
-    );
-    assert.deepEqual(
-      unassignedA.map((row) => row.id),
-      [entryA2.id],
-      "only this scenario's unassigned plan entry is shown",
-    );
-
-    for (const [scenarioId, expectedEntryIds] of [
-      [scenarioA.id, [entryA1.id, entryA2.id]],
-      [scenarioB.id, [entryB.id]],
-    ]) {
+    async function syncScenario(scenarioId, expectedEntryIds) {
       const sync = await api("/api/logistics-plan/sync", {
         method: "POST",
         status: 201,
         body: {
           scenarioId,
-          periodFrom: "2026-10-01T00:00:00.000Z",
-          periodTo: "2026-10-31T23:59:59.999Z",
+          periodFrom: "2026-10-01",
+          periodTo: "2026-10-31",
+          averageDensity: 0.8,
         },
       });
       syncIds.push(sync.id);
@@ -209,7 +198,30 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
         sync.snapshotData.every((entry) => entry.scenarioId === scenarioId),
         "monthly logistics snapshot contains only its selected scenario",
       );
+      return sync;
     }
+
+    await syncScenario(scenarioA.id, [entryA1.id, entryA2.id]);
+    assert.deepEqual(
+      await api(routeQuery(null)).then((rows) => rows.map((row) => row.id)),
+      [routeA.id],
+      "the active plan exposes only the first scenario's routes",
+    );
+    const unassignedA = await api(
+      `/api/logistics-plan/routes/unassigned?periodFrom=2026-10-01&periodTo=2026-10-31&scenarioId=${scenarioA.id}`,
+    );
+    assert.deepEqual(
+      unassignedA.map((row) => row.id),
+      [entryA2.id],
+      "only this scenario's unassigned plan entry is shown",
+    );
+
+    await syncScenario(scenarioB.id, [entryB.id]);
+    assert.deepEqual(
+      await api(routeQuery(null)).then((rows) => rows.map((row) => row.id)),
+      [routeB.id],
+      "launching the second scenario replaces the first scenario in logistics",
+    );
   } finally {
     if (routeIds.length) {
       await pool.query(

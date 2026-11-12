@@ -38,3 +38,9 @@ When a browser test changes fixture data directly in PostgreSQL, an already-open
 **Why:** toggling a nomenclature default in the database during an active UI test did not reliably refresh the client query; reloading also introduced a transient route state.
 
 **How to apply:** prepare missing-default fixtures before the browser session starts, or use a separate clean session. Do not assume a direct database update invalidates client query caches.
+
+Radix popovers and dialogs render through portals outside the page's `main` element, and some dialogs reset inputs when their related query finishes.
+
+**Why:** scenario-comment text was present in the popover but missing from a `main`-scoped assertion; an allocated-volume lookup also finished after the test had started typing.
+
+**How to apply:** inspect the active portal through `document.body` or its dialog/popover role, and wait for related query data before entering values.

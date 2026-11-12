@@ -88,6 +88,16 @@ async function main({ createDatabase, run }) {
     console.log("Starting the app with a generated, isolated test account...");
     const child = startApp(appEnv);
     await waitForApp(child, baseUrl);
+    if (process.argv.includes("--only-planning-ui")) {
+      await run(
+        process.execPath,
+        ["--test", "tests/planning-scenarios-ui.test.mjs"],
+        appEnv,
+      );
+      await stopApp();
+      console.log("Planning scenario UI test passed.");
+      return;
+    }
     if (only1c) {
       await run(
         process.execPath,
@@ -111,6 +121,11 @@ async function main({ createDatabase, run }) {
     await run(
       process.execPath,
       ["--test", "tests/planning-logistics-flow.test.mjs"],
+      appEnv,
+    );
+    await run(
+      process.execPath,
+      ["--test", "tests/planning-scenarios-ui.test.mjs"],
       appEnv,
     );
     await run(

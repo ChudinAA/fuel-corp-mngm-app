@@ -116,6 +116,8 @@ export default function PlanningPage() {
       toast({ title: "План синхронизирован с логистикой" });
       setDensityDialogOpen(false);
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync/status"] });
+      qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync"] });
+      qc.invalidateQueries({ queryKey: ["/api/logistics-plan/calendar"] });
       navigate("/logistics-plan");
     },
     onError: (e: any) => toast({ title: e?.message || "Ошибка синхронизации", variant: "destructive" }),

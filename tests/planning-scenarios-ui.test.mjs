@@ -1,0 +1,489 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import pg from "pg";
+import WebSocket from "ws";
+
+const { Pool } = pg;
+const baseUrl = process.env.E2E_BASE_URL;
+let pool;
+let browser;
+let profileDir;
+let cdp;
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+after(async () => {
+  cdp?.close();
+  if (browser && browser.exitCode === null && browser.signalCode === null) {
+    try {
+      process.kill(-browser.pid, "SIGTERM");
+    } catch {
+      browser.kill("SIGTERM");
+    }
+    await Promise.race([
+      new Promise((resolve) => browser.once("exit", resolve)),
+      delay(3_000).then(() => {
+        try {
+          process.kill(-browser.pid, "SIGKILL");
+        } catch {
+          browser?.kill("SIGKILL");
+        }
+      }),
+    ]);
+  }
+  if (pool) await pool.end();
+  if (profileDir) {
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try {
+        await rm(profileDir, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if (!["ENOTEMPTY", "EBUSY", "EPERM"].includes(error.code) || attempt === 5) {
+          throw error;
+        }
+        await delay(250);
+      }
+    }
+  }
+});
+
+async function waitFor(predicate, description, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      last = await cdp.evaluate(`(() => {
+        const main = document.querySelector("main");
+        return {
+          path: location.pathname,
+          text: document.body.innerText || main?.innerText || "",
+          auth: !!document.querySelector('[data-testid="button-login"]')
+        };
+      })()`);
+      if (await predicate(last)) return last;
+    } catch {
+      // A route change can temporarily replace the execution context.
+    }
+    await delay(150);
+  }
+  throw new Error(`Timed out waiting for ${description}; page state: ${JSON.stringify(last)}`);
+}
+
+async function waitForElement(selector, description, absent = false) {
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    const found = await cdp.evaluate(
+      `!!document.querySelector(${JSON.stringify(selector)})`,
+    );
+    if (found === !absent) return;
+    await delay(150);
+  }
+  throw new Error(`Timed out waiting for ${description}`);
+}
+
+async function click(selector, description = selector) {
+  const clicked = await cdp.evaluate(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    if (!element) return false;
+    element.click();
+    return true;
+  })()`);
+  assert.equal(clicked, true, `Could not click ${description}`);
+}
+
+async function setInput(selector, value) {
+  const result = await cdp.evaluate(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    if (!element) return false;
+    const prototype = element instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value").set.call(element, ${JSON.stringify(value)});
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+  assert.equal(result, true, `Could not fill ${selector}`);
+}
+
+async function clickMonth(index) {
+  const result = await cdp.evaluate(`(() => {
+    const months = [...document.querySelectorAll('[data-testid^="button-month-"]')];
+    if (!months[${index}]) return false;
+    months[${index}].click();
+    return true;
+  })()`);
+  assert.equal(result, true, `Month button ${index} is missing`);
+}
+
+async function navigate(pathname) {
+  await cdp.evaluate(`(() => {
+    history.pushState({}, "", ${JSON.stringify(pathname)});
+    dispatchEvent(new PopStateEvent("popstate"));
+  })()`);
+  await waitFor((page) => page.path === pathname && page.text.length > 20, pathname);
+}
+
+async function createScenario(name, periodFrom, periodTo) {
+  await click('[data-testid="button-add-scenario"]', "add scenario");
+  await setInput('[data-testid="input-scenario-name"]', name);
+  await click('[data-testid="button-confirm-create-scenario"]', "confirm scenario creation");
+  await waitFor(
+    (page) => page.text.includes(name),
+    `scenario ${name}`,
+  );
+  const scenarios = await cdp.evaluate(`fetch(
+    "/api/planning/scenarios?periodFrom=${periodFrom}&periodTo=${periodTo}"
+  ).then((response) => response.json())`);
+  const scenario = scenarios.find((item) => item.name === name);
+  assert.ok(scenario, `Scenario ${name} was not returned for its month`);
+  return scenario.id;
+}
+
+async function setAllocatedVolumeAndComment(
+  supplierId,
+  amount,
+  comment,
+  periodFrom,
+  periodTo,
+  scenarioId,
+) {
+  const volumeButton = `[data-testid="button-edit-allocated-${supplierId}"]`;
+  await waitFor(
+    async () => await cdp.evaluate(`!!document.querySelector(${JSON.stringify(volumeButton)})`),
+    "allocated volume control",
+  );
+  await click(volumeButton, "edit allocated volume");
+  await waitForElement('[data-testid="dialog-allocated-volume"]', "allocated volume dialog");
+  const allocatedRequest = `/api/planning/allocated-volumes/by-supplier/${supplierId}?scenarioId=${scenarioId}`;
+  await cdp.evaluate(`fetch(${JSON.stringify(allocatedRequest)}).then((response) => response.json())`);
+  await delay(300);
+  await setInput('[data-testid="input-allocated-volume"]', amount);
+  assert.equal(
+    await cdp.evaluate(`document.querySelector('[data-testid="input-allocated-volume"]')?.value`),
+    amount,
+    "allocated volume input did not keep the entered value",
+  );
+  await click('[data-testid="button-save-allocated-volume"]', "save allocated volume");
+  await waitFor(
+    (page) => page.text.includes("Выделенный объём сохранён"),
+    "allocated volume confirmation",
+  );
+
+  const commentButton = `[data-testid="button-comment-${supplierId}-allocatedVolume"]`;
+  await click(commentButton, "open scenario comment");
+  await waitForElement(
+    `[data-testid="textarea-comment-${supplierId}-allocatedVolume"]`,
+    "scenario comment field",
+  );
+  await setInput(`[data-testid="textarea-comment-${supplierId}-allocatedVolume"]`, comment);
+  await click(`[data-testid="button-send-comment-${supplierId}-allocatedVolume"]`, "send scenario comment");
+  const comments = await cdp.evaluate(`fetch(
+    "/api/planning/comments?entityType=planning_resource&entityId=${supplierId}" +
+    "&fieldKey=allocatedVolume&periodFrom=${periodFrom}&periodTo=${periodTo}&scenarioId=${scenarioId}"
+  ).then((response) => response.json())`);
+  if (!comments.some((item) => item.text === comment)) {
+    const rows = await pool.query(
+      "SELECT text, period_from::text, period_to::text, scenario_id FROM planning_comments WHERE entity_id = $1 ORDER BY created_at",
+      [supplierId],
+    );
+    assert.fail(`Scenario comment was not persisted in its requested scope: ${JSON.stringify(rows.rows)}`);
+  }
+  const commentIsVisible = await cdp.evaluate(
+    `document.querySelector("main")?.innerText.includes(${JSON.stringify(comment)}) || false`,
+  );
+  if (!commentIsVisible) {
+    await click(`[data-testid="button-comment-${supplierId}-allocatedVolume"]`, "reopen saved comment");
+  }
+  await waitFor(
+    (page) => page.text.includes(comment),
+    "saved scenario comment",
+  );
+}
+
+async function assertVolumeAndComment(supplierId, amount, comment) {
+  const volume = await cdp.evaluate(`document.querySelector(
+    '[data-testid="text-allocated-volume-${supplierId}"]'
+  )?.innerText.trim() || ""`);
+  assert.equal(
+    Number.parseFloat(volume.replace(",", ".")),
+    Number(amount),
+    "allocated volume leaked between months or scenarios",
+  );
+
+  await click(`[data-testid="button-comment-${supplierId}-allocatedVolume"]`, "open saved comment");
+  await waitFor(
+    (page) => page.text.includes(comment),
+    `comment ${comment}`,
+  );
+  await click(`[data-testid="button-comment-${supplierId}-allocatedVolume"]`, "close saved comment");
+}
+
+async function runSelectedScenario() {
+  await click('[data-testid="button-sync-logistics"]', "start logistics sync");
+  await waitForElement('[data-testid="button-confirm-density"]', "density confirmation");
+  await click('[data-testid="button-confirm-density"]', "confirm logistics sync");
+  await waitFor((page) => page.path === "/logistics-plan", "logistics page after launch", 45_000);
+}
+
+test("browser keeps monthly scenarios and comments separate and cancels the active plan", async () => {
+  assert.ok(baseUrl, "E2E_BASE_URL is required");
+  assert.ok(process.env.E2E_ADMIN_EMAIL, "E2E_ADMIN_EMAIL is required");
+  assert.ok(process.env.E2E_ADMIN_PASSWORD, "E2E_ADMIN_PASSWORD is required");
+
+  let login = await fetch(new URL("/api/auth/login", baseUrl), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: process.env.E2E_ADMIN_EMAIL,
+      password: process.env.E2E_ADMIN_PASSWORD,
+    }),
+  });
+  if (login.status !== 200) {
+    const registration = await fetch(new URL("/api/auth/register", baseUrl), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: process.env.E2E_ADMIN_EMAIL,
+        password: process.env.E2E_ADMIN_PASSWORD,
+        confirmPassword: process.env.E2E_ADMIN_PASSWORD,
+        firstName: "Scenario",
+        lastName: "UI",
+      }),
+    });
+    assert.equal(registration.status, 201, "could not create the generated isolated test account");
+    login = await fetch(new URL("/api/auth/login", baseUrl), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: process.env.E2E_ADMIN_EMAIL,
+        password: process.env.E2E_ADMIN_PASSWORD,
+      }),
+    });
+  }
+  assert.equal(login.status, 200, "generated isolated test account could not log in");
+
+  pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const suffix = randomUUID();
+  const supplierName = `scenario-ui-${suffix}`;
+  const supplierId = (
+    await pool.query(
+      "INSERT INTO suppliers (name) VALUES ($1) RETURNING id",
+      [supplierName],
+    )
+  ).rows[0].id;
+  await pool.query("INSERT INTO planning_resources (supplier_id) VALUES ($1)", [supplierId]);
+
+  profileDir = await mkdtemp(path.join(os.tmpdir(), "planning-scenario-ui-"));
+  const chromium = process.env.CHROMIUM_PATH || "/repl/tools/bin/chromium";
+  browser = spawn(chromium, [
+    "--headless=new",
+    "--no-sandbox",
+    "--disable-setuid-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-gpu",
+    "--remote-debugging-address=127.0.0.1",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${profileDir}`,
+    "about:blank",
+  ], { stdio: "ignore", detached: true });
+
+  const portFile = path.join(profileDir, "DevToolsActivePort");
+  const deadline = Date.now() + 15_000;
+  let port;
+  while (Date.now() < deadline) {
+    try {
+      port = Number((await readFile(portFile, "utf8")).split(/\r?\n/)[0]);
+      if (port > 0) break;
+    } catch {
+      if (browser.exitCode !== null) throw new Error("Chromium exited before DevTools became available.");
+      await delay(100);
+    }
+  }
+  assert.ok(port, "Chromium did not expose its DevTools port");
+
+  let target;
+  while (Date.now() < deadline && !target) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      target = (await response.json()).find((item) => item.type === "page" && item.url === "about:blank");
+    } catch {
+      await delay(100);
+    }
+  }
+  assert.ok(target, "Chromium did not expose an app page");
+
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  const pending = new Map();
+  let nextId = 0;
+  await new Promise((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+    setTimeout(() => reject(new Error("Timed out connecting to Chromium.")), 10_000);
+  });
+  socket.on("message", (raw) => {
+    const message = JSON.parse(raw.toString());
+    const request = pending.get(message.id);
+    if (!request) return;
+    pending.delete(message.id);
+    message.error ? request.reject(new Error(message.error.message)) : request.resolve(message.result);
+  });
+  cdp = {
+    send(method, params = {}) {
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        socket.send(JSON.stringify({ id, method, params }));
+      });
+    },
+    async evaluate(expression) {
+      const result = await this.send("Runtime.evaluate", {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+      return result.result?.value;
+    },
+    close() { socket.close(); },
+  };
+
+  await cdp.send("Page.enable");
+  await cdp.send("Runtime.enable");
+  await cdp.send("Page.navigate", { url: new URL("/auth", baseUrl).toString() });
+  await waitFor((page) => page.auth, "test login form", 45_000);
+  await cdp.evaluate(`(() => {
+    const email = document.querySelector('[data-testid="input-email"]');
+    const password = document.querySelector('[data-testid="input-password"]');
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    set.call(email, ${JSON.stringify(process.env.E2E_ADMIN_EMAIL)});
+    email.dispatchEvent(new Event("input", { bubbles: true }));
+    set.call(password, ${JSON.stringify(process.env.E2E_ADMIN_PASSWORD)});
+    password.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector('[data-testid="button-login"]').click();
+  })()`);
+  await waitFor((page) => !page.auth && page.text.length > 20, "test login", 30_000);
+  await cdp.send("Page.navigate", { url: new URL("/planning", baseUrl).toString() });
+  await waitFor((page) => page.path === "/planning" && page.text.includes("Планирование"), "planning page");
+
+  const monthData = (offset) => {
+    const date = new Date();
+    date.setDate(1);
+    date.setMonth(date.getMonth() + offset);
+    const year = date.getFullYear();
+    const month = date.getMonth();
+    const from = `${year}-${String(month + 1).padStart(2, "0")}-01`;
+    const to = `${year}-${String(month + 1).padStart(2, "0")}-${String(new Date(year, month + 1, 0).getDate()).padStart(2, "0")}`;
+    return { from, to };
+  };
+  const monthA = monthData(0);
+  const monthB = monthData(1);
+  const scenarioAName = `Scenario A ${suffix.slice(0, 8)}`;
+  const scenarioBName = `Scenario B ${suffix.slice(0, 8)}`;
+  const commentA = `Comment A ${suffix.slice(0, 8)}`;
+  const commentB = `Comment B ${suffix.slice(0, 8)}`;
+
+  await clickMonth(6);
+  const scenarioA = await createScenario(scenarioAName, monthA.from, monthA.to);
+  await setAllocatedVolumeAndComment(
+    supplierId,
+    "11.25",
+    commentA,
+    monthA.from,
+    monthA.to,
+    scenarioA,
+  );
+  await assertVolumeAndComment(supplierId, "11.25", commentA);
+  await runSelectedScenario();
+
+  await navigate("/planning");
+  await clickMonth(7);
+  await waitFor((page) => page.text.includes("Планирование"), "next month planning data");
+  const scenarioB = await createScenario(scenarioBName, monthB.from, monthB.to);
+  await setAllocatedVolumeAndComment(
+    supplierId,
+    "22.5",
+    commentB,
+    monthB.from,
+    monthB.to,
+    scenarioB,
+  );
+  await assertVolumeAndComment(supplierId, "22.5", commentB);
+  const scenarioAListing = await cdp.evaluate(`fetch(
+    "/api/planning/scenarios?periodFrom=${monthA.from}&periodTo=${monthA.to}"
+  ).then((response) => response.json().then((rows) => rows.map((row) => row.name)))`);
+  assert.ok(scenarioAListing.includes(scenarioAName));
+  assert.ok(!scenarioAListing.includes(scenarioBName), "the next month's scenario appeared in this month");
+
+  const scenarioBListing = await cdp.evaluate(`fetch(
+    "/api/planning/scenarios?periodFrom=${monthB.from}&periodTo=${monthB.to}"
+  ).then((response) => response.json().then((rows) => rows.map((row) => row.name)))`);
+  assert.ok(scenarioBListing.includes(scenarioBName));
+  assert.ok(!scenarioBListing.includes(scenarioAName), "the previous month's scenario appeared in this month");
+
+  const allocationA = await cdp.evaluate(`fetch(
+    "/api/planning/allocated-volumes/by-supplier/${supplierId}?scenarioId=${scenarioA}"
+  ).then((response) => response.json())`);
+  const allocationB = await cdp.evaluate(`fetch(
+    "/api/planning/allocated-volumes/by-supplier/${supplierId}?scenarioId=${scenarioB}"
+  ).then((response) => response.json())`);
+  assert.ok(allocationA.some((item) => item.periodFrom.slice(0, 10) === monthA.from && Number(item.volumeTonnes) === 11.25));
+  assert.ok(!allocationA.some((item) => item.periodFrom.slice(0, 10) === monthB.from));
+  assert.ok(allocationB.some((item) => item.periodFrom.slice(0, 10) === monthB.from && Number(item.volumeTonnes) === 22.5));
+  assert.ok(!allocationB.some((item) => item.periodFrom.slice(0, 10) === monthA.from));
+
+  await runSelectedScenario();
+  const activeLogistics = await cdp.evaluate(`fetch(
+    "/api/logistics-plan/sync?periodFrom=${monthB.from}&periodTo=${monthB.to}"
+  ).then((response) => response.json())`);
+  assert.equal(
+    activeLogistics.latest?.scenarioId,
+    scenarioB,
+    `the latest month sync did not activate scenario B: ${JSON.stringify(activeLogistics)}`,
+  );
+  await clickMonth(7);
+  await waitFor(
+    (page) => page.text.includes(`В логистике актуален сценарий «${scenarioBName}»`),
+    "the latest scenario in logistics",
+  );
+  assert.ok(
+    !(await cdp.evaluate("document.querySelector('main')?.innerText || ''")).includes(scenarioAName),
+    "the superseded scenario remained visible in the logistics plan",
+  );
+
+  await navigate("/planning");
+  await clickMonth(7);
+  await waitForElement(
+    '[data-testid="button-cancel-logistics-plan"]',
+    "cancel active logistics plan",
+  );
+  await click('[data-testid="button-cancel-logistics-plan"]', "open cancellation confirmation");
+  await waitForElement('[role="alertdialog"]', "cancellation confirmation");
+  const confirmCancel = await cdp.evaluate(`(() => {
+    const buttons = [...document.querySelectorAll('[role="alertdialog"] button')];
+    const action = buttons.find((button) => button.innerText.includes("Отменить сценарий"));
+    if (!action) return false;
+    action.click();
+    return true;
+  })()`);
+  assert.equal(confirmCancel, true, "cancellation confirmation button is missing");
+  await waitFor(
+    (page) => page.text.includes("Сценарий отменён"),
+    "cancellation confirmation message",
+  );
+  await navigate("/logistics-plan");
+  await clickMonth(7);
+  await waitFor(
+    (page) => page.text.includes("План логистики отменён"),
+    "cancelled plan message in logistics",
+  );
+  assert.ok(
+    (await cdp.evaluate("document.querySelector('main')?.innerText || ''")).includes("Ежемесячный план ещё не запущен"),
+    "the logistics plan was not empty after cancellation",
+  );
+});
