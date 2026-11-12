@@ -160,14 +160,23 @@ async function setInput(selector, value) {
   assert.equal(result, true, `Could not fill ${selector}`);
 }
 
-async function clickMonth(index) {
-  const result = await cdp.evaluate(`(() => {
-    const months = [...document.querySelectorAll('[data-testid^="button-month-"]')];
-    if (!months[${index}]) return false;
-    months[${index}].click();
-    return true;
-  })()`);
-  assert.equal(result, true, `Month button ${index} is missing`);
+function monthTitle(periodFrom) {
+  const [year, month] = periodFrom.split("-").map(Number);
+  const names = [
+    "январь", "февраль", "март", "апрель", "май", "июнь",
+    "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь",
+  ];
+  return `${names[month - 1]} ${year}`;
+}
+
+async function selectCustomMonth(prefix, yearMonth) {
+  await click(`[data-testid="button-${prefix}-custom-month"]`, `open ${prefix} custom month picker`);
+  await waitForElement(`[data-testid="input-${prefix}-custom-month"]`, `${prefix} month and year input`);
+  await setInput(`[data-testid="input-${prefix}-custom-month"]`, yearMonth);
+  await waitFor(
+    (page) => page.text.includes(`Выбран: ${monthTitle(`${yearMonth}-01`)}`),
+    `${prefix} custom month selection`,
+  );
 }
 
 async function navigate(pathname) {
@@ -293,10 +302,14 @@ async function assertOnlyScenarioComment(supplierId, expectedComment, otherScena
   await click(`[data-testid="button-comment-${supplierId}-allocatedVolume"]`, "close scenario comment");
 }
 
-async function runSelectedScenario(monthButtonIndex) {
+async function runSelectedScenario(periodFrom) {
+  await selectCustomMonth("planning", periodFrom.slice(0, 7));
   await click('[data-testid="button-sync-logistics"]', "start logistics sync");
   await waitFor((page) => page.path === "/logistics-plan", "logistics page after launch", 45_000);
-  await clickMonth(monthButtonIndex);
+  await waitFor(
+    (page) => page.text.includes(`Выбран: ${monthTitle(periodFrom)}`),
+    `logistics opened for ${monthTitle(periodFrom)}`,
+  );
   await waitForElement('[data-testid="panel-density-confirmation"]', "pending logistics density");
   const inputEnabled = await cdp.evaluate(
     `document.querySelector('[data-testid="input-logistics-average-density"]')?.disabled === false`,
@@ -456,8 +469,8 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     const to = `${year}-${String(month + 1).padStart(2, "0")}-${String(new Date(year, month + 1, 0).getDate()).padStart(2, "0")}`;
     return { from, to };
   };
-  const monthA = monthData(0);
-  const monthB = monthData(1);
+  const monthA = monthData(-2);
+  const monthB = monthData(-1);
   const scenarioAName = `Scenario A ${suffix.slice(0, 8)}`;
   const scenarioA2Name = `Scenario A2 ${suffix.slice(0, 8)}`;
   const scenarioBName = `Scenario B ${suffix.slice(0, 8)}`;
@@ -465,7 +478,7 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   const commentA2 = `Comment A2 ${suffix.slice(0, 8)}`;
   const commentB = `Comment B ${suffix.slice(0, 8)}`;
 
-  await clickMonth(6);
+  await selectCustomMonth("planning", monthA.from.slice(0, 7));
   const scenarioA = await createScenario(scenarioAName, monthA.from, monthA.to);
   await setAllocatedVolumeAndComment(
     supplierId,
@@ -492,10 +505,11 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   await selectScenario(scenarioA2, scenarioA2Name);
   await assertOnlyScenarioComment(supplierId, commentA2, commentA);
 
-  await runSelectedScenario(6);
+  await runSelectedScenario(monthA.from);
+  await selectCustomMonth("logistics", "2037-05");
 
   await navigate("/planning");
-  await clickMonth(7);
+  await selectCustomMonth("planning", monthB.from.slice(0, 7));
   await waitFor((page) => page.text.includes("Планирование"), "next month planning data");
   const scenarioB = await createScenario(scenarioBName, monthB.from, monthB.to);
   await setAllocatedVolumeAndComment(
@@ -531,7 +545,7 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   assert.ok(allocationB.some((item) => item.periodFrom.slice(0, 10) === monthB.from && Number(item.volumeTonnes) === 22.5));
   assert.ok(!allocationB.some((item) => item.periodFrom.slice(0, 10) === monthA.from));
 
-  await runSelectedScenario(7);
+  await runSelectedScenario(monthB.from);
   const activeLogistics = await cdp.evaluate(`fetch(
     "/api/logistics-plan/sync?periodFrom=${monthB.from}&periodTo=${monthB.to}"
   ).then((response) => response.json())`);
@@ -540,7 +554,7 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     scenarioB,
     `the latest month sync did not activate scenario B: ${JSON.stringify(activeLogistics)}`,
   );
-  await clickMonth(7);
+  await selectCustomMonth("logistics", monthB.from.slice(0, 7));
   await waitFor(
     (page) => page.text.includes(`В логистике актуален сценарий «${scenarioBName}»`),
     "the latest scenario in logistics",
@@ -551,7 +565,7 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   );
 
   await navigate("/planning");
-  await clickMonth(7);
+  await selectCustomMonth("planning", monthB.from.slice(0, 7));
   await waitFor(
     (page) => page.text.includes(scenarioBName),
     "the launched scenario selected again for its month",
@@ -575,7 +589,7 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     "cancellation confirmation message",
   );
   await navigate("/logistics-plan");
-  await clickMonth(7);
+  await selectCustomMonth("logistics", monthB.from.slice(0, 7));
   await waitFor(
     (page) => page.text.includes("План логистики отменён"),
     "cancelled plan message in logistics",

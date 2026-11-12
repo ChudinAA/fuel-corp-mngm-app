@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { addMonths, endOfMonth, format, startOfMonth } from "date-fns";
-import { ru } from "date-fns/locale";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Button } from "@/components/ui/button";
 import { TransportTab } from "./components/transport-tab";
 import { RoutesTab } from "./components/routes-tab";
 import { PlanningTab } from "./components/planning-tab";
+import { MonthPeriodSelector } from "@/components/month-period-selector";
+import { useLocation } from "wouter";
 
 export type LogisticsPeriod = {
   from: Date;
@@ -20,38 +20,34 @@ function getDefaultPeriod(): LogisticsPeriod {
   };
 }
 
-function getQuickMonths() {
-  const months = [];
-  const now = new Date();
-  for (let i = -6; i <= 6; i++) {
-    const d = addMonths(now, i);
-    months.push({
-      label: format(d, "LLL yy", { locale: ru }),
-      from: startOfMonth(d),
-      to: endOfMonth(d),
-    });
-  }
-  return months;
-}
-
 function toInputDate(d: Date) {
   return format(d, "yyyy-MM-dd");
 }
 
-function isActiveMonth(m: { from: Date; to: Date }, period: LogisticsPeriod) {
-  return (
-    toInputDate(m.from) === toInputDate(period.from) &&
-    toInputDate(m.to) === toInputDate(period.to)
-  );
+function getPeriodFromLocation(): LogisticsPeriod {
+  const month = new URLSearchParams(window.location.search).get("month");
+  const match = month && /^(\d{4})-(\d{2})$/.exec(month);
+  if (match) {
+    const monthNumber = Number(match[2]);
+    if (monthNumber >= 1 && monthNumber <= 12) {
+      const date = new Date(Number(match[1]), monthNumber - 1, 1);
+      return { from: startOfMonth(date), to: endOfMonth(date) };
+    }
+  }
+  return getDefaultPeriod();
 }
 
 export default function LogisticsPlanPage() {
-  const [period, setPeriod] = useState<LogisticsPeriod>(getDefaultPeriod());
+  const [period, setPeriod] = useState<LogisticsPeriod>(getPeriodFromLocation);
   const [activeTab, setActiveTab] = useState("planning");
-  const quickMonths = getQuickMonths();
+  const [, navigate] = useLocation();
 
   const periodFrom = toInputDate(period.from);
   const periodTo = toInputDate(period.to);
+  const changeMonth = (from: Date, to: Date) => {
+    setPeriod({ from, to });
+    navigate(`/logistics-plan?month=${format(from, "yyyy-MM")}`);
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -65,19 +61,11 @@ export default function LogisticsPlanPage() {
       </div>
 
       <div className="flex flex-col gap-3 border rounded-md p-4 bg-muted/20">
-        <div className="flex flex-wrap gap-2">
-          {quickMonths.map((m) => (
-            <Button
-              key={m.label}
-              variant={isActiveMonth(m, period) ? "default" : "outline"}
-              size="sm"
-              onClick={() => setPeriod({ from: m.from, to: m.to })}
-              data-testid={`button-month-${m.label}`}
-            >
-              {m.label}
-            </Button>
-          ))}
-        </div>
+        <MonthPeriodSelector
+          selectedMonth={period.from}
+          onSelect={changeMonth}
+          testIdPrefix="logistics"
+        />
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1">

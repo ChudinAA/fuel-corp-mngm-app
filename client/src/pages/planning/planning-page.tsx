@@ -22,6 +22,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useLocation } from "wouter";
+import { MonthPeriodSelector } from "@/components/month-period-selector";
 
 export type PlanningPeriod = {
   from: Date;
@@ -36,20 +37,6 @@ function getDefaultPeriod(): PlanningPeriod {
   };
 }
 
-function getQuickMonths() {
-  const months = [];
-  const now = new Date();
-  for (let i = -6; i <= 6; i++) {
-    const d = addMonths(now, i);
-    months.push({
-      label: format(d, "LLL yy", { locale: ru }),
-      from: startOfMonth(d),
-      to: endOfMonth(d),
-    });
-  }
-  return months;
-}
-
 function toInputDate(d: Date) {
   return format(d, "yyyy-MM-dd");
 }
@@ -61,7 +48,6 @@ export default function PlanningPage() {
   const [scenarioId, setScenarioId] = useState<string | null>(null);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const scenarioInitializedForRef = useRef<string | null>(null);
-  const quickMonths = getQuickMonths();
   const { toast } = useToast();
   const [, navigate] = useLocation();
   const qc = useQueryClient();
@@ -115,19 +101,15 @@ export default function PlanningPage() {
     : "Основной";
 
   const syncMutation = useMutation({
-    mutationFn: () =>
-      apiRequest("POST", "/api/logistics-plan/sync", {
-        periodFrom,
-        periodTo,
-        scenarioId: scenarioId || null,
-      }).then((r) => r.json()),
-    onSuccess: () => {
+    mutationFn: (launch: { periodFrom: string; periodTo: string; scenarioId: string | null }) =>
+      apiRequest("POST", "/api/logistics-plan/sync", launch).then((r) => r.json()),
+    onSuccess: (_result, launch) => {
       toast({ title: "План синхронизирован с логистикой" });
-      localStorage.setItem(`planning-scenario:${periodFrom}`, scenarioId || "");
+      localStorage.setItem(`planning-scenario:${launch.periodFrom}`, launch.scenarioId || "");
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync/status"] });
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync"] });
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/calendar"] });
-      navigate("/logistics-plan");
+      navigate(`/logistics-plan?month=${launch.periodFrom.slice(0, 7)}`);
     },
     onError: (e: any) => toast({ title: e?.message || "Ошибка синхронизации", variant: "destructive" }),
   });
@@ -147,10 +129,6 @@ export default function PlanningPage() {
     },
     onError: (e: any) => toast({ title: e?.message || "Ошибка отмены сценария", variant: "destructive" }),
   });
-
-  const isActiveMonth = (m: { from: Date; to: Date }) =>
-    toInputDate(m.from) === toInputDate(period.from) &&
-    toInputDate(m.to) === toInputDate(period.to);
 
   return (
     <div className="p-6 space-y-4">
@@ -176,7 +154,14 @@ export default function PlanningPage() {
                     : "bg-orange-500 hover:bg-orange-600 text-white shadow-sm"
                 }
                 size="sm"
-                onClick={() => !isAlreadySynced && syncMutation.mutate()}
+                onClick={() =>
+                  !isAlreadySynced &&
+                  syncMutation.mutate({
+                    periodFrom,
+                    periodTo,
+                    scenarioId: scenarioId || null,
+                  })
+                }
                 disabled={syncMutation.isPending || isAlreadySynced}
                 data-testid="button-sync-logistics"
               >
@@ -248,19 +233,11 @@ export default function PlanningPage() {
       </div>
 
       <div className="flex flex-col gap-3 border rounded-md p-4 bg-muted/20">
-        <div className="flex flex-wrap gap-2">
-          {quickMonths.map((m) => (
-            <Button
-              key={m.label}
-              variant={isActiveMonth(m) ? "default" : "outline"}
-              size="sm"
-              onClick={() => changeMonth(m.from, m.to)}
-              data-testid={`button-month-${m.label}`}
-            >
-              {m.label}
-            </Button>
-          ))}
-        </div>
+        <MonthPeriodSelector
+          selectedMonth={period.from}
+          onSelect={changeMonth}
+          testIdPrefix="planning"
+        />
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
