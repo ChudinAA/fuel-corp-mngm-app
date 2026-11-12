@@ -66,7 +66,7 @@ const PERMISSION_MODULES = {
   finance: { name: "Финансы", permissions: ["view", "create", "edit", "delete", "restore"] },
   // Отчеты и Планирование
   reports: { name: "Отчеты", permissions: ["view", "export"] },
-  planning: { name: "Планирование", permissions: ["view", "create", "edit", "delete", "allocate"] },
+  planning: { name: "Планирование", permissions: ["view", "create", "edit", "delete", "allocate", "confirm-density"] },
   // Администрирование
   users: { name: "Пользователи", permissions: ["view", "create", "edit", "delete", "restore"] },
   roles: { name: "Роли", permissions: ["view", "create", "edit", "delete", "restore"] },
@@ -94,6 +94,7 @@ const PERMISSION_LABELS: Record<string, { icon: React.ElementType; label: string
   delete: { icon: Trash, label: "Удаление" },
   restore: { icon: History, label: "Восстановление" },
   export: { icon: Eye, label: "Экспорт" },
+  "confirm-density": { icon: Shield, label: "Подтверждение плотности в плане логистики" },
 };
 
 const roleFormSchema = z.object({

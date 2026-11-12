@@ -152,6 +152,8 @@ export const logisticsMonthlySyncs = pgTable("logistics_monthly_syncs", {
   periodTo: timestamp("period_to", { mode: "string" }),
   status: text("status").notNull().default("active"), // 'active', 'outdated'
   averageDensity: decimal("average_density", { precision: 5, scale: 3 }).default("0.800"),
+  densityConfirmedAt: timestamp("density_confirmed_at", { mode: "string" }),
+  densityConfirmedById: uuid("density_confirmed_by_id").references(() => users.id, { onDelete: "set null" }),
   snapshotData: jsonb("snapshot_data"),
   createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),
   updatedAt: timestamp("updated_at", { mode: "string" }),

@@ -3,6 +3,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Tooltip,
   TooltipContent,
@@ -47,6 +49,7 @@ import { cn } from "@/lib/utils";
 import { RoutePlanDialog } from "./route-plan-dialog";
 import { SyncStatusBanner } from "./sync-status-banner";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
 import { formatTonnes } from "@shared/units";
 
 interface PlanningTabProps {
@@ -1455,9 +1458,11 @@ function MonthView({
 export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { hasPermission, user } = useAuth();
   const [viewMode, setViewMode] = useState<ViewMode>("week");
   const [selectedDay, setSelectedDay] = useState<Date | null>(null);
   const [routePlanOpen, setRoutePlanOpen] = useState(false);
+  const [densityValue, setDensityValue] = useState("0.8");
 
   const { data: calendarData, isLoading: calendarLoading } = useQuery<any>({
     queryKey: ["/api/logistics-plan/calendar", periodFrom, periodTo],
@@ -1490,6 +1495,28 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
         `/api/logistics-plan/sync?periodFrom=${periodFrom}&periodTo=${periodTo}`,
       ).then((r) => r.json()),
   });
+  const activeSync = syncData?.latest;
+  const isScenarioLauncher = activeSync?.createdById === user?.id;
+  const canConfirmDensity = hasPermission("planning", "confirm-density") && !isScenarioLauncher;
+  useEffect(() => {
+    if (activeSync) setDensityValue(String(activeSync.averageDensity ?? "0.8"));
+  }, [activeSync?.id, activeSync?.averageDensity]);
+
+  const confirmDensityMutation = useMutation({
+    mutationFn: () =>
+      apiRequest("POST", `/api/logistics-plan/sync/${activeSync.id}/confirm-density`, {
+        averageDensity: Number(densityValue.replace(",", ".")),
+      }).then((response) => response.json()),
+    onSuccess: () => {
+      toast({ title: "Плотность подтверждена", description: "Маршруты пересчитаны." });
+      qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync", periodFrom, periodTo] });
+      qc.invalidateQueries({ queryKey: ["/api/logistics-plan/calendar", periodFrom, periodTo] });
+    },
+    onError: (error: any) =>
+      toast({ title: error?.message || "Не удалось подтвердить плотность", variant: "destructive" }),
+  });
+  const densityNumber = Number(densityValue.replace(",", "."));
+  const densityIsValid = Number.isFinite(densityNumber) && densityNumber >= 0.1 && densityNumber <= 2;
 
   const markReadMutation = useMutation({
     mutationFn: (id: string) =>
@@ -1526,6 +1553,55 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
   return (
     <TooltipProvider delayDuration={200}>
       <div className="flex flex-col gap-3">
+        {activeSync && !activeSync.densityConfirmedAt && (
+          <section
+            className="rounded-md border-2 border-amber-400 bg-amber-50 px-4 py-3 shadow-sm dark:bg-amber-950/20"
+            data-testid="panel-density-confirmation"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div className="space-y-1">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-amber-950 dark:text-amber-200">
+                  <AlertTriangle className="h-4 w-4" />
+                  Подтвердите среднюю плотность
+                </h3>
+                <p className="text-xs text-amber-900/80 dark:text-amber-200/80">
+                  Для запуска задано значение 0,8 т/м³. Подтвердите его или укажите своё — маршруты будут пересчитаны после подтверждения.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="w-40 space-y-1">
+                  <Label htmlFor="logistics-average-density">Плотность, т/м³</Label>
+                  <Input
+                    id="logistics-average-density"
+                    type="number"
+                    min="0.1"
+                    max="2"
+                    step="0.001"
+                    value={densityValue}
+                    onChange={(event) => setDensityValue(event.target.value)}
+                    disabled={!canConfirmDensity || confirmDensityMutation.isPending}
+                    data-testid="input-logistics-average-density"
+                  />
+                </div>
+                {canConfirmDensity ? (
+                  <Button
+                    onClick={() => confirmDensityMutation.mutate()}
+                    disabled={!densityIsValid || confirmDensityMutation.isPending}
+                    data-testid="button-confirm-logistics-density"
+                  >
+                    {confirmDensityMutation.isPending ? "Пересчёт..." : "Подтвердить"}
+                  </Button>
+                ) : (
+                  <p className="max-w-xs text-xs text-muted-foreground">
+                  {isScenarioLauncher
+                    ? "Запуск выполнен вашим пользователем. Подтвердить плотность должен другой оператор плана логистики."
+                    : "Ожидается подтверждение пользователем с правом «Подтверждение плотности в плане логистики»."}
+                  </p>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
         {/* Sync status + alternative scenario banner */}
         <SyncStatusBanner syncData={syncData} periodFrom={periodFrom} periodTo={periodTo} />
 

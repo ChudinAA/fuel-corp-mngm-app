@@ -56,7 +56,7 @@ export interface ILogisticsPlanStorage {
   getSync(id: string): Promise<LogisticsMonthlySync | undefined>;
   createSync(data: InsertLogisticsMonthlySync): Promise<LogisticsMonthlySync>;
   updateSync(id: string, data: Partial<InsertLogisticsMonthlySync>): Promise<LogisticsMonthlySync | undefined>;
-  getLatestSync(scenarioId?: string): Promise<LogisticsMonthlySync | undefined>;
+  getLatestSync(scenarioId?: string, periodFrom?: string, periodTo?: string): Promise<LogisticsMonthlySync | undefined>;
   getSyncByPeriodAndScenario(periodFrom: string, periodTo: string, scenarioId?: string | null): Promise<LogisticsMonthlySync | undefined>;
 
   // Extra Drivers

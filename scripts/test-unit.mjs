@@ -10,6 +10,7 @@ const integrationOwnedTests = new Set([
   "tests/1c-integration-api.test.mjs",
   "tests/sse-recalculation.test.mjs",
   "tests/planning-logistics-flow.test.mjs",
+  "tests/planning-scenarios-ui.test.mjs",
   "tests/ui-core-pages.test.mjs",
   "tests/refueling-order-atomicity.test.ts",
   "tests/refueling-order-restore.test.ts",

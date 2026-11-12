@@ -321,10 +321,19 @@ export class LogisticsPlanStorage implements ILogisticsPlanStorage {
     return updated;
   }
 
-  async getLatestSync(scenarioId?: string): Promise<LogisticsMonthlySync | undefined> {
-    const conditions = scenarioId
-      ? [eq(logisticsMonthlySyncs.scenarioId, scenarioId)]
-      : [];
+  async getLatestSync(
+    scenarioId?: string,
+    periodFrom?: string,
+    periodTo?: string,
+  ): Promise<LogisticsMonthlySync | undefined> {
+    const conditions: any[] = [];
+    if (scenarioId) conditions.push(eq(logisticsMonthlySyncs.scenarioId, scenarioId));
+    if (periodFrom) {
+      conditions.push(sql`date_trunc('month', ${logisticsMonthlySyncs.periodFrom}) = date_trunc('month', ${periodFrom}::timestamp)`);
+    }
+    if (periodTo) {
+      conditions.push(sql`date_trunc('month', ${logisticsMonthlySyncs.periodTo}) = date_trunc('month', ${periodTo}::timestamp)`);
+    }
     const [sync] = await db
       .select()
       .from(logisticsMonthlySyncs)

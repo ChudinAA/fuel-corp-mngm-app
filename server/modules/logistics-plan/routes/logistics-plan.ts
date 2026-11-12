@@ -535,7 +535,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
       try {
         const { periodFrom, periodTo, scenarioId } = req.query as Record<string, string | undefined>;
         const syncs = await storage.logisticsPlan.getActiveSyncs(periodFrom, periodTo);
-        const recent = await storage.logisticsPlan.getLatestSync(scenarioId);
+        const recent = await storage.logisticsPlan.getLatestSync(scenarioId, periodFrom, periodTo);
         res.json({ syncs, latest: syncs[0] || null, recent: recent || null });
       } catch (error) {
         res.status(500).json({ message: "Ошибка получения синхронизации" });
@@ -555,9 +555,10 @@ export function registerLogisticsPlanRoutes(app: Express) {
           return res.status(400).json({ message: "periodFrom и periodTo обязательны" });
         }
         const activeSync = (await storage.logisticsPlan.getActiveSyncs(periodFrom, periodTo))[0] || null;
+        const latestSync = await storage.logisticsPlan.getLatestSync(undefined, periodFrom, periodTo);
         const isActive = !!activeSync &&
           (activeSync.scenarioId || null) === (scenarioId || null);
-        res.json({ isActive, sync: activeSync });
+        res.json({ isActive, sync: activeSync, latestSync });
       } catch (error) {
         res.status(500).json({ message: "Ошибка получения статуса синхронизации" });
       }
@@ -570,11 +571,10 @@ export function registerLogisticsPlanRoutes(app: Express) {
     requirePermission("planning", "edit"),
     async (req, res) => {
       try {
-        const { scenarioId, periodFrom, periodTo, averageDensity } = req.body as {
+        const { scenarioId, periodFrom, periodTo } = req.body as {
           scenarioId?: string;
           periodFrom: string;
           periodTo: string;
-          averageDensity: number;
         };
 
         if (!periodFrom || !periodTo) {
@@ -585,11 +585,6 @@ export function registerLogisticsPlanRoutes(app: Express) {
         if (day !== 1 || monthEnd !== periodTo) {
           return res.status(400).json({ message: "Синхронизация должна охватывать ровно один календарный месяц" });
         }
-        const density = Number(averageDensity);
-        if (!Number.isFinite(density) || density < 0.1 || density > 2) {
-          return res.status(400).json({ message: "Плотность должна быть от 0,1 до 2,0 т/м³" });
-        }
-
         // Fetch only the selected scenario and month as the logistics snapshot.
         const conditions: any[] = [isNull(planEntries.deletedAt)];
         conditions.push(gte(planEntries.date, periodFrom));
@@ -605,6 +600,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
           periodTo,
           scenarioId || null,
         );
+        const density = Number(existingSync?.averageDensity ?? 0.8);
 
         let sync: any;
         if (existingSync) {
@@ -620,7 +616,6 @@ export function registerLogisticsPlanRoutes(app: Express) {
             snapshotData: entries as any,
             periodFrom,
             periodTo,
-            averageDensity: density.toFixed(3),
           });
 
           // Soft-delete previously auto-generated routes for this period+scenario
@@ -653,7 +648,9 @@ export function registerLogisticsPlanRoutes(app: Express) {
             periodFrom,
             periodTo,
             status: "active",
-            averageDensity: density.toFixed(3),
+            averageDensity: "0.800",
+            densityConfirmedAt: null,
+            densityConfirmedById: null,
             snapshotData: entries as any,
             createdById: req.session.userId as unknown as string,
           });
@@ -687,6 +684,115 @@ export function registerLogisticsPlanRoutes(app: Express) {
       } catch (error) {
         console.error("Sync error:", error);
         res.status(500).json({ message: "Ошибка запуска синхронизации" });
+      }
+    }
+  );
+
+  app.post(
+    "/api/logistics-plan/sync/:syncId/confirm-density",
+    requireAuth,
+    requirePermission("planning", "confirm-density"),
+    async (req, res) => {
+      try {
+        const sync = await storage.logisticsPlan.getSync(req.params.syncId);
+        if (!sync || sync.status !== "active") {
+          return res.status(404).json({ message: "Активный запуск логистики не найден" });
+        }
+        if (sync.createdById === req.session.userId) {
+          return res.status(403).json({ message: "Плотность должен подтвердить другой пользователь — оператор плана логистики" });
+        }
+        if (sync.densityConfirmedAt) {
+          return res.status(409).json({ message: "Плотность для этого запуска уже подтверждена" });
+        }
+
+        const density = Number(req.body?.averageDensity);
+        if (!Number.isFinite(density) || density < 0.1 || density > 2) {
+          return res.status(400).json({ message: "Плотность должна быть от 0,1 до 2,0 т/м³" });
+        }
+        if (!sync.periodFrom || !sync.periodTo) {
+          return res.status(409).json({ message: "У запуска не указан период" });
+        }
+
+        const periodFrom = sync.periodFrom.slice(0, 10);
+        const periodTo = sync.periodTo.slice(0, 10);
+        const retiredAt = new Date().toISOString();
+        await db.update(logisticsPlanRoutes)
+          .set({ deletedAt: retiredAt })
+          .where(and(
+            eq(logisticsPlanRoutes.syncId, sync.id),
+            eq(logisticsPlanRoutes.status, "auto"),
+            isNull(logisticsPlanRoutes.deletedAt),
+          ));
+
+        let stats: any;
+        try {
+          stats = await runAutoAssignment({
+            syncId: sync.id,
+            periodFrom,
+            periodTo,
+            scenarioId: sync.scenarioId,
+            userId: req.session.userId as unknown as string,
+            averageDensity: density,
+          });
+        } catch (error) {
+          await db.update(logisticsPlanRoutes)
+            .set({ deletedAt: new Date().toISOString() })
+            .where(and(
+              eq(logisticsPlanRoutes.syncId, sync.id),
+              eq(logisticsPlanRoutes.status, "auto"),
+              isNull(logisticsPlanRoutes.deletedAt),
+            ));
+          await db.update(logisticsPlanRoutes)
+            .set({ deletedAt: null })
+            .where(and(
+              eq(logisticsPlanRoutes.syncId, sync.id),
+              eq(logisticsPlanRoutes.status, "auto"),
+              eq(logisticsPlanRoutes.deletedAt, retiredAt),
+            ));
+          throw error;
+        }
+
+        const confirmedAt = new Date().toISOString();
+        let updatedSync;
+        try {
+          updatedSync = await storage.logisticsPlan.updateSync(sync.id, {
+            averageDensity: density.toFixed(3),
+            densityConfirmedAt: confirmedAt,
+            densityConfirmedById: req.session.userId as unknown as string,
+          });
+        } catch (error) {
+          await db.update(logisticsPlanRoutes)
+            .set({ deletedAt: new Date().toISOString() })
+            .where(and(
+              eq(logisticsPlanRoutes.syncId, sync.id),
+              eq(logisticsPlanRoutes.status, "auto"),
+              isNull(logisticsPlanRoutes.deletedAt),
+            ));
+          await db.update(logisticsPlanRoutes)
+            .set({ deletedAt: null })
+            .where(and(
+              eq(logisticsPlanRoutes.syncId, sync.id),
+              eq(logisticsPlanRoutes.status, "auto"),
+              eq(logisticsPlanRoutes.deletedAt, retiredAt),
+            ));
+          throw error;
+        }
+
+        try {
+          await storage.logisticsPlan.createNotification({
+            syncId: sync.id,
+            type: "change",
+            message: `Оператор плана логистики подтвердил плотность ${density.toFixed(3)} т/м³. Маршруты пересчитаны.`,
+            periodFrom,
+            periodTo,
+          });
+        } catch (error) {
+          console.warn("Density confirmation notification failed:", error);
+        }
+        return res.json({ ...updatedSync, stats });
+      } catch (error) {
+        console.error("Density confirmation error:", error);
+        res.status(500).json({ message: "Не удалось подтвердить плотность и пересчитать маршруты" });
       }
     }
   );

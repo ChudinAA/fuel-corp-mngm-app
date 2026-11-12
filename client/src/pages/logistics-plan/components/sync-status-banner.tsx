@@ -60,7 +60,8 @@ export function SyncStatusBanner({ syncData, periodFrom, periodTo }: SyncStatusB
           )}
         >
           В логистике актуален сценарий <strong>«{scenarioName}»</strong> · плотность{" "}
-          <strong>{density.toFixed(3)} т/м³</strong> · запуск {createdAt}
+          <strong>{density.toFixed(3)} т/м³</strong>
+          {latest.densityConfirmedAt ? " · подтверждена" : " · ожидает подтверждения"} · запуск {createdAt}
         </span>
       </div>
     </div>

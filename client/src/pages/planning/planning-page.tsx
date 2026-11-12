@@ -1,18 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { addMonths, endOfMonth, format, startOfMonth } from "date-fns";
 import { ru } from "date-fns/locale";
 import { History, Truck, CheckCircle2, Clock } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -68,9 +59,8 @@ export default function PlanningPage() {
   const [activeTab, setActiveTab] = useState("volumes");
   const [auditOpen, setAuditOpen] = useState(false);
   const [scenarioId, setScenarioId] = useState<string | null>(null);
-  const [densityDialogOpen, setDensityDialogOpen] = useState(false);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
-  const [averageDensity, setAverageDensity] = useState("0.8");
+  const scenarioInitializedForRef = useRef<string | null>(null);
   const quickMonths = getQuickMonths();
   const { toast } = useToast();
   const [, navigate] = useLocation();
@@ -85,7 +75,7 @@ export default function PlanningPage() {
 
   // Check if this month+scenario is already synced
   const syncStatusKey = ["/api/logistics-plan/sync/status", periodFrom, periodTo, scenarioId];
-  const { data: syncStatus } = useQuery<{ isActive: boolean; sync: any | null }>({
+  const { data: syncStatus } = useQuery<{ isActive: boolean; sync: any | null; latestSync: any | null }>({
     queryKey: syncStatusKey,
     queryFn: () => {
       const params = new URLSearchParams({ periodFrom, periodTo });
@@ -93,6 +83,26 @@ export default function PlanningPage() {
       return apiRequest("GET", `/api/logistics-plan/sync/status?${params}`).then((r) => r.json());
     },
   });
+  useEffect(() => {
+    if (!syncStatus || scenarioInitializedForRef.current === periodFrom) return;
+    const savedScenario = localStorage.getItem(`planning-scenario:${periodFrom}`);
+    const restoredScenario = syncStatus.sync
+      ? syncStatus.sync.scenarioId || null
+      : syncStatus.latestSync
+        ? syncStatus.latestSync.scenarioId || null
+        : savedScenario || null;
+    setScenarioId(restoredScenario);
+    if (syncStatus.sync || syncStatus.latestSync) {
+      localStorage.setItem(`planning-scenario:${periodFrom}`, restoredScenario || "");
+    }
+    scenarioInitializedForRef.current = periodFrom;
+  }, [periodFrom, syncStatus]);
+
+  const handleScenarioChange = (nextScenarioId: string | null) => {
+    setScenarioId(nextScenarioId);
+    scenarioInitializedForRef.current = periodFrom;
+    localStorage.setItem(`planning-scenario:${periodFrom}`, nextScenarioId || "");
+  };
   const { data: monthScenarios = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["/api/planning/scenarios", periodFrom, periodTo],
     queryFn: () => apiRequest("GET", `/api/planning/scenarios?periodFrom=${periodFrom}&periodTo=${periodTo}`).then((r) => r.json()),
@@ -110,11 +120,10 @@ export default function PlanningPage() {
         periodFrom,
         periodTo,
         scenarioId: scenarioId || null,
-        averageDensity: Number(averageDensity.replace(",", ".")),
       }).then((r) => r.json()),
     onSuccess: () => {
       toast({ title: "План синхронизирован с логистикой" });
-      setDensityDialogOpen(false);
+      localStorage.setItem(`planning-scenario:${periodFrom}`, scenarioId || "");
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync/status"] });
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync"] });
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/calendar"] });
@@ -167,7 +176,7 @@ export default function PlanningPage() {
                     : "bg-orange-500 hover:bg-orange-600 text-white shadow-sm"
                 }
                 size="sm"
-                onClick={() => !isAlreadySynced && setDensityDialogOpen(true)}
+                onClick={() => !isAlreadySynced && syncMutation.mutate()}
                 disabled={syncMutation.isPending || isAlreadySynced}
                 data-testid="button-sync-logistics"
               >
@@ -231,7 +240,7 @@ export default function PlanningPage() {
           {/* Bottom row: scenario selector */}
           <ScenarioSelector
             selectedScenarioId={scenarioId}
-            onScenarioChange={setScenarioId}
+            onScenarioChange={handleScenarioChange}
             periodFrom={periodFrom}
             periodTo={periodTo}
           />
@@ -279,39 +288,6 @@ export default function PlanningPage() {
         entityType="plan_entries"
         entityName="Планирование"
       />
-      <Dialog open={densityDialogOpen} onOpenChange={setDensityDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Подтвердите среднюю плотность</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-2">
-            <p className="text-sm text-muted-foreground">
-              По умолчанию используется 0,8 т/м³. Подтвердите значение или укажите своё — оно будет применено к расчёту вместимости транспорта.
-            </p>
-            <Label htmlFor="planning-average-density">Плотность, т/м³</Label>
-            <Input
-              id="planning-average-density"
-              type="number"
-              min="0.1"
-              max="2"
-              step="0.001"
-              value={averageDensity}
-              onChange={(e) => setAverageDensity(e.target.value)}
-              data-testid="input-average-density"
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDensityDialogOpen(false)}>Отмена</Button>
-            <Button
-              onClick={() => syncMutation.mutate()}
-              disabled={syncMutation.isPending || !Number.isFinite(Number(averageDensity.replace(",", "."))) || Number(averageDensity.replace(",", ".")) < 0.1 || Number(averageDensity.replace(",", ".")) > 2}
-              data-testid="button-confirm-density"
-            >
-              {syncMutation.isPending ? "Запуск..." : "Подтвердить и запустить"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       <AlertDialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
