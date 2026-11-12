@@ -96,6 +96,44 @@ async function click(selector, description = selector) {
   assert.equal(clicked, true, `Could not click ${description}`);
 }
 
+async function openScenarioSelector() {
+  const opened = await cdp.evaluate(`(() => {
+    const trigger = document.querySelector('[data-testid="button-scenario-selector"]');
+    if (!trigger) return false;
+    trigger.dispatchEvent(new PointerEvent("pointerdown", {
+      bubbles: true,
+      button: 0,
+      pointerType: "mouse",
+    }));
+    return true;
+  })()`);
+  assert.equal(opened, true, "Could not open the scenario selector");
+}
+
+async function selectScenario(scenarioId, scenarioName) {
+  await openScenarioSelector();
+  const option = `[data-testid="scenario-option-${scenarioId}"]`;
+  await waitForElement(option, `scenario option ${scenarioName}`);
+  const selection = await cdp.evaluate(`(() => {
+    const item = document.querySelector(${JSON.stringify(option)});
+    const label = item?.querySelector("span");
+    if (!label) return { clicked: false, item: item?.outerHTML || null };
+    label.click();
+    return { clicked: true };
+  })()`);
+  assert.equal(
+    selection.clicked,
+    true,
+    `Could not select scenario ${scenarioName}: ${JSON.stringify(selection)}`,
+  );
+  await waitFor(
+    async () => await cdp.evaluate(
+      `document.querySelector('[data-testid="button-scenario-selector"]')?.innerText.includes(${JSON.stringify(scenarioName)}) || false`,
+    ),
+    `selected scenario ${scenarioName}`,
+  );
+}
+
 async function setInput(selector, value) {
   const result = await cdp.evaluate(`(() => {
     const element = document.querySelector(${JSON.stringify(selector)});
@@ -222,6 +260,26 @@ async function assertVolumeAndComment(supplierId, amount, comment) {
     `comment ${comment}`,
   );
   await click(`[data-testid="button-comment-${supplierId}-allocatedVolume"]`, "close saved comment");
+}
+
+async function assertOnlyScenarioComment(supplierId, expectedComment, otherScenarioComment) {
+  const popover = `[data-testid="textarea-comment-${supplierId}-allocatedVolume"]`;
+  await click(`[data-testid="button-comment-${supplierId}-allocatedVolume"]`, "open scenario comment");
+  await waitFor(
+    async () => await cdp.evaluate(`(() => {
+      const textarea = document.querySelector(${JSON.stringify(popover)});
+      const content = textarea?.closest("[data-radix-popper-content-wrapper]")?.innerText || "";
+      return content.includes(${JSON.stringify(expectedComment)}) &&
+        !content.includes(${JSON.stringify(otherScenarioComment)});
+    })()`),
+    `only ${expectedComment} in the selected scenario comment`,
+  );
+  const content = await cdp.evaluate(`document.querySelector(
+    ${JSON.stringify(popover)}
+  )?.closest("[data-radix-popper-content-wrapper]")?.innerText || ""`);
+  assert.ok(content.includes(expectedComment), `selected scenario comment was missing: ${content}`);
+  assert.ok(!content.includes(otherScenarioComment), `another scenario's comment leaked: ${content}`);
+  await click(`[data-testid="button-comment-${supplierId}-allocatedVolume"]`, "close scenario comment");
 }
 
 async function runSelectedScenario() {
@@ -384,8 +442,10 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   const monthA = monthData(0);
   const monthB = monthData(1);
   const scenarioAName = `Scenario A ${suffix.slice(0, 8)}`;
+  const scenarioA2Name = `Scenario A2 ${suffix.slice(0, 8)}`;
   const scenarioBName = `Scenario B ${suffix.slice(0, 8)}`;
   const commentA = `Comment A ${suffix.slice(0, 8)}`;
+  const commentA2 = `Comment A2 ${suffix.slice(0, 8)}`;
   const commentB = `Comment B ${suffix.slice(0, 8)}`;
 
   await clickMonth(6);
@@ -399,6 +459,22 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     scenarioA,
   );
   await assertVolumeAndComment(supplierId, "11.25", commentA);
+
+  const scenarioA2 = await createScenario(scenarioA2Name, monthA.from, monthA.to);
+  await setAllocatedVolumeAndComment(
+    supplierId,
+    "22.5",
+    commentA2,
+    monthA.from,
+    monthA.to,
+    scenarioA2,
+  );
+  await assertOnlyScenarioComment(supplierId, commentA2, commentA);
+  await selectScenario(scenarioA, scenarioAName);
+  await assertOnlyScenarioComment(supplierId, commentA, commentA2);
+  await selectScenario(scenarioA2, scenarioA2Name);
+  await assertOnlyScenarioComment(supplierId, commentA2, commentA);
+
   await runSelectedScenario();
 
   await navigate("/planning");
@@ -418,6 +494,7 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     "/api/planning/scenarios?periodFrom=${monthA.from}&periodTo=${monthA.to}"
   ).then((response) => response.json().then((rows) => rows.map((row) => row.name)))`);
   assert.ok(scenarioAListing.includes(scenarioAName));
+  assert.ok(scenarioAListing.includes(scenarioA2Name));
   assert.ok(!scenarioAListing.includes(scenarioBName), "the next month's scenario appeared in this month");
 
   const scenarioBListing = await cdp.evaluate(`fetch(
