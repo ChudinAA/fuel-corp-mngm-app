@@ -698,9 +698,6 @@ export function registerLogisticsPlanRoutes(app: Express) {
         if (!sync || sync.status !== "active") {
           return res.status(404).json({ message: "Активный запуск логистики не найден" });
         }
-        if (sync.createdById === req.session.userId) {
-          return res.status(403).json({ message: "Плотность должен подтвердить другой пользователь — оператор плана логистики" });
-        }
         if (sync.densityConfirmedAt) {
           return res.status(409).json({ message: "Плотность для этого запуска уже подтверждена" });
         }

@@ -94,7 +94,7 @@ const PERMISSION_LABELS: Record<string, { icon: React.ElementType; label: string
   delete: { icon: Trash, label: "Удаление" },
   restore: { icon: History, label: "Восстановление" },
   export: { icon: Eye, label: "Экспорт" },
-  "confirm-density": { icon: Shield, label: "Подтверждение плотности в плане логистики" },
+  "confirm-density": { icon: Shield, label: "Подтверждение средней плотности" },
 };
 
 const roleFormSchema = z.object({

@@ -1458,7 +1458,7 @@ function MonthView({
 export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const { hasPermission, user } = useAuth();
+  const { hasPermission } = useAuth();
   const [viewMode, setViewMode] = useState<ViewMode>("week");
   const [selectedDay, setSelectedDay] = useState<Date | null>(null);
   const [routePlanOpen, setRoutePlanOpen] = useState(false);
@@ -1496,8 +1496,7 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
       ).then((r) => r.json()),
   });
   const activeSync = syncData?.latest;
-  const isScenarioLauncher = activeSync?.createdById === user?.id;
-  const canConfirmDensity = hasPermission("planning", "confirm-density") && !isScenarioLauncher;
+  const canConfirmDensity = hasPermission("planning", "confirm-density");
   useEffect(() => {
     if (activeSync) setDensityValue(String(activeSync.averageDensity ?? "0.8"));
   }, [activeSync?.id, activeSync?.averageDensity]);
