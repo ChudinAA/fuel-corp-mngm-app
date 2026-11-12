@@ -39,17 +39,20 @@ interface PlanningScenario {
   name: string;
   description?: string | null;
   isActive: boolean;
+  periodFrom?: string | null;
   createdAt?: string | null;
 }
 
 interface ScenarioSelectorProps {
   selectedScenarioId: string | null;
   onScenarioChange: (scenarioId: string | null) => void;
+  periodFrom: string;
+  periodTo: string;
 }
 
 const DEFAULT_LABEL = "Основной";
 
-export function ScenarioSelector({ selectedScenarioId, onScenarioChange }: ScenarioSelectorProps) {
+export function ScenarioSelector({ selectedScenarioId, onScenarioChange, periodFrom, periodTo }: ScenarioSelectorProps) {
   const { hasPermission } = useAuth();
   const { toast } = useToast();
   const canManage = hasPermission("planning", "allocate");
@@ -57,16 +60,16 @@ export function ScenarioSelector({ selectedScenarioId, onScenarioChange }: Scena
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [cloneMode, setCloneMode] = useState<"empty" | "current">("current");
+  const [cloneMode, setCloneMode] = useState<"empty" | "current">("empty");
 
   const { data: scenarios = [] } = useQuery<PlanningScenario[]>({
-    queryKey: ["/api/planning/scenarios"],
-    queryFn: async () => (await apiRequest("GET", "/api/planning/scenarios")).json(),
+    queryKey: ["/api/planning/scenarios", periodFrom, periodTo],
+    queryFn: async () => (await apiRequest("GET", `/api/planning/scenarios?periodFrom=${periodFrom}&periodTo=${periodTo}`)).json(),
   });
 
   const createMutation = useMutation({
     mutationFn: async () => {
-      const body: any = { name };
+      const body: any = { name, periodFrom, periodTo };
       if (cloneMode === "current") {
         body.cloneFrom = selectedScenarioId;
       }
@@ -165,7 +168,7 @@ export function ScenarioSelector({ selectedScenarioId, onScenarioChange }: Scena
                   {s.id === selectedScenarioId && (
                     <Badge variant="default" className="text-xs">выбран</Badge>
                   )}
-                  {canManage && (
+                  {canManage && s.periodFrom && (
                     <button
                       className="text-muted-foreground hover:text-destructive transition-colors p-0.5"
                       onClick={(e) => {
@@ -191,7 +194,7 @@ export function ScenarioSelector({ selectedScenarioId, onScenarioChange }: Scena
             className={isAltScenario ? "text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40" : ""}
             onClick={() => {
               setName("");
-              setCloneMode("current");
+      setCloneMode("empty");
               setCreateOpen(true);
             }}
             data-testid="button-add-scenario"

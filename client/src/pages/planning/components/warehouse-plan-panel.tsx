@@ -78,6 +78,7 @@ interface ActualDetailItem {
   isExpense: boolean;
   balanceAfterTonnes: string | null;
   counterpartyName?: string | null;
+  productType?: string | null;
 }
 
 interface ActualsByDate {
@@ -435,7 +436,13 @@ function PeriodDetailPanel({
                                 </span>
                               </TooltipTrigger>
                               <TooltipContent side="top">
-                                <p className="text-xs">{d.label}</p>
+                                <p className="text-xs">
+                                  {d.label}
+                                  <span className="ml-1 text-muted-foreground">
+                                    · {d.productType === "pvkj" ? "ПВКЖ" : d.productType === "kerosene" ? "Керосин" : d.productType || "Продукт"}
+                                    {" · "}{format(new Date(d.date + "T00:00:00"), "dd.MM")}
+                                  </span>
+                                </p>
                               </TooltipContent>
                             </Tooltip>
                           </TooltipProvider>
@@ -469,7 +476,13 @@ function PeriodDetailPanel({
                                 </span>
                               </TooltipTrigger>
                               <TooltipContent side="top">
-                                <p className="text-xs">{d.label}</p>
+                                <p className="text-xs">
+                                  {d.label}
+                                  <span className="ml-1 text-muted-foreground">
+                                    · {d.productType === "pvkj" ? "ПВКЖ" : d.productType === "kerosene" ? "Керосин" : d.productType || "Продукт"}
+                                    {" · "}{format(new Date(d.date + "T00:00:00"), "dd.MM")}
+                                  </span>
+                                </p>
                               </TooltipContent>
                             </Tooltip>
                           </TooltipProvider>
@@ -547,7 +560,7 @@ export function WarehousePlanPanel({
   } | null>(null);
 
   const entriesKey = ["/api/planning/entries", warehouseId, dateFrom, dateTo];
-  const allocationsKey = ["/api/planning/allocations", warehouseId, dateFrom, dateTo];
+  const allocationsKey = ["/api/planning/allocations", warehouseId, dateFrom, dateTo, scenarioId];
   const actualsKey = ["/api/planning/actuals", warehouseId, dateFrom, dateTo];
   const settingsKey = ["/api/planning/settings"];
 
@@ -570,7 +583,7 @@ export function WarehousePlanPanel({
       (
         await apiRequest(
           "GET",
-          `/api/planning/allocations?warehouseId=${warehouseId}&dateFrom=${dateFrom}&dateTo=${dateTo}`,
+          `/api/planning/allocations?warehouseId=${warehouseId}&dateFrom=${dateFrom}&dateTo=${dateTo}${scenarioParam}`,
         )
       ).json(),
   });
@@ -726,7 +739,7 @@ export function WarehousePlanPanel({
           values,
         );
       } else {
-        await apiRequest("POST", "/api/planning/allocations", { ...values, warehouseId });
+        await apiRequest("POST", "/api/planning/allocations", { ...values, warehouseId, scenarioId: scenarioId || null });
       }
       queryClient.invalidateQueries({ queryKey: allocationsKey });
       queryClient.invalidateQueries({ queryKey: ["/api/planning/summary/resources"] });
@@ -1055,6 +1068,9 @@ export function WarehousePlanPanel({
                                   entityType="plan_period_income"
                                   entityId={warehouseId}
                                   fieldKey={`income_${key}`}
+                                  periodFrom={dateFrom}
+                                  periodTo={dateTo}
+                                  scenarioId={scenarioId}
                                 />
                               </>
                             ) : (
@@ -1085,6 +1101,9 @@ export function WarehousePlanPanel({
                                   entityType="plan_period_expense"
                                   entityId={warehouseId}
                                   fieldKey={`expense_${key}`}
+                                  periodFrom={dateFrom}
+                                  periodTo={dateTo}
+                                  scenarioId={scenarioId}
                                 />
                               </>
                             ) : (

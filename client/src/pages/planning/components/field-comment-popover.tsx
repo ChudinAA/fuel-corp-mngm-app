@@ -27,9 +27,12 @@ interface FieldCommentPopoverProps {
   entityType: string;
   entityId: string;
   fieldKey: string;
+  periodFrom?: string;
+  periodTo?: string;
+  scenarioId?: string | null;
 }
 
-export function FieldCommentPopover({ entityType, entityId, fieldKey }: FieldCommentPopoverProps) {
+export function FieldCommentPopover({ entityType, entityId, fieldKey, periodFrom, periodTo, scenarioId }: FieldCommentPopoverProps) {
   const { user } = useAuth();
 
   const [open, setOpen] = useState(false);
@@ -38,14 +41,14 @@ export function FieldCommentPopover({ entityType, entityId, fieldKey }: FieldCom
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
 
-  const queryKey = ["/api/planning/comments", entityType, entityId, fieldKey];
+  const queryKey = ["/api/planning/comments", entityType, entityId, fieldKey, periodFrom, periodTo, scenarioId];
 
   const { data: comments = [] } = useQuery<PlanningComment[]>({
     queryKey,
     queryFn: async () => {
       const res = await apiRequest(
         "GET",
-        `/api/planning/comments?entityType=${entityType}&entityId=${entityId}&fieldKey=${fieldKey}`,
+        `/api/planning/comments?entityType=${entityType}&entityId=${entityId}&fieldKey=${fieldKey}&periodFrom=${periodFrom || ""}&periodTo=${periodTo || ""}&scenarioId=${scenarioId || ""}`,
       );
       return res.json();
     },
@@ -58,6 +61,9 @@ export function FieldCommentPopover({ entityType, entityId, fieldKey }: FieldCom
         entityType,
         entityId,
         fieldKey,
+        periodFrom: periodFrom || null,
+        periodTo: periodTo || null,
+        scenarioId: scenarioId || null,
         text,
         isHighPriority,
       });

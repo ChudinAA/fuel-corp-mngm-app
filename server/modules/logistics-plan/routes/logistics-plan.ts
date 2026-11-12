@@ -9,6 +9,8 @@ import {
   insertLogisticsMonthlySyncSchema,
   planEntries,
   logisticsPlanRoutes,
+  logisticsMonthlySyncs,
+  logisticsPlanNotifications,
   logisticsUnitExtraDrivers,
   warehouseBases,
   warehouses,
@@ -19,7 +21,7 @@ import { requireAuth, requirePermission } from "../../../middleware/middleware";
 import { auditLog, auditView } from "../../audit/middleware/audit-middleware";
 import { ENTITY_TYPES, AUDIT_OPERATIONS } from "../../audit/entities/audit";
 import { db } from "server/db";
-import { and, isNull, gte, lte, eq, sql } from "drizzle-orm";
+import { and, isNull, gte, lte, eq, sql, or } from "drizzle-orm";
 import { runAutoAssignment } from "../engine/auto-assign";
 
 export function registerLogisticsPlanRoutes(app: Express) {
@@ -330,7 +332,17 @@ export function registerLogisticsPlanRoutes(app: Express) {
     async (req, res) => {
       try {
         const { periodFrom, periodTo, scenarioId, transportUnitId } = req.query as Record<string, string | undefined>;
-        const routes = await storage.logisticsPlan.getPlanRoutes({ periodFrom, periodTo, scenarioId, transportUnitId });
+        const activeSync = periodFrom && periodTo
+          ? (await storage.logisticsPlan.getActiveSyncs(periodFrom, periodTo))[0]
+          : null;
+        const routes = activeSync
+          ? await storage.logisticsPlan.getPlanRoutes({
+              periodFrom,
+              periodTo,
+              scenarioId: activeSync.scenarioId || undefined,
+              transportUnitId,
+            })
+          : [];
         res.json(routes);
       } catch (error) {
         res.status(500).json({ message: "Ошибка получения маршрутов плана" });
@@ -348,7 +360,14 @@ export function registerLogisticsPlanRoutes(app: Express) {
         if (!periodFrom || !periodTo) {
           return res.status(400).json({ message: "Необходимо указать период" });
         }
-        const unassigned = await storage.logisticsPlan.getUnassignedRoutes(periodFrom, periodTo, scenarioId);
+        const activeSync = (await storage.logisticsPlan.getActiveSyncs(periodFrom, periodTo))[0];
+        const unassigned = activeSync
+          ? await storage.logisticsPlan.getUnassignedRoutes(
+              periodFrom,
+              periodTo,
+              activeSync.scenarioId || undefined,
+            )
+          : [];
         res.json(unassigned);
       } catch (error) {
         res.status(500).json({ message: "Ошибка получения нераспределённых маршрутов" });
@@ -516,8 +535,8 @@ export function registerLogisticsPlanRoutes(app: Express) {
       try {
         const { periodFrom, periodTo, scenarioId } = req.query as Record<string, string | undefined>;
         const syncs = await storage.logisticsPlan.getActiveSyncs(periodFrom, periodTo);
-        const latest = await storage.logisticsPlan.getLatestSync(scenarioId);
-        res.json({ syncs, latest });
+        const recent = await storage.logisticsPlan.getLatestSync(scenarioId);
+        res.json({ syncs, latest: syncs[0] || null, recent: recent || null });
       } catch (error) {
         res.status(500).json({ message: "Ошибка получения синхронизации" });
       }
@@ -535,12 +554,10 @@ export function registerLogisticsPlanRoutes(app: Express) {
         if (!periodFrom || !periodTo) {
           return res.status(400).json({ message: "periodFrom и periodTo обязательны" });
         }
-        const sync = await storage.logisticsPlan.getSyncByPeriodAndScenario(
-          periodFrom,
-          periodTo,
-          scenarioId || null,
-        );
-        res.json({ isActive: !!sync, sync: sync || null });
+        const activeSync = (await storage.logisticsPlan.getActiveSyncs(periodFrom, periodTo))[0] || null;
+        const isActive = !!activeSync &&
+          (activeSync.scenarioId || null) === (scenarioId || null);
+        res.json({ isActive, sync: activeSync });
       } catch (error) {
         res.status(500).json({ message: "Ошибка получения статуса синхронизации" });
       }
@@ -553,25 +570,36 @@ export function registerLogisticsPlanRoutes(app: Express) {
     requirePermission("planning", "edit"),
     async (req, res) => {
       try {
-        const { scenarioId, periodFrom, periodTo } = req.body as {
+        const { scenarioId, periodFrom, periodTo, averageDensity } = req.body as {
           scenarioId?: string;
           periodFrom: string;
           periodTo: string;
+          averageDensity: number;
         };
 
         if (!periodFrom || !periodTo) {
           return res.status(400).json({ message: "periodFrom и periodTo обязательны" });
         }
+        const [year, month, day] = periodFrom.split("-").map(Number);
+        const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+        if (day !== 1 || monthEnd !== periodTo) {
+          return res.status(400).json({ message: "Синхронизация должна охватывать ровно один календарный месяц" });
+        }
+        const density = Number(averageDensity);
+        if (!Number.isFinite(density) || density < 0.1 || density > 2) {
+          return res.status(400).json({ message: "Плотность должна быть от 0,1 до 2,0 т/м³" });
+        }
 
-        // Fetch current plan_entries (пятидневки) as snapshot
+        // Fetch only the selected scenario and month as the logistics snapshot.
         const conditions: any[] = [isNull(planEntries.deletedAt)];
         conditions.push(gte(planEntries.date, periodFrom));
         conditions.push(lte(planEntries.date, periodTo));
         if (scenarioId) conditions.push(eq(planEntries.scenarioId, scenarioId));
+        else conditions.push(isNull(planEntries.scenarioId));
 
         const entries = await db.select().from(planEntries).where(and(...conditions));
 
-        // Check if active sync already exists for this month+scenario
+        // Only one logistics scenario can be active at a time.
         const existingSync = await storage.logisticsPlan.getSyncByPeriodAndScenario(
           periodFrom,
           periodTo,
@@ -580,11 +608,19 @@ export function registerLogisticsPlanRoutes(app: Express) {
 
         let sync: any;
         if (existingSync) {
+          await db
+            .update(logisticsMonthlySyncs)
+            .set({ status: "outdated", updatedAt: sql`NOW()` })
+            .where(and(
+              eq(logisticsMonthlySyncs.status, "active"),
+              sql`${logisticsMonthlySyncs.id} <> ${existingSync.id}`,
+            ));
           // Re-sync: update snapshot
           sync = await storage.logisticsPlan.updateSync(existingSync.id, {
             snapshotData: entries as any,
             periodFrom,
             periodTo,
+            averageDensity: density.toFixed(3),
           });
 
           // Soft-delete previously auto-generated routes for this period+scenario
@@ -606,12 +642,18 @@ export function registerLogisticsPlanRoutes(app: Express) {
             .set({ deletedAt: sql`NOW()` })
             .where(and(...deleteConds));
         } else {
-          // First sync for this month+scenario
+          await db
+            .update(logisticsMonthlySyncs)
+            .set({ status: "outdated", updatedAt: sql`NOW()` })
+            .where(eq(logisticsMonthlySyncs.status, "active"));
+
+          // First sync for this scenario. Other active scenarios are superseded.
           sync = await storage.logisticsPlan.createSync({
             scenarioId: scenarioId || null,
             periodFrom,
             periodTo,
             status: "active",
+            averageDensity: density.toFixed(3),
             snapshotData: entries as any,
             createdById: req.session.userId as unknown as string,
           });
@@ -624,6 +666,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
           periodTo,
           scenarioId: scenarioId || null,
           userId: req.session.userId as unknown as string,
+          averageDensity: density,
         });
 
         // Create summary notification
@@ -646,6 +689,59 @@ export function registerLogisticsPlanRoutes(app: Express) {
         res.status(500).json({ message: "Ошибка запуска синхронизации" });
       }
     }
+  );
+
+  app.post(
+    "/api/logistics-plan/sync/cancel",
+    requireAuth,
+    requirePermission("planning", "edit"),
+    async (req, res) => {
+      try {
+        const { periodFrom, periodTo, scenarioId } = req.body as {
+          periodFrom?: string;
+          periodTo?: string;
+          scenarioId?: string | null;
+        };
+        if (!periodFrom || !periodTo) return res.status(400).json({ message: "Период обязателен" });
+        const sync = await storage.logisticsPlan.getSyncByPeriodAndScenario(
+          periodFrom, periodTo, scenarioId || null,
+        );
+        if (!sync) return res.status(404).json({ message: "Активный сценарий не найден" });
+
+        const routeScenarioCondition = scenarioId
+          ? eq(logisticsPlanRoutes.scenarioId, scenarioId)
+          : isNull(logisticsPlanRoutes.scenarioId);
+        await db.transaction(async (tx) => {
+          await tx.update(logisticsPlanRoutes)
+            .set({ deletedAt: sql`NOW()` })
+            .where(and(
+              isNull(logisticsPlanRoutes.deletedAt),
+              or(
+                eq(logisticsPlanRoutes.syncId, sync.id),
+                and(
+                  eq(logisticsPlanRoutes.periodFrom, periodFrom),
+                  eq(logisticsPlanRoutes.periodTo, periodTo),
+                  routeScenarioCondition,
+                ),
+              ),
+            ));
+          await tx.update(logisticsMonthlySyncs)
+            .set({ status: "cancelled", updatedAt: sql`NOW()` })
+            .where(eq(logisticsMonthlySyncs.id, sync.id));
+          await tx.insert(logisticsPlanNotifications).values({
+            syncId: sync.id,
+            type: "change",
+            message: "План логистики отменён пользователем. Автоматические и ручные маршруты этого запуска скрыты.",
+            periodFrom,
+            periodTo,
+          });
+        });
+        res.json({ ok: true });
+      } catch (error) {
+        console.error("Sync cancellation error:", error);
+        res.status(500).json({ message: "Ошибка отмены сценария" });
+      }
+    },
   );
 
   // ============ NOTIFICATIONS ============
@@ -710,11 +806,10 @@ export function registerLogisticsPlanRoutes(app: Express) {
           return res.status(400).json({ message: "Необходимо указать период" });
         }
 
-        const [routes, rawUnits, notifications, unassignedEntries, allWbRows, allBases, allWarehouses, carriers, vehicles, trailers, drivers, driverSchedules, vehicleAvailabilities, allExtraDrivers] = await Promise.all([
-          storage.logisticsPlan.getPlanRoutes({ periodFrom, periodTo, scenarioId }),
+        const activeSync = (await storage.logisticsPlan.getActiveSyncs(periodFrom, periodTo))[0] || null;
+        const [rawUnits, notifications, allWbRows, allBases, allWarehouses, carriers, vehicles, trailers, drivers, driverSchedules, vehicleAvailabilities, allExtraDrivers] = await Promise.all([
           storage.logisticsPlan.getAllTransportUnits({ periodFrom, periodTo }),
           storage.logisticsPlan.getNotifications({ periodFrom, periodTo }),
-          storage.logisticsPlan.getUnassignedRoutes(periodFrom, periodTo, scenarioId),
           db.select().from(warehouseBases),
           storage.bases.getAllBases(),
           storage.warehouses.getAllWarehouses(),
@@ -726,6 +821,20 @@ export function registerLogisticsPlanRoutes(app: Express) {
           storage.logisticsPlan.getAllVehicleAvailabilities({ dateFrom: periodFrom, dateTo: periodTo }),
           db.select().from(logisticsUnitExtraDrivers).where(isNull(logisticsUnitExtraDrivers.deletedAt)),
         ]);
+        const [routes, unassignedEntries] = activeSync
+          ? await Promise.all([
+              storage.logisticsPlan.getPlanRoutes({
+                periodFrom,
+                periodTo,
+                scenarioId: activeSync.scenarioId || undefined,
+              }),
+              storage.logisticsPlan.getUnassignedRoutes(
+                periodFrom,
+                periodTo,
+                activeSync.scenarioId || undefined,
+              ),
+            ])
+          : [[], []];
 
         // Enrich transport units (same as /transport-units endpoint)
         const transportUnits = rawUnits.map((unit: any) => {

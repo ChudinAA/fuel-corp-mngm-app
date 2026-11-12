@@ -91,6 +91,7 @@ interface RoutePlanDialogProps {
   day: Date;
   periodFrom: string;
   periodTo: string;
+  scenarioId: string | null;
   units: any[];
   routes: any[];
   unassignedDemands?: any[];
@@ -298,6 +299,7 @@ export function RoutePlanDialog({
   day,
   periodFrom,
   periodTo,
+  scenarioId,
   units,
   routes,
   unassignedDemands = [],
@@ -510,6 +512,7 @@ export function RoutePlanDialog({
       status: "manual",
       periodFrom,
       periodTo,
+      scenarioId,
     });
   };
 

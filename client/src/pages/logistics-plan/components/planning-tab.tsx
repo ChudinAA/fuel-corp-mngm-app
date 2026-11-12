@@ -1621,6 +1621,7 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
             day={selectedDay}
             periodFrom={periodFrom}
             periodTo={periodTo}
+            scenarioId={syncData?.latest?.scenarioId || null}
             units={units}
             routes={routes}
             unassignedDemands={unassignedDemands}

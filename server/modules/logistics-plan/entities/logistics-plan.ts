@@ -92,6 +92,7 @@ export const logisticsPlanRoutes = pgTable("logistics_plan_routes", {
   scenarioId: uuid("scenario_id").references(() => planningScenarios.id, { onDelete: "set null" }),
   syncId: uuid("sync_id"),
   planEntryId: uuid("plan_entry_id"),
+  cargoVolumeTonnes: decimal("cargo_volume_tonnes", { precision: 18, scale: 5 }),
   deliveryCostId: uuid("delivery_cost_id").references(() => deliveryCost.id, { onDelete: "set null" }),
   type: text("type").notNull(), // 'route', 'deadhead', 'unavailable'
   status: text("status").notNull().default("manual"), // 'auto', 'manual'
@@ -150,6 +151,7 @@ export const logisticsMonthlySyncs = pgTable("logistics_monthly_syncs", {
   periodFrom: timestamp("period_from", { mode: "string" }),
   periodTo: timestamp("period_to", { mode: "string" }),
   status: text("status").notNull().default("active"), // 'active', 'outdated'
+  averageDensity: decimal("average_density", { precision: 5, scale: 3 }).default("0.800"),
   snapshotData: jsonb("snapshot_data"),
   createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),
   updatedAt: timestamp("updated_at", { mode: "string" }),

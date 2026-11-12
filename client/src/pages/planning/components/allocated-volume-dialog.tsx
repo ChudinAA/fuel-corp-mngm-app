@@ -22,6 +22,7 @@ interface SupplierAllocatedVolume {
   periodFrom: string;
   periodTo: string;
   volumeTonnes: string;
+  scenarioId: string | null;
 }
 
 interface AllocatedVolumeDialogProps {
@@ -30,6 +31,7 @@ interface AllocatedVolumeDialogProps {
   supplierId: string;
   supplierName: string;
   period?: PlanningPeriod;
+  scenarioId: string | null;
 }
 
 function getMonthOptionsFromPeriod(period?: PlanningPeriod) {
@@ -72,6 +74,7 @@ export function AllocatedVolumeDialog({
   supplierId,
   supplierName,
   period,
+  scenarioId,
 }: AllocatedVolumeDialogProps) {
   const { toast } = useToast();
   const months = getMonthOptionsFromPeriod(period);
@@ -80,9 +83,9 @@ export function AllocatedVolumeDialog({
   const [saving, setSaving] = useState(false);
 
   const { data: existingVolumes = [] } = useQuery<SupplierAllocatedVolume[]>({
-    queryKey: ["/api/planning/allocated-volumes/by-supplier", supplierId],
+    queryKey: ["/api/planning/allocated-volumes/by-supplier", supplierId, scenarioId],
     queryFn: async () =>
-      (await apiRequest("GET", `/api/planning/allocated-volumes/by-supplier/${supplierId}`)).json(),
+      (await apiRequest("GET", `/api/planning/allocated-volumes/by-supplier/${supplierId}?scenarioId=${scenarioId || ""}`)).json(),
     enabled: open && !!supplierId,
   });
 
@@ -93,7 +96,8 @@ export function AllocatedVolumeDialog({
     const existing = existingVolumes.find(
       (v) =>
         v.periodFrom.slice(0, 10) === selectedMonthData?.from &&
-        v.periodTo.slice(0, 10) === selectedMonthData?.to,
+        v.periodTo.slice(0, 10) === selectedMonthData?.to &&
+        (v.scenarioId || null) === scenarioId,
     );
     if (existing) {
       setVolume(existing.volumeTonnes);
@@ -117,11 +121,12 @@ export function AllocatedVolumeDialog({
         periodFrom: selectedMonthData.from,
         periodTo: selectedMonthData.to,
         volumeTonnes: volume,
+        scenarioId,
       });
       queryClient.invalidateQueries({ queryKey: ["/api/planning/summary/resources"] });
       queryClient.invalidateQueries({ queryKey: ["/api/planning/resources"] });
       queryClient.invalidateQueries({
-        queryKey: ["/api/planning/allocated-volumes/by-supplier", supplierId],
+        queryKey: ["/api/planning/allocated-volumes/by-supplier", supplierId, scenarioId],
       });
       toast({ title: "Выделенный объём сохранён" });
       onOpenChange(false);

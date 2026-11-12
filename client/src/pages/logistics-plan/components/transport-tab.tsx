@@ -850,9 +850,9 @@ export function TransportTab({ periodFrom, periodTo }: TransportTabProps) {
                         {unit.vehicle.model && (
                           <span className="text-xs text-muted-foreground">{unit.vehicle.model}</span>
                         )}
-                        {unit.vehicle.capacityTonnes != null && (
+                        {unit.vehicle.capacityM3 != null && (
                           <span className="text-xs text-muted-foreground">
-                            {formatTonnes(Number(unit.vehicle.capacityTonnes))} т
+                            {Number(unit.vehicle.capacityM3).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} м³
                           </span>
                         )}
                       </div>
@@ -866,9 +866,9 @@ export function TransportTab({ periodFrom, periodTo }: TransportTabProps) {
                     {unit.trailer?.regNumber ? (
                       <div className="flex flex-col gap-0.5">
                         <span className="text-sm">{unit.trailer.regNumber}</span>
-                        {unit.trailer.capacityTonnes != null && (
+                        {unit.trailer.capacityM3 != null && (
                           <span className="text-xs text-muted-foreground">
-                            {formatTonnes(Number(unit.trailer.capacityTonnes))} т
+                            {Number(unit.trailer.capacityM3).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} м³
                           </span>
                         )}
                       </div>

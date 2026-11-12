@@ -219,7 +219,12 @@ export function TransportUnitDialog({
                   <FormLabel>Тягач</FormLabel>
                   <Select
                     value={field.value || NONE_VALUE}
-                    onValueChange={(v) => field.onChange(v === NONE_VALUE ? null : v)}
+                    onValueChange={(v) => {
+                      const vehicleId = v === NONE_VALUE ? null : v;
+                      field.onChange(vehicleId);
+                      const capacity = vehicles.find((vehicle: any) => vehicle.id === vehicleId)?.capacityM3;
+                      if (capacity != null) form.setValue("trailerCapacityM3", String(capacity));
+                    }}
                   >
                     <FormControl>
                       <SelectTrigger data-testid="select-vehicle">
@@ -247,7 +252,12 @@ export function TransportUnitDialog({
                     <FormLabel>Полуприцеп</FormLabel>
                     <Select
                       value={field.value || NONE_VALUE}
-                      onValueChange={(v) => field.onChange(v === NONE_VALUE ? null : v)}
+                      onValueChange={(v) => {
+                        const trailerId = v === NONE_VALUE ? null : v;
+                        field.onChange(trailerId);
+                        const capacity = trailers.find((trailer: any) => trailer.id === trailerId)?.capacityM3;
+                        if (capacity != null) form.setValue("trailerCapacityM3", String(capacity));
+                      }}
                     >
                       <FormControl>
                         <SelectTrigger data-testid="select-trailer">

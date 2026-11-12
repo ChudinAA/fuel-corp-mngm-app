@@ -3,8 +3,6 @@ import { addMonths, endOfMonth, format, startOfMonth } from "date-fns";
 import { ru } from "date-fns/locale";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { TransportTab } from "./components/transport-tab";
 import { RoutesTab } from "./components/routes-tab";
 import { PlanningTab } from "./components/planning-tab";
@@ -25,7 +23,7 @@ function getDefaultPeriod(): LogisticsPeriod {
 function getQuickMonths() {
   const months = [];
   const now = new Date();
-  for (let i = -2; i <= 6; i++) {
+  for (let i = -6; i <= 6; i++) {
     const d = addMonths(now, i);
     months.push({
       label: format(d, "LLL yy", { locale: ru }),
@@ -49,18 +47,8 @@ function isActiveMonth(m: { from: Date; to: Date }, period: LogisticsPeriod) {
 
 export default function LogisticsPlanPage() {
   const [period, setPeriod] = useState<LogisticsPeriod>(getDefaultPeriod());
-  const [activeTab, setActiveTab] = useState("transport");
+  const [activeTab, setActiveTab] = useState("planning");
   const quickMonths = getQuickMonths();
-
-  const handleFromChange = (value: string) => {
-    if (!value) return;
-    setPeriod((prev) => ({ ...prev, from: new Date(value) }));
-  };
-
-  const handleToChange = (value: string) => {
-    if (!value) return;
-    setPeriod((prev) => ({ ...prev, to: new Date(value) }));
-  };
 
   const periodFrom = toInputDate(period.from);
   const periodTo = toInputDate(period.to);
@@ -77,28 +65,6 @@ export default function LogisticsPlanPage() {
       </div>
 
       <div className="flex flex-col gap-3 border rounded-md p-4 bg-muted/20">
-        <div className="flex items-end gap-4 flex-wrap">
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs text-muted-foreground">С</Label>
-            <Input
-              type="date"
-              value={periodFrom}
-              onChange={(e) => handleFromChange(e.target.value)}
-              className="w-40"
-              data-testid="input-period-from"
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs text-muted-foreground">По</Label>
-            <Input
-              type="date"
-              value={periodTo}
-              onChange={(e) => handleToChange(e.target.value)}
-              className="w-40"
-              data-testid="input-period-to"
-            />
-          </div>
-        </div>
         <div className="flex flex-wrap gap-2">
           {quickMonths.map((m) => (
             <Button
@@ -116,14 +82,14 @@ export default function LogisticsPlanPage() {
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1">
         <TabsList>
+          <TabsTrigger value="planning" data-testid="tab-planning">
+            Планирование
+          </TabsTrigger>
           <TabsTrigger value="transport" data-testid="tab-transport">
             Транспорт
           </TabsTrigger>
           <TabsTrigger value="routes" data-testid="tab-routes">
             Маршруты
-          </TabsTrigger>
-          <TabsTrigger value="planning" data-testid="tab-planning">
-            Планирование
           </TabsTrigger>
         </TabsList>
 

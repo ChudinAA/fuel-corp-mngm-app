@@ -321,6 +321,9 @@ export function VolumesTab({ period, scenarioId }: { period: PlanningPeriod; sce
                                     entityType="planning_resource"
                                     entityId={res.supplierId!}
                                     fieldKey="allocatedVolume"
+                                    periodFrom={periodFrom}
+                                    periodTo={periodTo}
+                                    scenarioId={scenarioId}
                                   />
                                 </span>
                               </div>
@@ -341,6 +344,9 @@ export function VolumesTab({ period, scenarioId }: { period: PlanningPeriod; sce
                                     entityType="planning_resource"
                                     entityId={res.supplierId!}
                                     fieldKey="demand"
+                                    periodFrom={periodFrom}
+                                    periodTo={periodTo}
+                                    scenarioId={scenarioId}
                                   />
                                 </span>
                               )}
@@ -372,6 +378,9 @@ export function VolumesTab({ period, scenarioId }: { period: PlanningPeriod; sce
                                     entityType="planning_resource"
                                     entityId={res.supplierId!}
                                     fieldKey="balance"
+                                    periodFrom={periodFrom}
+                                    periodTo={periodTo}
+                                    scenarioId={scenarioId}
                                   />
                                 </span>
                               )}
@@ -523,6 +532,9 @@ export function VolumesTab({ period, scenarioId }: { period: PlanningPeriod; sce
                             entityType="warehouse_plan"
                             entityId={row.warehouseId}
                             fieldKey="plannedIncome"
+                            periodFrom={periodFrom}
+                            periodTo={periodTo}
+                            scenarioId={scenarioId}
                           />
                         </div>
                       </TableCell>
@@ -535,6 +547,9 @@ export function VolumesTab({ period, scenarioId }: { period: PlanningPeriod; sce
                             entityType="warehouse_plan"
                             entityId={row.warehouseId}
                             fieldKey="plannedExpense"
+                            periodFrom={periodFrom}
+                            periodTo={periodTo}
+                            scenarioId={scenarioId}
                           />
                         </div>
                       </TableCell>
@@ -630,6 +645,9 @@ export function VolumesTab({ period, scenarioId }: { period: PlanningPeriod; sce
                                 entityType="customer_plan"
                                 entityId={row.customerId}
                                 fieldKey="volume"
+                                periodFrom={periodFrom}
+                                periodTo={periodTo}
+                                scenarioId={scenarioId}
                               />
                             </span>
                           </div>
@@ -692,6 +710,7 @@ export function VolumesTab({ period, scenarioId }: { period: PlanningPeriod; sce
           supplierId={allocatedVolumeDialog.supplierId}
           supplierName={allocatedVolumeDialog.supplierName}
           period={period}
+          scenarioId={scenarioId}
         />
       )}
 

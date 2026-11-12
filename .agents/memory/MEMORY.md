@@ -31,3 +31,4 @@
 - [OPT form/API boundaries](opt-form-contract-boundaries.md) — choose mixed-party bases by type and send canonical price IDs/indices, not UI selectors or route IDs.
 - [Equipment stock after deletion](equipment-zero-balance-cost.md) — an empty equipment balance can retain its last average cost; assert quantity and valuation separately.
 - [Equipment movement live cost](equipment-movement-live-cost.md) — return forms must fetch equipment cost for the selected date; the global query cache can otherwise reuse stale rates.
+- [Logistics capacity units](logistics-capacity-m3.md) — new vehicle capacity is stored in m³; never infer it from legacy tonnes without an approved density conversion.

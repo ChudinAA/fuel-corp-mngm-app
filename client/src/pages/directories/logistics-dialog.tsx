@@ -81,7 +81,7 @@ const logisticsFormSchema = z
     baseId: z.string().optional(),
     plateNumber: z.string().optional(),
     vehicleType: z.string().optional(),
-    capacityTonnes: z.string().optional(),
+    capacityM3: z.string().optional(),
     fullName: z.string().optional(),
     phone: z.string().optional(),
     licenseNumber: z.string().optional(),
@@ -163,7 +163,7 @@ export function AddLogisticsDialog({
       baseId: undefined,
       plateNumber: "",
       vehicleType: "",
-      capacityTonnes: "",
+      capacityM3: "",
       licenseNumber: "",
       licenseExpiry: "",
       storageCost: "",
@@ -199,7 +199,7 @@ export function AddLogisticsDialog({
 
     form.setValue("plateNumber", "");
     form.setValue("vehicleType", "");
-    form.setValue("capacityTonnes", "");
+    form.setValue("capacityM3", "");
     form.setValue("licenseNumber", "");
     form.setValue("licenseExpiry", "");
     form.setValue("notes", "");
@@ -242,7 +242,7 @@ export function AddLogisticsDialog({
           regNumber: data.plateNumber,
           carrierId: data.carrierId || null,
           model: data.vehicleType,
-          capacityTonnes: data.capacityTonnes || null,
+          capacityM3: data.capacityM3 || null,
           isActive: data.isActive,
         };
       } else if (data.type === "trailer") {
@@ -252,7 +252,7 @@ export function AddLogisticsDialog({
         payload = {
           regNumber: data.plateNumber,
           carrierId: data.carrierId || null,
-          capacityTonnes: data.capacityTonnes || null,
+          capacityM3: data.capacityM3 || null,
           isActive: data.isActive,
         };
       } else if (data.type === "driver") {
@@ -308,7 +308,7 @@ export function AddLogisticsDialog({
         baseId: undefined,
         plateNumber: "",
         vehicleType: "",
-        capacityTonnes: "",
+        capacityM3: "",
         licenseNumber: "",
         licenseExpiry: "",
         notes: "",
@@ -352,17 +352,17 @@ export function AddLogisticsDialog({
         formData.plateNumber = data.regNumber;
         formData.carrierId = data.carrierId || undefined;
         formData.vehicleType = data.model || "";
-        formData.capacityTonnes =
-          data.capacityTonnes != null
-            ? formatTonnesForInput(String(data.capacityTonnes))
+        formData.capacityM3 =
+          data.capacityM3 != null
+            ? String(data.capacityM3)
             : "";
       } else if (editItem.type === "trailer") {
         formData.name = "";
         formData.plateNumber = data.regNumber;
         formData.carrierId = data.carrierId || undefined;
-        formData.capacityTonnes =
-          data.capacityTonnes != null
-            ? formatTonnesForInput(String(data.capacityTonnes))
+        formData.capacityM3 =
+          data.capacityM3 != null
+            ? String(data.capacityM3)
             : "";
       } else if (editItem.type === "driver") {
         formData.name = data.fullName;
@@ -394,7 +394,7 @@ export function AddLogisticsDialog({
         baseId: undefined,
         plateNumber: "",
         vehicleType: "",
-        capacityTonnes: "",
+        capacityM3: "",
         licenseNumber: "",
         licenseExpiry: "",
         notes: "",
@@ -678,6 +678,14 @@ export function AddLogisticsDialog({
                         {...field}
                       />
                     </FormControl>
+                    {editItem &&
+                      (editItem.type === "vehicle" || editItem.type === "trailer") &&
+                      editItem.data.capacityTonnes != null &&
+                      editItem.data.capacityM3 == null && (
+                        <p className="text-xs text-muted-foreground">
+                          Старое значение в тоннах сохранено без изменений. Укажите вместимость в м³ вручную: автоматический перевод не выполняется.
+                        </p>
+                      )}
                     <FormMessage />
                   </FormItem>
                 )}
@@ -705,10 +713,10 @@ export function AddLogisticsDialog({
             {(selectedType === "vehicle" || selectedType === "trailer") && (
               <FormField
                 control={form.control}
-                name="capacityTonnes"
+                name="capacityM3"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Вместимость (т)</FormLabel>
+                    <FormLabel>Вместимость (м³)</FormLabel>
                     <FormControl>
                       <Input
                         type="number"

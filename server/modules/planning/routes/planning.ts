@@ -18,6 +18,7 @@ import {
   supplierBases,
   bases,
   planEntries,
+  logisticsPlanRoutes,
 } from "@shared/schema";
 import { normalizePlanningVolumeFields } from "../unit-calculations";
 
@@ -36,8 +37,12 @@ async function autoResyncIfNeeded(entryDate: string, scenarioId?: string | null)
     if (!existingSync) return;
 
     // Refresh snapshot
-    const conditions: any[] = [isNull(planEntries.deletedAt), gte(planEntries.date, periodFrom), lte(planEntries.date, periodTo)];
-    if (scenarioId) conditions.push(eq(planEntries.scenarioId, scenarioId));
+    const conditions: any[] = [
+      isNull(planEntries.deletedAt),
+      gte(planEntries.date, periodFrom),
+      lte(planEntries.date, periodTo),
+      scenarioId ? eq(planEntries.scenarioId, scenarioId) : isNull(planEntries.scenarioId),
+    ];
     const entries = await db.select().from(planEntries).where(and(...conditions));
 
     await storage.logisticsPlan.updateSync(existingSync.id, {
@@ -47,12 +52,20 @@ async function autoResyncIfNeeded(entryDate: string, scenarioId?: string | null)
     });
 
     // Re-run auto-assignment engine so calendar routes stay current
+    await db.update(logisticsPlanRoutes)
+      .set({ deletedAt: new Date().toISOString() })
+      .where(and(
+        eq(logisticsPlanRoutes.syncId, existingSync.id),
+        eq(logisticsPlanRoutes.status, "auto"),
+        isNull(logisticsPlanRoutes.deletedAt),
+      ));
     const { runAutoAssignment } = await import("../../logistics-plan/engine/auto-assign");
     const stats = await runAutoAssignment({
       syncId: existingSync.id,
       periodFrom,
       periodTo,
       scenarioId: scenarioId || null,
+      averageDensity: Number(existingSync.averageDensity ?? 0.8),
     });
 
     await storage.logisticsPlan.createNotification({
@@ -239,7 +252,7 @@ export function registerPlanningRoutes(app: Express) {
     requirePermission("planning", "view"),
     async (req, res) => {
       try {
-        const { warehouseId, dateFrom, dateTo } = req.query as Record<string, string>;
+        const { warehouseId, dateFrom, dateTo, scenarioId } = req.query as Record<string, string>;
         if (!warehouseId || !dateFrom || !dateTo) {
           return res.status(400).json({ message: "warehouseId, dateFrom и dateTo обязательны" });
         }
@@ -247,6 +260,7 @@ export function registerPlanningRoutes(app: Express) {
           warehouseId,
           dateFrom,
           dateTo,
+          scenarioId || null,
         );
         res.json(allocations);
       } catch (error: any) {
@@ -341,11 +355,11 @@ export function registerPlanningRoutes(app: Express) {
     requirePermission("planning", "view"),
     async (req, res) => {
       try {
-        const { periodFrom, periodTo } = req.query as Record<string, string>;
+        const { periodFrom, periodTo, scenarioId } = req.query as Record<string, string>;
         if (!periodFrom || !periodTo) {
           return res.status(400).json({ message: "periodFrom и periodTo обязательны" });
         }
-        const volumes = await storage.planning.getSupplierAllocatedVolumes(periodFrom, periodTo);
+        const volumes = await storage.planning.getSupplierAllocatedVolumes(periodFrom, periodTo, scenarioId || null);
         res.json(volumes);
       } catch (error: any) {
         console.error("Error fetching allocated volumes:", error);
@@ -360,7 +374,8 @@ export function registerPlanningRoutes(app: Express) {
     requirePermission("planning", "view"),
     async (req, res) => {
       try {
-        const volumes = await storage.planning.getSupplierAllocatedVolumesBySupplier(req.params.supplierId);
+        const { scenarioId } = req.query as Record<string, string | undefined>;
+        const volumes = await storage.planning.getSupplierAllocatedVolumesBySupplier(req.params.supplierId, scenarioId || null);
         res.json(volumes);
       } catch (error: any) {
         console.error("Error fetching allocated volumes by supplier:", error);
@@ -528,11 +543,13 @@ export function registerPlanningRoutes(app: Express) {
     requirePermission("planning", "view"),
     async (req, res) => {
       try {
-        const { entityType, entityId, fieldKey } = req.query as Record<string, string>;
+        const { entityType, entityId, fieldKey, periodFrom, periodTo, scenarioId } = req.query as Record<string, string>;
         if (!entityType || !entityId || !fieldKey) {
           return res.status(400).json({ message: "entityType, entityId и fieldKey обязательны" });
         }
-        const comments = await storage.planning.getPlanningComments(entityType, entityId, fieldKey);
+        const comments = await storage.planning.getPlanningComments(
+          entityType, entityId, fieldKey, periodFrom, periodTo, scenarioId || null,
+        );
         res.json(comments);
       } catch (error: any) {
         console.error("Error fetching planning comments:", error);
@@ -549,6 +566,9 @@ export function registerPlanningRoutes(app: Express) {
       try {
         const data = insertPlanningCommentSchema.parse({
           ...req.body,
+          periodFrom: req.body.periodFrom || null,
+          periodTo: req.body.periodTo || null,
+          scenarioId: req.body.scenarioId || null,
           userId: String(req.session.userId),
         });
         const created = await storage.planning.createPlanningComment(data);
@@ -692,7 +712,8 @@ export function registerPlanningRoutes(app: Express) {
     requirePermission("planning", "view"),
     async (req, res) => {
       try {
-        const scenarios = await storage.planning.getPlanningScenarios();
+        const { periodFrom, periodTo } = req.query as Record<string, string | undefined>;
+        const scenarios = await storage.planning.getPlanningScenarios(periodFrom, periodTo);
         res.json(scenarios);
       } catch (error: any) {
         console.error("Error fetching planning scenarios:", error);
@@ -707,19 +728,28 @@ export function registerPlanningRoutes(app: Express) {
     requirePermission("planning", "allocate"),
     async (req, res) => {
       try {
-        const { name, description, basedOnScenarioId, cloneFrom } = req.body as {
+        const { name, description, basedOnScenarioId, cloneFrom, periodFrom, periodTo } = req.body as {
           name: string;
           description?: string;
           basedOnScenarioId?: string | null;
           cloneFrom?: string | null;
+          periodFrom: string;
+          periodTo: string;
         };
-        if (!name) {
-          return res.status(400).json({ message: "Название сценария обязательно" });
+        if (!name || !periodFrom || !periodTo) {
+          return res.status(400).json({ message: "Название сценария и месяц обязательны" });
+        }
+        const [year, month, day] = periodFrom.split("-").map(Number);
+        const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+        if (day !== 1 || monthEnd !== periodTo) {
+          return res.status(400).json({ message: "Сценарий должен быть привязан к одному календарному месяцу" });
         }
         const scenarioData = {
           name,
           description: description || null,
           isActive: false,
+          periodFrom,
+          periodTo,
           basedOnScenarioId: basedOnScenarioId || null,
           createdById: String(req.session.userId),
         };

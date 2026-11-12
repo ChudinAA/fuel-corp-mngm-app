@@ -23,6 +23,8 @@ import {
   deliveryCost,
   logisticsCarriers,
   logisticsTransportUnits,
+  logisticsVehicles,
+  logisticsTrailers,
   logisticsDriverSchedule,
   logisticsVehicleAvailability,
   logisticsPlanRoutes,
@@ -32,6 +34,7 @@ import {
   warehouses,
 } from "@shared/schema";
 import { DELIVERY_ENTITY_TYPE } from "@shared/constants";
+import { capacityTonnesFromM3 } from "./capacity-calculations";
 
 // ─── date helpers ─────────────────────────────────────────────────────────────
 
@@ -58,6 +61,7 @@ function overlaps(a1: string, a2: string, b1: string, b2: string): boolean {
 
 interface RouteRequirement {
   planEntryId: string;
+  volumeTonnes: number;
   fromEntityType: string;
   fromEntityId: string;
   fromEntityName: string;
@@ -103,8 +107,9 @@ export async function runAutoAssignment(opts: {
   periodTo: string;
   scenarioId?: string | null;
   userId?: string;
+  averageDensity: number;
 }): Promise<{ created: number; deadheads: number; unassigned: number }> {
-  const { syncId, periodFrom, periodTo, scenarioId, userId } = opts;
+  const { syncId, periodFrom, periodTo, scenarioId, userId, averageDensity } = opts;
 
   // ── 1. Load all reference data in parallel ──────────────────────────────────
   const periodConditions = (dateCol: any) =>
@@ -131,7 +136,7 @@ export async function runAutoAssignment(opts: {
           isNull(planEntries.deletedAt),
           gte(planEntries.date, periodFrom),
           lte(planEntries.date, periodTo),
-          ...(scenarioId ? [eq(planEntries.scenarioId, scenarioId)] : []),
+          scenarioId ? eq(planEntries.scenarioId, scenarioId) : isNull(planEntries.scenarioId),
         ),
       ),
 
@@ -197,6 +202,12 @@ export async function runAutoAssignment(opts: {
       .from(logisticsUnitExtraDrivers)
       .where(isNull(logisticsUnitExtraDrivers.deletedAt)),
   ]);
+  const [vehicleCapacityRows, trailerCapacityRows] = await Promise.all([
+    db.select({ id: logisticsVehicles.id, capacityM3: logisticsVehicles.capacityM3 }).from(logisticsVehicles),
+    db.select({ id: logisticsTrailers.id, capacityM3: logisticsTrailers.capacityM3 }).from(logisticsTrailers),
+  ]);
+  const vehicleCapacityById = new Map(vehicleCapacityRows.map((row) => [row.id, row.capacityM3]));
+  const trailerCapacityById = new Map(trailerCapacityRows.map((row) => [row.id, row.capacityM3]));
 
   // ── 2. Build lookup maps ────────────────────────────────────────────────────
   const basesMap = new Map(allBases.map((b) => [b.id, b.name]));
@@ -329,6 +340,7 @@ export async function runAutoAssignment(opts: {
 
     requirements.push({
       planEntryId: entry.id,
+      volumeTonnes: Number(entry.volumeTonnes),
       fromEntityType,
       fromEntityId,
       fromEntityName,
@@ -434,16 +446,36 @@ export async function runAutoAssignment(opts: {
 
   for (const req of requirements) {
     let assigned = false;
+    let hasCapacityData = false;
 
     outer: for (const dc of req.matchingCosts) {
       const transitDays = dc.transitDays ?? 1;
       const dateEnd = req.deliveryDeadline;
       const dateStart = subtractDays(dateEnd, transitDays);
 
-      // Find units for this carrier
+      // A plan entry may need multiple units; the confirmed density converts
+      // the unit's cubic-meter capacity into carrying tonnes.
       const carrierUnits = allUnits.filter((u) => u.carrierId === dc.carrierId);
-
+      const selectedUnits: Array<{
+        unit: typeof allUnits[number];
+        needsDeadhead: boolean;
+        location: UnitLocation | undefined;
+        cargoTonnes: number;
+        dateStart: string;
+        dateEnd: string;
+        isDeadline: boolean;
+      }> = [];
+      let remainingTonnes = req.volumeTonnes;
       for (const unit of carrierUnits) {
+        if (remainingTonnes <= 0) break;
+        const capacityM3 = Number(
+          unit.trailerCapacityM3 ??
+          (unit.trailerId ? trailerCapacityById.get(unit.trailerId) : null) ??
+          (unit.vehicleId ? vehicleCapacityById.get(unit.vehicleId) : null),
+        );
+        const capacityTonnes = capacityTonnesFromM3(capacityM3, averageDensity);
+        if (!Number.isFinite(capacityTonnes) || capacityTonnes <= 0) continue;
+        hasCapacityData = true;
         const loc = unitLocation.get(unit.id);
         const needsDeadhead =
           !!loc?.entityId && loc.entityId !== req.fromEntityId;
@@ -455,63 +487,42 @@ export async function runAutoAssignment(opts: {
         const checkStart = needsDeadhead ? dh_ds : dateStart;
         const checkEnd = dateEnd;
 
-        if (!isAvailable(unit.id, unit.vehicleId, unit.driverId, checkStart, checkEnd)) {
-          // Deadline case: if АС unit finishes its last route before the deadline,
-          // try assigning the route as a deadline route (tight schedule)
-          if (dc.isAsCarrier) {
-            const busy = unitBusy.get(unit.id) ?? [];
-            const lastRoute = busy.sort((a, b) => b.dateEnd.localeCompare(a.dateEnd))[0];
-            if (lastRoute) {
-              const asDateStart = lastRoute.dateEnd; // starts right after current route ends
-              const asDateEnd = addDays(asDateStart, transitDays);
-              // Can it arrive by deadline?
-              if (asDateEnd <= dateEnd && isAvailable(unit.id, unit.vehicleId, unit.driverId, asDateStart, asDateEnd)) {
-                routesToInsert.push(makeRoute(unit.id, req, dc, asDateStart, asDateEnd, true, false, syncId, periodFrom, periodTo, scenarioId, userId));
-                markBusy(unit.id, asDateStart, asDateEnd);
-                unitLocation.set(unit.id, { entityType: req.toEntityType, entityId: req.toEntityId, name: req.toEntityName });
-                notificationsToInsert.push({
-                  type: "deadline",
-                  message: `Маршрут «${req.fromEntityName} → ${req.toEntityName}» назначен впритык к дедлайну (ТС ${unit.id.slice(0, 8)})`,
-                });
-                assigned = true;
-                break outer;
-              }
+        let unitDateStart = dateStart;
+        let unitDateEnd = dateEnd;
+        let isDeadline = false;
+        let available = isAvailable(unit.id, unit.vehicleId, unit.driverId, checkStart, checkEnd);
+        if (!available && dc.isAsCarrier) {
+          const busy = unitBusy.get(unit.id) ?? [];
+          const lastRoute = [...busy].sort((a, b) => b.dateEnd.localeCompare(a.dateEnd))[0];
+          if (lastRoute) {
+            const deadlineStart = lastRoute.dateEnd;
+            const deadlineEnd = addDays(deadlineStart, transitDays);
+            if (
+              deadlineEnd <= dateEnd &&
+              isAvailable(unit.id, unit.vehicleId, unit.driverId, deadlineStart, deadlineEnd)
+            ) {
+              unitDateStart = deadlineStart;
+              unitDateEnd = deadlineEnd;
+              isDeadline = true;
+              available = true;
             }
           }
-          continue; // try next unit
         }
+        if (!available) continue;
+        const cargoTonnes = Math.min(capacityTonnes, remainingTonnes);
+        selectedUnits.push({
+          unit,
+          needsDeadhead: isDeadline ? false : needsDeadhead,
+          location: loc,
+          cargoTonnes,
+          dateStart: unitDateStart,
+          dateEnd: unitDateEnd,
+          isDeadline,
+        });
+        remainingTonnes -= cargoTonnes;
+      }
 
-        // Insert deadhead if needed
-        if (needsDeadhead && loc?.entityId) {
-          routesToInsert.push({
-            transportUnitId: unit.id,
-            scenarioId,
-            syncId,
-            planEntryId: null,
-            deliveryCostId: null,
-            type: "deadhead",
-            status: "auto",
-            fromEntityType: loc.entityType,
-            fromEntityId: loc.entityId,
-            fromEntityName: loc.name,
-            toEntityType: req.fromEntityType,
-            toEntityId: req.fromEntityId,
-            toEntityName: req.fromEntityName,
-            dateStart: dh_ds,
-            dateEnd: dh_de,
-            priority: null,
-            isDeadline: false,
-            isUnplanned: false,
-            isOptimal: true,
-            isLate: false,
-            periodFrom,
-            periodTo,
-            createdById: userId ?? null,
-          });
-          markBusy(unit.id, dh_ds, dh_de);
-        }
-
-        // Check optimality: if a non-АС unit was chosen when АС was preferred
+      if (remainingTonnes <= 0) {
         const isOptimal = dc.isAsCarrier || !req.matchingCosts.some((c) => c.isAsCarrier);
         if (!isOptimal) {
           notificationsToInsert.push({
@@ -519,11 +530,48 @@ export async function runAutoAssignment(opts: {
             message: `Маршрут «${req.fromEntityName} → ${req.toEntityName}» назначен не оптимально (нет свободных машин АС)`,
           });
         }
-
-        routesToInsert.push(makeRoute(unit.id, req, dc, dateStart, dateEnd, false, !isOptimal, syncId, periodFrom, periodTo, scenarioId, userId));
-        markBusy(unit.id, dateStart, dateEnd);
-        unitLocation.set(unit.id, { entityType: req.toEntityType, entityId: req.toEntityId, name: req.toEntityName });
-
+        for (const selected of selectedUnits) {
+          const { unit, needsDeadhead, location, cargoTonnes, dateStart: unitDateStart, dateEnd: unitDateEnd, isDeadline } = selected;
+          const dhEnd = unitDateStart;
+          const dhStart = subtractDays(unitDateStart, 1);
+          if (needsDeadhead && location?.entityId) {
+            routesToInsert.push({
+              transportUnitId: unit.id,
+              scenarioId,
+              syncId,
+              planEntryId: null,
+              deliveryCostId: null,
+              type: "deadhead",
+              status: "auto",
+              fromEntityType: location.entityType,
+              fromEntityId: location.entityId,
+              fromEntityName: location.name,
+              toEntityType: req.fromEntityType,
+              toEntityId: req.fromEntityId,
+              toEntityName: req.fromEntityName,
+              dateStart: dhStart,
+              dateEnd: dhEnd,
+              priority: null,
+              isDeadline: false,
+              isUnplanned: false,
+              isOptimal: true,
+              isLate: false,
+              periodFrom,
+              periodTo,
+              createdById: userId ?? null,
+            });
+            markBusy(unit.id, dhStart, dhEnd);
+          }
+          routesToInsert.push(makeRoute(unit.id, req, dc, unitDateStart, unitDateEnd, isDeadline, !isOptimal, syncId, periodFrom, periodTo, scenarioId, userId, cargoTonnes));
+          markBusy(unit.id, unitDateStart, unitDateEnd);
+          unitLocation.set(unit.id, { entityType: req.toEntityType, entityId: req.toEntityId, name: req.toEntityName });
+          if (isDeadline) {
+            notificationsToInsert.push({
+              type: "deadline",
+              message: `Маршрут «${req.fromEntityName} → ${req.toEntityName}» назначен впритык к дедлайну (ТС ${unit.id.slice(0, 8)})`,
+            });
+          }
+        }
         assigned = true;
         break outer;
       }
@@ -533,7 +581,9 @@ export async function runAutoAssignment(opts: {
       unassignedCount++;
       notificationsToInsert.push({
         type: "unassigned",
-        message: `Нет свободного ТС для маршрута «${req.fromEntityName} → ${req.toEntityName}» к ${req.deliveryDeadline.slice(0, 10)}`,
+        message: hasCapacityData
+          ? `Не хватает грузоподъёмности транспорта для ${req.volumeTonnes.toFixed(3)} т по маршруту «${req.fromEntityName} → ${req.toEntityName}» к ${req.deliveryDeadline.slice(0, 10)}`
+          : `Не указана вместимость транспорта в м³ для маршрута «${req.fromEntityName} → ${req.toEntityName}» (плотность ${averageDensity.toFixed(3)} т/м³)`,
       });
     }
   }
@@ -594,12 +644,14 @@ function makeRoute(
   periodTo: string,
   scenarioId: string | null | undefined,
   userId: string | undefined,
+  cargoTonnes: number,
 ) {
   return {
     transportUnitId,
     scenarioId,
     syncId,
     planEntryId: req.planEntryId,
+    cargoVolumeTonnes: cargoTonnes.toFixed(5),
     deliveryCostId: dc.id,
     type: "route",
     status: "auto",

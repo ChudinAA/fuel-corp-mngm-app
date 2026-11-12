@@ -24,6 +24,8 @@ export const planningScenarios = pgTable(
     name: text("name").notNull(),
     description: text("description"),
     isActive: boolean("is_active").default(false).notNull(),
+    periodFrom: timestamp("period_from", { mode: "string" }),
+    periodTo: timestamp("period_to", { mode: "string" }),
     basedOnScenarioId: uuid("based_on_scenario_id"),
     createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),
     createdById: uuid("created_by_id").references(() => users.id),
@@ -283,6 +285,9 @@ export const planningComments = pgTable(
     entityType: text("entity_type").notNull(),
     entityId: uuid("entity_id").notNull(),
     fieldKey: text("field_key").notNull(),
+    scenarioId: uuid("scenario_id").references(() => planningScenarios.id, { onDelete: "cascade" }),
+    periodFrom: timestamp("period_from", { mode: "string" }),
+    periodTo: timestamp("period_to", { mode: "string" }),
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id),

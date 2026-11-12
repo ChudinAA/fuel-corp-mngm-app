@@ -108,9 +108,10 @@ export function AllocationDialog({
   const handleSubmit = async (values: FormValues) => {
     setSaving(true);
     try {
+      const { volume, ...allocationFields } = values;
       await onSubmit({
-        ...values,
-        volumeTonnes: values.volume,
+        ...allocationFields,
+        volumeTonnes: volume,
       });
       onOpenChange(false);
     } finally {

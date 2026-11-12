@@ -76,6 +76,7 @@ export const logisticsVehicles = pgTable("logistics_vehicles", {
   regNumber: text("reg_number").notNull(),
   model: text("model"),
   capacityTonnes: decimal("capacity_tonnes", { precision: 15, scale: 5 }),
+  capacityM3: decimal("capacity_m3", { precision: 15, scale: 5 }),
   isActive: boolean("is_active").default(true),
   createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),
   updatedAt: timestamp("updated_at", { mode: "string" }),
@@ -97,6 +98,7 @@ export const logisticsTrailers = pgTable("logistics_trailers", {
   }),
   regNumber: text("reg_number").notNull(),
   capacityTonnes: decimal("capacity_tonnes", { precision: 15, scale: 5 }),
+  capacityM3: decimal("capacity_m3", { precision: 15, scale: 5 }),
   isActive: boolean("is_active").default(true),
   createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),
   updatedAt: timestamp("updated_at", { mode: "string" }),
@@ -192,12 +194,14 @@ export const insertLogisticsVehicleSchema = createInsertSchema(
   logisticsVehicles,
   {
     capacityTonnes: z.coerce.string().optional().nullable(),
+    capacityM3: z.coerce.string().optional().nullable(),
   }
 ).omit({ id: true }).strict();
 export const insertLogisticsTrailerSchema = createInsertSchema(
   logisticsTrailers,
   {
     capacityTonnes: z.coerce.string().optional().nullable(),
+    capacityM3: z.coerce.string().optional().nullable(),
   }
 ).omit({ id: true }).strict();
 export const insertLogisticsDriverSchema = createInsertSchema(

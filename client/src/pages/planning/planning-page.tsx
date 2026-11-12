@@ -6,7 +6,23 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { AuditPanel } from "@/components/audit-panel";
 import { VolumesTab } from "./components/volumes-tab";
 import { WarehousesPlanFactTab } from "./components/warehouses-plan-fact-tab";
@@ -32,7 +48,7 @@ function getDefaultPeriod(): PlanningPeriod {
 function getQuickMonths() {
   const months = [];
   const now = new Date();
-  for (let i = -2; i <= 6; i++) {
+  for (let i = -6; i <= 6; i++) {
     const d = addMonths(now, i);
     months.push({
       label: format(d, "LLL yy", { locale: ru }),
@@ -52,6 +68,9 @@ export default function PlanningPage() {
   const [activeTab, setActiveTab] = useState("volumes");
   const [auditOpen, setAuditOpen] = useState(false);
   const [scenarioId, setScenarioId] = useState<string | null>(null);
+  const [densityDialogOpen, setDensityDialogOpen] = useState(false);
+  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [averageDensity, setAverageDensity] = useState("0.8");
   const quickMonths = getQuickMonths();
   const { toast } = useToast();
   const [, navigate] = useLocation();
@@ -59,6 +78,10 @@ export default function PlanningPage() {
 
   const periodFrom = toInputDate(period.from);
   const periodTo = toInputDate(period.to);
+  const changeMonth = (from: Date, to: Date) => {
+    setPeriod({ from, to });
+    setScenarioId(null);
+  };
 
   // Check if this month+scenario is already synced
   const syncStatusKey = ["/api/logistics-plan/sync/status", periodFrom, periodTo, scenarioId];
@@ -70,9 +93,16 @@ export default function PlanningPage() {
       return apiRequest("GET", `/api/logistics-plan/sync/status?${params}`).then((r) => r.json());
     },
   });
+  const { data: monthScenarios = [] } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["/api/planning/scenarios", periodFrom, periodTo],
+    queryFn: () => apiRequest("GET", `/api/planning/scenarios?periodFrom=${periodFrom}&periodTo=${periodTo}`).then((r) => r.json()),
+  });
 
   const isAlreadySynced = syncStatus?.isActive === true;
   const syncedAt = syncStatus?.sync?.updatedAt || syncStatus?.sync?.createdAt;
+  const activeScenarioName = syncStatus?.sync?.scenarioId
+    ? monthScenarios.find((s) => s.id === syncStatus.sync.scenarioId)?.name || "Сценарий"
+    : "Основной";
 
   const syncMutation = useMutation({
     mutationFn: () =>
@@ -80,26 +110,32 @@ export default function PlanningPage() {
         periodFrom,
         periodTo,
         scenarioId: scenarioId || null,
+        averageDensity: Number(averageDensity.replace(",", ".")),
       }).then((r) => r.json()),
     onSuccess: () => {
       toast({ title: "План синхронизирован с логистикой" });
+      setDensityDialogOpen(false);
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync/status"] });
       navigate("/logistics-plan");
     },
     onError: (e: any) => toast({ title: e?.message || "Ошибка синхронизации", variant: "destructive" }),
   });
 
-  const handleFromChange = (val: string) => {
-    if (!val) return;
-    const d = new Date(val + "T00:00:00");
-    setPeriod((p) => ({ ...p, from: d }));
-  };
-
-  const handleToChange = (val: string) => {
-    if (!val) return;
-    const d = new Date(val + "T00:00:00");
-    setPeriod((p) => ({ ...p, to: d }));
-  };
+  const cancelMutation = useMutation({
+    mutationFn: () => apiRequest("POST", "/api/logistics-plan/sync/cancel", {
+      periodFrom,
+      periodTo,
+      scenarioId: syncStatus?.sync?.scenarioId || null,
+    }).then((r) => r.json()),
+    onSuccess: () => {
+      setCancelDialogOpen(false);
+      toast({ title: "Сценарий отменён", description: "Автоматические и ручные маршруты запуска удалены из активного плана." });
+      qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync/status"] });
+      qc.invalidateQueries({ queryKey: ["/api/logistics-plan/calendar"] });
+      qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync"] });
+    },
+    onError: (e: any) => toast({ title: e?.message || "Ошибка отмены сценария", variant: "destructive" }),
+  });
 
   const isActiveMonth = (m: { from: Date; to: Date }) =>
     toInputDate(m.from) === toInputDate(period.from) &&
@@ -129,7 +165,7 @@ export default function PlanningPage() {
                     : "bg-orange-500 hover:bg-orange-600 text-white shadow-sm"
                 }
                 size="sm"
-                onClick={() => !isAlreadySynced && syncMutation.mutate()}
+                onClick={() => !isAlreadySynced && setDensityDialogOpen(true)}
                 disabled={syncMutation.isPending || isAlreadySynced}
                 data-testid="button-sync-logistics"
               >
@@ -149,7 +185,7 @@ export default function PlanningPage() {
                 {isAlreadySynced ? (
                   <>
                     <CheckCircle2 className="h-3 w-3 text-green-500" />
-                    Синхронизирован
+                    Запущен: «{activeScenarioName}»
                     {syncedAt ? (
                       <>
                         {" "}·{" "}
@@ -160,11 +196,24 @@ export default function PlanningPage() {
                 ) : (
                   <>
                     <Clock className="h-3 w-3 text-muted-foreground" />
-                    Не запущен
+                    {syncStatus?.sync
+                      ? <>Сейчас запущен сценарий «{activeScenarioName}»</>
+                      : "Не запущен"}
                   </>
                 )}
               </span>
             </div>
+            {syncStatus?.sync && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setCancelDialogOpen(true)}
+                disabled={cancelMutation.isPending}
+                data-testid="button-cancel-logistics-plan"
+              >
+                Отменить сценарий
+              </Button>
+            )}
 
             <Button
               variant="outline"
@@ -181,40 +230,20 @@ export default function PlanningPage() {
           <ScenarioSelector
             selectedScenarioId={scenarioId}
             onScenarioChange={setScenarioId}
+            periodFrom={periodFrom}
+            periodTo={periodTo}
           />
         </div>
       </div>
 
       <div className="flex flex-col gap-3 border rounded-md p-4 bg-muted/20">
-        <div className="flex items-end gap-4 flex-wrap">
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs text-muted-foreground">От</Label>
-            <Input
-              type="date"
-              value={toInputDate(period.from)}
-              onChange={(e) => handleFromChange(e.target.value)}
-              className="w-40"
-              data-testid="input-period-from"
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs text-muted-foreground">До</Label>
-            <Input
-              type="date"
-              value={toInputDate(period.to)}
-              onChange={(e) => handleToChange(e.target.value)}
-              className="w-40"
-              data-testid="input-period-to"
-            />
-          </div>
-        </div>
         <div className="flex flex-wrap gap-2">
           {quickMonths.map((m) => (
             <Button
               key={m.label}
               variant={isActiveMonth(m) ? "default" : "outline"}
               size="sm"
-              onClick={() => setPeriod({ from: m.from, to: m.to })}
+              onClick={() => changeMonth(m.from, m.to)}
               data-testid={`button-month-${m.label}`}
             >
               {m.label}
@@ -248,6 +277,60 @@ export default function PlanningPage() {
         entityType="plan_entries"
         entityName="Планирование"
       />
+      <Dialog open={densityDialogOpen} onOpenChange={setDensityDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Подтвердите среднюю плотность</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">
+              По умолчанию используется 0,8 т/м³. Подтвердите значение или укажите своё — оно будет применено к расчёту вместимости транспорта.
+            </p>
+            <Label htmlFor="planning-average-density">Плотность, т/м³</Label>
+            <Input
+              id="planning-average-density"
+              type="number"
+              min="0.1"
+              max="2"
+              step="0.001"
+              value={averageDensity}
+              onChange={(e) => setAverageDensity(e.target.value)}
+              data-testid="input-average-density"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDensityDialogOpen(false)}>Отмена</Button>
+            <Button
+              onClick={() => syncMutation.mutate()}
+              disabled={syncMutation.isPending || !Number.isFinite(Number(averageDensity.replace(",", "."))) || Number(averageDensity.replace(",", ".")) < 0.1 || Number(averageDensity.replace(",", ".")) > 2}
+              data-testid="button-confirm-density"
+            >
+              {syncMutation.isPending ? "Запуск..." : "Подтвердить и запустить"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <AlertDialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Отменить запущенный сценарий?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Маршруты, созданные в этом запуске, включая вручную добавленные, будут скрыты из активного плана логистики. Записи планирования сохранятся.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Оставить</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                cancelMutation.mutate();
+              }}
+            >
+              Отменить сценарий
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

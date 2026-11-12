@@ -54,6 +54,7 @@ export interface ActualDetailItem {
   isExpense: boolean;
   balanceAfterTonnes: string | null;
   counterpartyName?: string | null;
+  productType?: string | null;
 }
 
 export interface PlanningResourceWithBasis {
@@ -137,7 +138,7 @@ export interface WarehouseSupplyTagWithSupplier extends WarehouseSupplyTag {
 
 export interface IPlanningStorage {
   // Scenarios
-  getPlanningScenarios(): Promise<PlanningScenario[]>;
+  getPlanningScenarios(periodFrom?: string, periodTo?: string): Promise<PlanningScenario[]>;
   createPlanningScenario(data: InsertPlanningScenario): Promise<PlanningScenario>;
   updatePlanningScenario(id: string, data: Partial<InsertPlanningScenario>, userId?: string): Promise<PlanningScenario | undefined>;
   deletePlanningScenario(id: string, userId?: string): Promise<boolean>;
@@ -149,14 +150,14 @@ export interface IPlanningStorage {
   updatePlanEntry(id: string, data: Partial<InsertPlanEntry>, userId?: string): Promise<PlanEntry | undefined>;
   deletePlanEntry(id: string, userId?: string): Promise<boolean>;
 
-  getFreeVolumeAllocations(warehouseId: string, dateFrom: string, dateTo: string): Promise<FreeVolumeAllocationWithNames[]>;
+  getFreeVolumeAllocations(warehouseId: string, dateFrom: string, dateTo: string, scenarioId?: string | null): Promise<FreeVolumeAllocationWithNames[]>;
   createFreeVolumeAllocation(data: InsertFreeVolumeAllocation): Promise<FreeVolumeAllocation>;
   updateFreeVolumeAllocation(id: string, data: Partial<InsertFreeVolumeAllocation>, userId?: string): Promise<FreeVolumeAllocation | undefined>;
   deleteFreeVolumeAllocation(id: string, userId?: string): Promise<boolean>;
 
-  getSupplierAllocatedVolumes(periodFrom: string, periodTo: string): Promise<SupplierAllocatedVolume[]>;
+  getSupplierAllocatedVolumes(periodFrom: string, periodTo: string, scenarioId?: string | null): Promise<SupplierAllocatedVolume[]>;
   upsertSupplierAllocatedVolume(data: InsertSupplierAllocatedVolume): Promise<SupplierAllocatedVolume>;
-  getSupplierAllocatedVolumesBySupplier(supplierId: string): Promise<SupplierAllocatedVolume[]>;
+  getSupplierAllocatedVolumesBySupplier(supplierId: string, scenarioId?: string | null): Promise<SupplierAllocatedVolume[]>;
 
   getPlanningResources(): Promise<PlanningResourceWithSupplier[]>;
   createPlanningResource(data: InsertPlanningResource): Promise<PlanningResource>;
@@ -166,7 +167,7 @@ export interface IPlanningStorage {
   getPlanningSettings(): Promise<Record<string, string>>;
   upsertPlanningSetting(key: string, value: string, userId?: string): Promise<void>;
 
-  getPlanningComments(entityType: string, entityId: string, fieldKey: string): Promise<PlanningCommentWithUser[]>;
+  getPlanningComments(entityType: string, entityId: string, fieldKey: string, periodFrom?: string, periodTo?: string, scenarioId?: string | null): Promise<PlanningCommentWithUser[]>;
   createPlanningComment(data: InsertPlanningComment): Promise<PlanningComment>;
   updatePlanningComment(id: string, userId: string, data: { text?: string; isHighPriority?: boolean }): Promise<PlanningComment | null>;
   deletePlanningComment(id: string, userId: string): Promise<boolean>;

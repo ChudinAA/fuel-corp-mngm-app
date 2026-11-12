@@ -252,8 +252,8 @@ export function GenericLogisticsTab({
             <TableCell className="font-medium">{item.regNumber}</TableCell>
             <TableCell className="text-sm text-muted-foreground">{item.model || "—"}</TableCell>
             <TableCell className="text-right tabular-nums text-sm">
-              {item.capacityTonnes != null
-                ? formatTonnes(Number(item.capacityTonnes))
+              {item.capacityM3 != null
+                ? `${Number(item.capacityM3).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} м³`
                 : <span className="text-muted-foreground">—</span>}
             </TableCell>
             {actionCell}
@@ -270,8 +270,8 @@ export function GenericLogisticsTab({
             </TableCell>
             <TableCell className="font-medium">{item.regNumber}</TableCell>
             <TableCell className="text-right tabular-nums text-sm">
-              {item.capacityTonnes != null
-                ? formatTonnes(Number(item.capacityTonnes))
+              {item.capacityM3 != null
+                ? `${Number(item.capacityM3).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} м³`
                 : <span className="text-muted-foreground">—</span>}
             </TableCell>
             {actionCell}
