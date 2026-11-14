@@ -206,6 +206,16 @@ export default function Integration1CPage() {
     getNextPageParam: (lastPage: any) => lastPage.hasMoreRequests ? lastPage.nextCursor : undefined,
     enabled: isAdmin && requestLogsDialogOpen,
   });
+  const isRefreshingRequestLogs = requestLogsPreviewQuery.isFetching || requestLogsQuery.isFetching;
+  const refreshRequestLogs = () => {
+    void Promise.all([
+      requestLogsPreviewQuery.refetch(),
+      queryClient.resetQueries({
+        queryKey: ["/api/admin/integrations/1c/logs", "pages"],
+        exact: true,
+      }),
+    ]);
+  };
   const requestLogs = requestLogsQuery.data?.pages.flatMap((page: any) => page.requests ?? []) ?? [];
   const requestLogPreviews = requestLogsPreviewQuery.data?.requests ?? [];
   const changePreviews = changesPreview?.changes ?? [];
@@ -474,7 +484,21 @@ export default function Integration1CPage() {
       <Card className="min-w-0">
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 pb-3">
           <div className="min-w-0">
-            <CardTitle className="text-lg">Журнал запросов</CardTitle>
+            <div className="flex items-center gap-2">
+              <CardTitle className="text-lg">Журнал запросов</CardTitle>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8"
+                aria-label="Обновить журнал запросов"
+                title="Обновить журнал запросов"
+                onClick={refreshRequestLogs}
+                disabled={isRefreshingRequestLogs}
+              >
+                <RefreshCw className={`h-4 w-4 ${isRefreshingRequestLogs ? "animate-spin" : ""}`} />
+              </Button>
+            </div>
             <CardDescription className="text-sm">
               Последние {requestLogPreviews.length} из {requestLogsPreviewQuery.data?.totalCount ?? 0} запросов · токены и тела запросов не сохраняются.
             </CardDescription>
