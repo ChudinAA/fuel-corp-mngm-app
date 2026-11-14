@@ -661,6 +661,27 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.ok(publicOpenApi.data.paths["/exchange-rates"]);
   assert.ok(publicOpenApi.data.paths["/bases"]);
   assert.ok(publicOpenApi.data.paths["/prices"]);
+  let methodMismatch;
+  for (const [path, operations] of Object.entries(publicOpenApi.data.paths)) {
+    for (const supportedMethod of ["get", "post"].filter((method) => operations[method])) {
+      assert.ok(operations[supportedMethod].responses["405"], `${supportedMethod.toUpperCase()} ${path} documents 405`);
+      const wrongMethod = supportedMethod === "get" ? "POST" : "GET";
+      const mismatch = await fetchJson(`${apiRoot}${path}`, {
+        method: wrongMethod,
+        cookie: null,
+      });
+      assert.equal(mismatch.response.status, 405, `${wrongMethod} ${path} is rejected`);
+      assert.match(mismatch.response.headers.get("content-type") ?? "", /application\/json/);
+      assert.equal(mismatch.data.code, "method_not_allowed");
+      assert.match(mismatch.response.headers.get("allow") ?? "", new RegExp(`\\b${supportedMethod.toUpperCase()}\\b`));
+      if (path === "/counterparties/sync") methodMismatch = mismatch;
+    }
+  }
+  assert.ok(methodMismatch?.requestId, "wrong-method request includes a traceable request ID");
+  const unknownEndpoint = await fetchJson(`${apiRoot}/not-a-real-endpoint`, { cookie: null });
+  assert.equal(unknownEndpoint.response.status, 404);
+  assert.match(unknownEndpoint.response.headers.get("content-type") ?? "", /application\/json/);
+  assert.equal(unknownEndpoint.data.code, "endpoint_not_found");
   assert.equal(Object.hasOwn(publicOpenApi.data.components.schemas.NomenclatureSyncItem.properties, "is_default"), false);
   for (const [path, methods] of Object.entries(publicOpenApi.data.paths)) {
     for (const operation of Object.values(methods)) {
@@ -985,6 +1006,10 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     [conflict.requestId],
   );
   assert.equal(failedItemLog.rows[0].error_code, "item_errors");
+  const methodMismatchLog = await waitForRequestLog(methodMismatch.requestId);
+  assert.equal(methodMismatchLog.status_code, 405);
+  assert.equal(methodMismatchLog.error_code, "method_not_allowed");
+  assert.equal(methodMismatchLog.response_content_type?.includes("application/json"), true);
   const audit = await pool.query(
     "SELECT operation, outcome, incoming_data, old_data, new_data FROM integration_change_logs WHERE request_id = $1",
     [imported.requestId],

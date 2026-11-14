@@ -39,6 +39,7 @@ const syncOperation = (summary: string, tag: string, schemaName: string) => ({
       "200": { description: "Обработка пакета завершена", content: { "application/json": { schema: batchResponse } } },
       "400": { description: "Некорректная структура запроса" },
       "401": { description: "Ключ отсутствует, неверен или отозван" },
+      "405": { description: "Метод не поддерживается для этого эндпоинта" },
     },
   },
 });
@@ -48,7 +49,11 @@ const readOperation = (summary: string, tag: string) => ({
     summary,
     description: "Возвращает только активные записи, уже связанные с Id_1c.",
     security: [{ bearerAuth: [] }],
-    responses: { "200": { description: "Справочник получен" }, "401": { description: "Неверный API-ключ" } },
+    responses: {
+      "200": { description: "Справочник получен" },
+      "401": { description: "Неверный API-ключ" },
+      "405": { description: "Метод не поддерживается для этого эндпоинта" },
+    },
   },
 });
 const pagedReadOperation = (summary: string, tag: string, description = "Постраничная выгрузка записей. Параметры limit и offset; максимальный limit — 500.") => ({
@@ -61,7 +66,12 @@ const pagedReadOperation = (summary: string, tag: string, description = "Пос�
       { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 500, default: 100 } },
       { name: "offset", in: "query", required: false, schema: { type: "integer", minimum: 0, default: 0 } },
     ],
-    responses: { "200": { description: "Страница справочника получена" }, "400": { description: "Некорректные параметры страницы" }, "401": { description: "Неверный API-ключ" } },
+    responses: {
+      "200": { description: "Страница справочника получена" },
+      "400": { description: "Некорректные параметры страницы" },
+      "401": { description: "Неверный API-ключ" },
+      "405": { description: "Метод не поддерживается для этого эндпоинта" },
+    },
   },
 });
 
@@ -203,7 +213,11 @@ export const openApiSpec = {
         summary: "Проверить доступность API",
         tags: ["Служебные"],
         security: [{ bearerAuth: [] }],
-        responses: { "200": { description: "API доступен" }, "401": { description: "Неверный API-ключ" } },
+        responses: {
+          "200": { description: "API доступен" },
+          "401": { description: "Неверный API-ключ" },
+          "405": { description: "Метод не поддерживается для этого эндпоинта" },
+        },
       },
     },
     "/counterparties": readOperation("Получить контрагентов", "Контрагенты"),
@@ -226,7 +240,11 @@ export const openApiSpec = {
         summary: "Получить базисы приложения",
         description: "Возвращает базисы, не удалённые в приложении. Идентификатор id — UUID приложения.",
         security: [{ bearerAuth: [] }],
-        responses: { "200": { description: "Базисы получены" }, "401": { description: "Неверный API-ключ" } },
+        responses: {
+          "200": { description: "Базисы получены" },
+          "401": { description: "Неверный API-ключ" },
+          "405": { description: "Метод не поддерживается для этого эндпоинта" },
+        },
       },
     },
     "/prices": pagedReadOperation(

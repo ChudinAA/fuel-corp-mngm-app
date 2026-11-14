@@ -929,6 +929,36 @@ export function registerIntegrationRoutes(app: Express) {
       nextCursor: hasMoreRequests ? requests[requests.length - 1]?.id ?? null : null,
     });
   }));
+
+  // Keep API clients out of the SPA fallback: documented paths with the wrong
+  // verb get 405, while unknown paths get a JSON 404 in both dev and production.
+  app.use(apiPrefix, (req, res) => {
+    const rawPath = req.originalUrl.split("?", 1)[0].slice(apiPrefix.length) || "/";
+    const endpointPath = rawPath.length > 1 ? rawPath.replace(/\/+$/, "") : rawPath;
+    const operation = openApiSpec.paths[endpointPath as keyof typeof openApiSpec.paths] as
+      | Record<string, unknown>
+      | undefined;
+
+    if (!operation) {
+      return res.status(404).json({
+        code: "endpoint_not_found",
+        message: "Эндпоинт интеграции не найден",
+      });
+    }
+
+    const allowedMethods = Object.keys(operation).map((method) => method.toUpperCase());
+    if (allowedMethods.includes("GET")) allowedMethods.push("HEAD");
+    allowedMethods.push("OPTIONS");
+    res.setHeader("Allow", allowedMethods.join(", "));
+
+    if (req.method === "OPTIONS") return res.status(204).end();
+
+    return res.status(405).json({
+      code: "method_not_allowed",
+      message: "Метод не поддерживается для этого эндпоинта",
+      allowed_methods: allowedMethods.filter((method) => method !== "OPTIONS"),
+    });
+  });
 }
 
 export async function enforceIntegrationMasterData(req: Request, res: Response, next: NextFunction) {
