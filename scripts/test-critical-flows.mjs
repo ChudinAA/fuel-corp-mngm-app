@@ -104,6 +104,11 @@ async function main({ createDatabase, run }) {
         ["--test", "tests/1c-integration-api.test.mjs"],
         appEnv,
       );
+      await run(
+        process.execPath,
+        ["--test", "tests/1c-integration-ui.test.mjs"],
+        appEnv,
+      );
       await stopApp();
       console.log("1C integration API tests passed.");
       return;
@@ -131,6 +136,11 @@ async function main({ createDatabase, run }) {
     await run(
       process.execPath,
       ["--test", "tests/1c-integration-api.test.mjs"],
+      appEnv,
+    );
+    await run(
+      process.execPath,
+      ["--test", "tests/1c-integration-ui.test.mjs"],
       appEnv,
     );
     await run(

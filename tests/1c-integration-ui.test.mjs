@@ -1,0 +1,325 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import pg from "pg";
+import WebSocket from "ws";
+
+const { Pool } = pg;
+const baseUrl = process.env.E2E_BASE_URL;
+const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
+const id1c = randomUUID();
+const types = [
+  { type: "supplier", table: "suppliers", inn: `1C-UI-${suffix}-S`, incomingName: `Входящий поставщик ${suffix}` },
+  { type: "customer", table: "customers", inn: `1C-UI-${suffix}-C`, incomingName: `Входящий покупатель ${suffix}` },
+  { type: "carrier", table: "logistics_carriers", inn: `1C-UI-${suffix}-T`, incomingName: `Входящий перевозчик ${suffix}` },
+];
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const candidateIds = new Map();
+let browser;
+let profileDir;
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+after(async () => {
+  await stopBrowser();
+  try {
+    await pool.query("DELETE FROM integration_change_logs WHERE id_1c = $1", [id1c]);
+    for (const { table, inn } of types) {
+      await pool.query(`DELETE FROM ${table} WHERE inn = $1`, [inn]);
+    }
+  } finally {
+    await pool.end();
+  }
+});
+
+async function seedConflicts() {
+  for (const entry of types) {
+    const moduleValue = entry.type === "customer" ? ", module" : "";
+    const modulePlaceholder = entry.type === "customer" ? ", 'both'" : "";
+    const seeded = await pool.query(
+      `INSERT INTO ${entry.table} (name, inn${moduleValue})
+       VALUES ($1, $3${modulePlaceholder}), ($2, $3${modulePlaceholder})
+       RETURNING id, name`,
+      [
+        `Кандидат A ${entry.type} ${suffix}`,
+        `Кандидат B ${entry.type} ${suffix}`,
+        entry.inn,
+      ],
+    );
+    const ordered = await pool.query(
+      `SELECT id FROM ${entry.table} WHERE inn = $1 ORDER BY name`,
+      [entry.inn],
+    );
+    candidateIds.set(entry.type, ordered.rows.map((row) => row.id));
+    assert.equal(seeded.rows.length, 2);
+    await pool.query(
+      `INSERT INTO integration_change_logs
+         (request_id, entity_type, id_1c, operation, outcome, incoming_data, error_code, error_message)
+       VALUES ($1, $2, $3, 'match', 'conflict', $4::jsonb, 'ambiguous_inn', 'По ИНН найдено несколько записей')`,
+      [
+        randomUUID(),
+        entry.type,
+        id1c,
+        JSON.stringify({
+          type: entry.type,
+          id_1c: id1c,
+          inn: entry.inn,
+          name: entry.incomingName,
+          full_name: null,
+          status: "active",
+        }),
+      ],
+    );
+  }
+}
+
+async function findChromium() {
+  const candidates = [
+    process.env.CHROMIUM_PATH,
+    "/repl/tools/bin/chromium",
+    ...process.env.PATH.split(path.delimiter).map((directory) => path.join(directory, "chromium")),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      await access(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // Try the next installed browser location.
+    }
+  }
+  throw new Error("Chromium is required for the 1C integration UI test.");
+}
+
+async function startBrowser() {
+  profileDir = await mkdtemp(path.join(os.tmpdir(), "replit-1c-ui-"));
+  const executable = await findChromium();
+  browser = spawn(executable, [
+    "--headless=new",
+    "--no-sandbox",
+    "--disable-setuid-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-gpu",
+    "--remote-debugging-address=127.0.0.1",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${profileDir}`,
+    "about:blank",
+  ], { stdio: ["ignore", "ignore", "ignore"] });
+
+  const portFile = path.join(profileDir, "DevToolsActivePort");
+  let port;
+  const portDeadline = Date.now() + 15_000;
+  while (Date.now() < portDeadline && !port) {
+    if (browser.exitCode !== null) throw new Error("Chromium exited before exposing its debugging port.");
+    try {
+      port = Number((await readFile(portFile, "utf8")).split(/\r?\n/)[0]);
+    } catch {
+      await delay(100);
+    }
+  }
+  assert.ok(port, "Chromium debugging port was created");
+
+  const targetDeadline = Date.now() + 15_000;
+  while (Date.now() < targetDeadline) {
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`).catch(() => null);
+    const targets = response?.ok ? await response.json() : [];
+    const page = targets.find((target) => target.type === "page" && target.url === "about:blank");
+    if (page) return page;
+    await delay(100);
+  }
+  throw new Error("Chromium did not expose a page target.");
+}
+
+async function connectPage(target) {
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  const pending = new Map();
+  const subscribers = new Set();
+  let nextId = 0;
+  await new Promise((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+  });
+  socket.on("message", (raw) => {
+    const message = JSON.parse(raw.toString());
+    if (message.id && pending.has(message.id)) {
+      const request = pending.get(message.id);
+      pending.delete(message.id);
+      message.error ? request.reject(new Error(message.error.message)) : request.resolve(message.result);
+    } else if (message.method) {
+      for (const subscriber of subscribers) subscriber(message.method, message.params);
+    }
+  });
+  return {
+    send(method, params = {}) {
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        socket.send(JSON.stringify({ id, method, params }));
+      });
+    },
+    evaluate(expression) {
+      return this.send("Runtime.evaluate", {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      }).then((result) => {
+        if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+        return result.result?.value;
+      });
+    },
+    subscribe(callback) {
+      subscribers.add(callback);
+      return () => subscribers.delete(callback);
+    },
+    close() {
+      socket.close();
+    },
+  };
+}
+
+async function waitFor(cdp, expression, label, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    last = await cdp.evaluate(expression).catch(() => null);
+    if (last) return last;
+    await delay(150);
+  }
+  throw new Error(`Timed out waiting for ${label}; last state: ${JSON.stringify(last)}`);
+}
+
+async function stopBrowser() {
+  if (browser && browser.exitCode === null) {
+    browser.kill("SIGTERM");
+    await new Promise((resolve) => {
+      const timeout = setTimeout(() => {
+        if (browser?.exitCode === null) browser.kill("SIGKILL");
+        resolve();
+      }, 3_000);
+      browser.once("exit", () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+  }
+  browser = undefined;
+  if (profileDir) {
+    await rm(profileDir, { recursive: true, force: true });
+    profileDir = undefined;
+  }
+}
+
+test("admin resolves supplier, customer and carrier conflicts from the 1C page", async () => {
+  assert.ok(baseUrl, "E2E_BASE_URL is required");
+  assert.ok(process.env.E2E_ADMIN_EMAIL && process.env.E2E_ADMIN_PASSWORD, "isolated admin credentials are available");
+  await seedConflicts();
+  const target = await startBrowser();
+  const cdp = await connectPage(target);
+  const failures = [];
+  const stopListening = cdp.subscribe((method, params) => {
+    if (method !== "Network.responseReceived" || !params.response?.url) return;
+    const url = new URL(params.response.url);
+    if (url.pathname.startsWith("/api/admin/integrations/1c/conflicts") && params.response.status >= 400) {
+      failures.push(`${params.response.status} ${url.pathname}`);
+    }
+  });
+
+  try {
+    await cdp.send("Page.enable");
+    await cdp.send("Runtime.enable");
+    await cdp.send("Network.enable");
+    await cdp.send("Page.navigate", { url: new URL("/auth", baseUrl).toString() });
+    await waitFor(cdp, `Boolean(document.querySelector('[data-testid="button-login"]'))`, "login form");
+    await cdp.evaluate(`(() => {
+      const email = document.querySelector('[data-testid="input-email"]');
+      const password = document.querySelector('[data-testid="input-password"]');
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setValue.call(email, ${JSON.stringify(process.env.E2E_ADMIN_EMAIL)});
+      email.dispatchEvent(new Event("input", { bubbles: true }));
+      setValue.call(password, ${JSON.stringify(process.env.E2E_ADMIN_PASSWORD)});
+      password.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector('[data-testid="button-login"]').click();
+    })()`);
+    await waitFor(
+      cdp,
+      `Boolean(document.querySelector("main")) && !document.querySelector('[data-testid="button-login"]')`,
+      "authenticated app shell",
+    );
+    await cdp.evaluate(`(() => {
+      window.history.pushState({}, "", "/admin/integrations-1c");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    })()`);
+    await waitFor(
+      cdp,
+      `document.body.innerText.includes("Неоднозначные ИНН") &&
+        ${JSON.stringify(types.map((entry) => entry.incomingName))}.every((name) => document.body.innerText.includes(name))`,
+      "all three conflict records",
+    );
+
+    for (const entry of types) {
+      const targetId = candidateIds.get(entry.type)[1];
+      const candidateName = `Кандидат B ${entry.type} ${suffix}`;
+      const rowState = await cdp.evaluate(`(() => {
+        const row = Array.from(document.querySelectorAll("article"))
+          .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
+        const select = row?.querySelector("select");
+        const button = row?.querySelector("button");
+        return {
+          options: Array.from(select?.options ?? []).map((option) => option.textContent.trim()),
+          disabledBeforeSelection: button?.disabled,
+        };
+      })()`);
+      assert.ok(rowState.options.some((option) => option.includes(candidateName)), `${entry.type} candidates appear in the UI`);
+      assert.equal(rowState.options.length, 3, `${entry.type} UI shows only its matching-ИНН candidates and placeholder`);
+      assert.equal(rowState.disabledBeforeSelection, true, "linking requires an explicit candidate selection");
+
+      await cdp.evaluate(`(() => {
+        const row = Array.from(document.querySelectorAll("article"))
+          .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
+        const select = row.querySelector("select");
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(targetId)});
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await waitFor(
+        cdp,
+        `(() => {
+          const row = Array.from(document.querySelectorAll("article"))
+            .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
+          return row?.querySelector("button")?.disabled === false;
+        })()`,
+        `${entry.type} link button enabled after choosing a candidate`,
+      );
+      await cdp.evaluate(`(() => {
+        const row = Array.from(document.querySelectorAll("article"))
+          .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
+        Array.from(row.querySelectorAll("button")).find((button) => button.innerText.includes("Связать")).click();
+      })()`);
+      await waitFor(
+        cdp,
+        `!Array.from(document.querySelectorAll("article"))
+          .some((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}))`,
+        `${entry.type} conflict removed after linking`,
+      );
+    }
+
+    const linkedEntities = await Promise.all(types.map(async ({ table, inn }) => {
+      const result = await pool.query(`SELECT id, id_1c FROM ${table} WHERE inn = $1 ORDER BY name`, [inn]);
+      return result.rows;
+    }));
+    for (let index = 0; index < types.length; index += 1) {
+      assert.equal(linkedEntities[index].length, 2, "linking preserves both local duplicate records");
+      assert.equal(linkedEntities[index][1].id, candidateIds.get(types[index].type)[1]);
+      assert.equal(linkedEntities[index][1].id_1c, id1c);
+      assert.equal(linkedEntities[index][0].id_1c, null);
+    }
+    assert.deepEqual(failures, []);
+  } finally {
+    stopListening();
+    cdp.close();
+    await stopBrowser();
+  }
+});

@@ -37,6 +37,8 @@ const inns = {
   carrier: `1C-TEST-${suffix}-T`,
   matched: `1C-TEST-${suffix}-M`,
   ambiguous: `1C-TEST-${suffix}-A`,
+  ambiguousCustomer: `1C-TEST-${suffix}-AC`,
+  ambiguousCarrier: `1C-TEST-${suffix}-AT`,
 };
 const trackedRequestIds = new Set();
 const apiKeyIds = new Set();
@@ -52,6 +54,10 @@ let localUnitId;
 let localNomenclatureId;
 let localBaseId;
 let localPriceId;
+let ambiguousSupplierCandidateIds = [];
+let ambiguousCustomerCandidateIds = [];
+let ambiguousCarrierCandidateIds = [];
+let ambiguousSupplierContractId;
 const testEditorEmail = `1c-editor-${suffix}@example.test`;
 
 async function fetchJson(path, { method = "GET", body, token, cookie = adminCookie } = {}) {
@@ -174,6 +180,7 @@ after(async () => {
       ids.existingCurrency, ids.targetCurrency, ids.currencyNew, ids.existingRate, ids.newRate,
     ]]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id = $1 OR id_1c = $2::uuid", [editorContractId ?? null, ids.contract]);
+    if (ambiguousSupplierContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [ambiguousSupplierContractId]);
     await pool.query("DELETE FROM nomenclature WHERE id = $1 OR id_1c = $2::uuid", [editorNomenclatureId ?? null, ids.nomenclature]);
     if (localContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [localContractId]);
     if (localNomenclatureId) await pool.query("DELETE FROM nomenclature WHERE id = $1", [localNomenclatureId]);
@@ -191,12 +198,17 @@ after(async () => {
     }
     await pool.query("DELETE FROM nomenclature_types WHERE id_1c = $1::uuid", [ids.nomenclatureType]);
     await pool.query("DELETE FROM units_of_measure WHERE id_1c = $1::uuid", [ids.unit]);
-    await pool.query("DELETE FROM suppliers WHERE id_1c = ANY($1::text[]) OR inn = ANY($2::text[])", [
+    await pool.query("DELETE FROM suppliers WHERE id_1c = ANY($1::text[]) OR inn = ANY($2::text[]) OR id = ANY($3::uuid[])", [
       [ids.supplier, ids.matchedSupplier, ids.ambiguous],
       [inns.supplier, inns.matched, inns.ambiguous],
+      ambiguousSupplierCandidateIds,
     ]);
-    await pool.query("DELETE FROM customers WHERE id_1c = $1", [ids.customer]);
-    await pool.query("DELETE FROM logistics_carriers WHERE id_1c = $1", [ids.carrier]);
+    await pool.query("DELETE FROM customers WHERE id_1c = $1 OR inn = $2 OR id = ANY($3::uuid[])", [
+      ids.customer, inns.ambiguousCustomer, ambiguousCustomerCandidateIds,
+    ]);
+    await pool.query("DELETE FROM logistics_carriers WHERE id_1c = $1 OR inn = $2 OR id = ANY($3::uuid[])", [
+      ids.carrier, inns.ambiguousCarrier, ambiguousCarrierCandidateIds,
+    ]);
     if (apiKeyIds.size) {
       const keys = [...apiKeyIds];
       await pool.query("DELETE FROM integration_request_logs WHERE api_key_id = ANY($1::uuid[])", [keys]);
@@ -956,23 +968,122 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(restoredCustomer.rows[0].deleted_at, null);
 
   await pool.query(
-    `INSERT INTO suppliers (name, inn) VALUES ('1C test duplicate A', $1), ('1C test duplicate B', $1)`,
+    `INSERT INTO suppliers (name, inn)
+     VALUES ('1C test duplicate A', $1), ('1C test duplicate B', $1)`,
     [inns.ambiguous],
   );
+  ambiguousSupplierCandidateIds = (await pool.query(
+    "SELECT id FROM suppliers WHERE inn = $1 ORDER BY name",
+    [inns.ambiguous],
+  )).rows.map((row) => row.id);
+  await pool.query(
+    `INSERT INTO customers (name, inn, module)
+     VALUES ('1C test customer duplicate A', $1, 'both'), ('1C test customer duplicate B', $1, 'both')`,
+    [inns.ambiguousCustomer],
+  );
+  ambiguousCustomerCandidateIds = (await pool.query(
+    "SELECT id FROM customers WHERE inn = $1 ORDER BY name",
+    [inns.ambiguousCustomer],
+  )).rows.map((row) => row.id);
+  await pool.query(
+    `INSERT INTO logistics_carriers (name, inn)
+     VALUES ('1C test carrier duplicate A', $1), ('1C test carrier duplicate B', $1)`,
+    [inns.ambiguousCarrier],
+  );
+  ambiguousCarrierCandidateIds = (await pool.query(
+    "SELECT id FROM logistics_carriers WHERE inn = $1 ORDER BY name",
+    [inns.ambiguousCarrier],
+  )).rows.map((row) => row.id);
+  const ambiguousSupplierContract = await pool.query(
+    `INSERT INTO counterparty_contracts (contract_name, contract_number, contract_date, supplier_id)
+     VALUES ($1, $2, '2026-11-10', $3) RETURNING id`,
+    [`Ambiguous link contract ${suffix}`, `AL-${suffix}`, ambiguousSupplierCandidateIds[1]],
+  );
+  ambiguousSupplierContractId = ambiguousSupplierContract.rows[0].id;
+
   const conflict = await fetchJson(`${apiRoot}/counterparties/sync`, {
     method: "POST",
     token: firstKey,
     cookie: null,
-    body: { items: [{
-      type: "supplier",
-      id_1c: ids.ambiguous,
-      inn: inns.ambiguous,
-      name: "Неоднозначное сопоставление",
-      status: "active",
-    }] },
+    body: { items: [
+      { type: "supplier", id_1c: ids.ambiguous, inn: inns.ambiguous, name: "Неоднозначный поставщик", status: "active" },
+      { type: "customer", id_1c: ids.ambiguous, inn: inns.ambiguousCustomer, name: "Неоднозначный покупатель", status: "active" },
+      { type: "carrier", id_1c: ids.ambiguous, inn: inns.ambiguousCarrier, name: "Неоднозначный перевозчик", status: "active" },
+    ] },
   });
-  assert.equal(conflict.data.results[0].outcome, "conflict");
-  assert.equal(conflict.data.results[0].code, "ambiguous_inn");
+  assert.deepEqual(conflict.data.counts, { conflict: 3 });
+  assert.ok(conflict.data.results.every((result) => result.code === "ambiguous_inn"));
+
+  const conflictList = await fetchJson("/api/admin/integrations/1c/conflicts");
+  assert.equal(conflictList.response.status, 200);
+  assert.equal(conflictList.data.conflicts.length, 3);
+  const supplierConflict = conflictList.data.conflicts.find((row) => row.entityType === "supplier");
+  const customerConflict = conflictList.data.conflicts.find((row) => row.entityType === "customer");
+  const carrierConflict = conflictList.data.conflicts.find((row) => row.entityType === "carrier");
+  assert.deepEqual(new Set(supplierConflict.candidates.map((row) => row.id)), new Set(ambiguousSupplierCandidateIds));
+  assert.deepEqual(new Set(customerConflict.candidates.map((row) => row.id)), new Set(ambiguousCustomerCandidateIds));
+  assert.deepEqual(new Set(carrierConflict.candidates.map((row) => row.id)), new Set(ambiguousCarrierCandidateIds));
+  assert.equal(
+    supplierConflict.candidates.some((row) => customerConflict.candidates.some((candidate) => candidate.id === row.id)),
+    false,
+    "conflict candidates are scoped to their own directory",
+  );
+
+  const unauthorizedConflictList = await fetchJson("/api/admin/integrations/1c/conflicts", { cookie: null });
+  assert.equal(unauthorizedConflictList.response.status, 401);
+  const wrongTypeCandidate = await fetchJson(
+    `/api/admin/integrations/1c/conflicts/supplier/${ids.ambiguous}/link`,
+    { method: "POST", body: { entityId: ambiguousCustomerCandidateIds[0] } },
+  );
+  assert.equal(wrongTypeCandidate.response.status, 409);
+  assert.equal(wrongTypeCandidate.data.code, "candidate_not_available");
+
+  const linkTargets = [
+    ["supplier", ambiguousSupplierCandidateIds[1]],
+    ["customer", ambiguousCustomerCandidateIds[0]],
+    ["carrier", ambiguousCarrierCandidateIds[1]],
+  ];
+  for (const [type, entityId] of linkTargets) {
+    const linked = await fetchJson(
+      `/api/admin/integrations/1c/conflicts/${type}/${ids.ambiguous}/link`,
+      { method: "POST", body: { entityId } },
+    );
+    assert.equal(linked.response.status, 200, JSON.stringify(linked.data));
+    assert.equal(linked.data.entity_id, entityId);
+  }
+
+  const [linkedSupplier, linkedCustomer, linkedCarrier, preservedContract, remainingConflicts] = await Promise.all([
+    pool.query("SELECT id, id_1c FROM suppliers WHERE inn = $1 ORDER BY name", [inns.ambiguous]),
+    pool.query("SELECT id, id_1c FROM customers WHERE inn = $1 ORDER BY name", [inns.ambiguousCustomer]),
+    pool.query("SELECT id, id_1c FROM logistics_carriers WHERE inn = $1 ORDER BY name", [inns.ambiguousCarrier]),
+    pool.query("SELECT supplier_id FROM counterparty_contracts WHERE id = $1", [ambiguousSupplierContractId]),
+    fetchJson("/api/admin/integrations/1c/conflicts"),
+  ]);
+  assert.equal(linkedSupplier.rows.length, 2, "neither supplier duplicate was deleted");
+  assert.equal(linkedCustomer.rows.length, 2, "neither customer duplicate was deleted");
+  assert.equal(linkedCarrier.rows.length, 2, "neither carrier duplicate was deleted");
+  assert.equal(linkedSupplier.rows.find((row) => row.id === ambiguousSupplierCandidateIds[1]).id_1c, ids.ambiguous);
+  assert.equal(linkedCustomer.rows.find((row) => row.id === ambiguousCustomerCandidateIds[0]).id_1c, ids.ambiguous);
+  assert.equal(linkedCarrier.rows.find((row) => row.id === ambiguousCarrierCandidateIds[1]).id_1c, ids.ambiguous);
+  assert.equal(preservedContract.rows[0].supplier_id, ambiguousSupplierCandidateIds[1], "supplier contracts remain attached");
+  assert.equal(remainingConflicts.data.conflicts.length, 0, "resolved conflicts leave the admin queue");
+
+  const retryAfterLink = await fetchJson(`${apiRoot}/counterparties/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [
+      { type: "supplier", id_1c: ids.ambiguous, inn: inns.ambiguous, name: "Поставщик после привязки", status: "active" },
+      { type: "customer", id_1c: ids.ambiguous, inn: inns.ambiguousCustomer, name: "Покупатель после привязки", status: "active" },
+      { type: "carrier", id_1c: ids.ambiguous, inn: inns.ambiguousCarrier, name: "Перевозчик после привязки", status: "active" },
+    ] },
+  });
+  assert.deepEqual(retryAfterLink.data.counts, { updated: 3 });
+  const linkAudits = await pool.query(
+    "SELECT entity_type, id_1c, outcome FROM integration_change_logs WHERE id_1c = $1 AND operation = 'admin_link'",
+    [ids.ambiguous],
+  );
+  assert.deepEqual(new Set(linkAudits.rows.map((row) => row.entity_type)), new Set(["supplier", "customer", "carrier"]));
 
   const unknownDeletion = await fetchJson(`${apiRoot}/counterparties/sync`, {
     method: "POST",

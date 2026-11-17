@@ -143,6 +143,7 @@ export default function Integration1CPage() {
   const [pendingDialogOpen, setPendingDialogOpen] = useState(false);
   const [changesDialogOpen, setChangesDialogOpen] = useState(false);
   const [requestLogsDialogOpen, setRequestLogsDialogOpen] = useState(false);
+  const [conflictSelections, setConflictSelections] = useState<Record<string, string>>({});
   const [detailDialog, setDetailDialog] = useState<{ title: string; description: string; data: unknown } | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [excludedIds, setExcludedIds] = useState<Set<number>>(new Set());
@@ -156,6 +157,11 @@ export default function Integration1CPage() {
   const { data: pendingPreview } = useQuery<PendingPage>({
     queryKey: ["/api/admin/integrations/1c/pending", "preview"],
     queryFn: async () => checkResponse(await apiRequest("GET", "/api/admin/integrations/1c/pending?limit=5")),
+    enabled: isAdmin,
+  });
+  const { data: conflictsData, isLoading: conflictsLoading } = useQuery<{ conflicts: any[] }>({
+    queryKey: ["/api/admin/integrations/1c/conflicts"],
+    queryFn: async () => checkResponse(await apiRequest("GET", "/api/admin/integrations/1c/conflicts")),
     enabled: isAdmin,
   });
   const pendingQuery = useInfiniteQuery<PendingPage>({
@@ -232,6 +238,7 @@ export default function Integration1CPage() {
     queryClient.invalidateQueries({ queryKey: ["/api/admin/integrations/1c/pending"] });
     queryClient.invalidateQueries({ queryKey: ["/api/admin/integrations/1c/logs"] });
     queryClient.invalidateQueries({ queryKey: ["/api/admin/integrations/1c/changes"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/integrations/1c/conflicts"] });
     queryClient.invalidateQueries({ queryKey: ["/api/integrations/1c/mode"] });
   };
   const keyMutation = useMutation({
@@ -273,6 +280,28 @@ export default function Integration1CPage() {
       });
     },
     onError: (error: Error) => toast({ title: "Не удалось обработать записи", description: error.message, variant: "destructive" }),
+  });
+  const linkConflictMutation = useMutation({
+    mutationFn: async ({ type, id1c, entityId }: { type: string; id1c: string; entityId: string }) => {
+      return checkResponse(await apiRequest(
+        "POST",
+        `/api/admin/integrations/1c/conflicts/${encodeURIComponent(type)}/${encodeURIComponent(id1c)}/link`,
+        { entityId },
+      ));
+    },
+    onSuccess: (_data, variables) => {
+      setConflictSelections((current) => {
+        const next = { ...current };
+        delete next[`${variables.type}:${variables.id1c}`];
+        return next;
+      });
+      refresh();
+      queryClient.invalidateQueries({ queryKey: ["/api/suppliers"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/customers"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/logistics/carriers"] });
+      toast({ title: "Связь с 1С сохранена", description: "Запись не объединялась; повторите синхронизацию из 1С." });
+    },
+    onError: (error: Error) => toast({ title: "Не удалось связать запись", description: error.message, variant: "destructive" }),
   });
 
   const copyKey = async () => {
@@ -478,6 +507,75 @@ export default function Integration1CPage() {
               )}
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      <Card className="min-w-0">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
+            Неоднозначные ИНН
+            <Badge variant={conflictsData?.conflicts.length ? "destructive" : "outline"}>
+              {conflictsData?.conflicts.length ?? 0}
+            </Badge>
+          </CardTitle>
+          <CardDescription className="text-sm">
+            Выберите запись того же справочника с совпадающим ИНН. Данные и связанные операции не объединяются.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="min-w-0 space-y-3">
+          {conflictsLoading ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Загрузка конфликтов…</div>
+          ) : (conflictsData?.conflicts.length ?? 0) === 0 ? (
+            <p className="text-sm text-muted-foreground">Необработанных конфликтов нет.</p>
+          ) : conflictsData!.conflicts.map((conflict: any) => {
+            const key = `${conflict.entityType}:${conflict.external1cId}`;
+            const incoming = conflict.incomingData ?? {};
+            const candidates = conflict.candidates ?? [];
+            return (
+              <article key={key} className="grid min-w-0 gap-3 rounded-md border p-3 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,1fr)_auto] lg:items-center">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline">{typeNames[conflict.entityType] ?? conflict.entityType}</Badge>
+                    <span className="break-words font-medium">{incoming.name ?? "Входящая запись из 1С"}</span>
+                  </div>
+                  <p className="mt-1 break-all text-xs text-muted-foreground">
+                    ИНН: {incoming.inn ?? "—"} · Id_1c: {conflict.external1cId}
+                  </p>
+                </div>
+                {candidates.length ? (
+                  <select
+                    className="h-9 min-w-0 rounded-md border bg-background px-3 text-sm"
+                    aria-label={`Локальная запись для ${incoming.name ?? conflict.external1cId}`}
+                    value={conflictSelections[key] ?? ""}
+                    onChange={(event) => setConflictSelections((current) => ({ ...current, [key]: event.target.value }))}
+                  >
+                    <option value="">Выберите запись ({candidates.length})</option>
+                    {candidates.map((candidate: any) => (
+                      <option key={candidate.id} value={candidate.id}>
+                        {candidate.name}{candidate.fullName && candidate.fullName !== candidate.name ? ` · ${candidate.fullName}` : ""} · {candidate.inn}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Нет подходящих активных несвязанных записей.</p>
+                )}
+                <Button
+                  size="sm"
+                  disabled={!conflictSelections[key] || !candidates.some((candidate: any) => candidate.id === conflictSelections[key]) || linkConflictMutation.isPending}
+                  onClick={() => linkConflictMutation.mutate({
+                    type: conflict.entityType,
+                    id1c: conflict.external1cId,
+                    entityId: conflictSelections[key],
+                  })}
+                >
+                  {linkConflictMutation.isPending && linkConflictMutation.variables?.type === conflict.entityType && linkConflictMutation.variables?.id1c === conflict.external1cId
+                    ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    : <Check className="mr-2 h-4 w-4" />}
+                  Связать
+                </Button>
+              </article>
+            );
+          })}
         </CardContent>
       </Card>
 

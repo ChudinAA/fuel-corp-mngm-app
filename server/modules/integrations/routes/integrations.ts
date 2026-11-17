@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Express, Request, Response, NextFunction } from "express";
 import { and, desc, eq, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -791,6 +791,158 @@ export function registerIntegrationRoutes(app: Express) {
       hasMore,
       nextCursor: hasMore ? pageRows[pageRows.length - 1]?.id ?? null : null,
     });
+  }));
+
+  app.get(`${adminBase}/conflicts`, requireAdministrator, asyncRoute(async (_req, res) => {
+    const queryResult = await db.execute(sql`
+      SELECT DISTINCT ON (entity_type, id_1c)
+        id, integration, request_id AS "requestId",
+        entity_type AS "entityType", entity_id AS "entityId",
+        id_1c AS "external1cId", operation, outcome,
+        incoming_data AS "incomingData", old_data AS "oldData",
+        new_data AS "newData", error_code AS "errorCode",
+        error_message AS "errorMessage", reviewed_at AS "reviewedAt",
+        reviewed_by_id AS "reviewedById", created_at AS "createdAt"
+      FROM integration_change_logs
+      WHERE integration = '1c'
+        AND outcome = 'conflict'
+        AND error_code = 'ambiguous_inn'
+        AND reviewed_at IS NULL
+      ORDER BY entity_type, id_1c, id DESC
+    `);
+    const conflictRows = (queryResult as any).rows as any[];
+    const conflicts = await Promise.all(conflictRows.map(async (row) => {
+      const type = row.entityType as CounterpartyType;
+      const table: any = tableByType[type];
+      const incomingData = row.incomingData ?? {};
+      if (!table || !incomingData.inn) return null;
+
+      const [alreadyLinked] = await db.select({ id: table.id }).from(table)
+        .where(eq(table.external1cId, row.external1cId))
+        .limit(1);
+      if (alreadyLinked) return null;
+
+      const candidates = await db.select({
+        id: table.id,
+        name: table.name,
+        fullName: table.fullName,
+        inn: table.inn,
+      }).from(table).where(and(
+        eq(table.inn, incomingData.inn),
+        isNull(table.external1cId),
+        eq(table.isActive, true),
+        isNull(table.deletedAt),
+      ));
+      return { ...row, candidates };
+    }));
+    res.json({ conflicts: conflicts.filter(Boolean) });
+  }));
+
+  app.post(`${adminBase}/conflicts/:type/:external1cId/link`, requireAdministrator, asyncRoute(async (req, res) => {
+    const type = req.params.type as CounterpartyType;
+    const external1cId = req.params.external1cId;
+    const parsed = z.object({ entityId: z.string().uuid() }).safeParse(req.body);
+    if (!allowedEntities.includes(type) || !external1cId || !parsed.success) {
+      return res.status(400).json({ code: "invalid_conflict_link", message: "Укажите тип, Id_1c и локальную запись" });
+    }
+
+    const table: any = tableByType[type];
+    const userId = req.session.userId!;
+    const requestId = randomUUID();
+    try {
+      const result = await db.transaction(async (tx) => {
+        const [conflict] = await tx.select().from(integrationChangeLogs).where(and(
+          eq(integrationChangeLogs.integration, "1c"),
+          eq(integrationChangeLogs.entityType, type),
+          eq(integrationChangeLogs.external1cId, external1cId),
+          eq(integrationChangeLogs.outcome, "conflict"),
+          eq(integrationChangeLogs.errorCode, "ambiguous_inn"),
+          isNull(integrationChangeLogs.reviewedAt),
+        )).orderBy(desc(integrationChangeLogs.id)).limit(1);
+        if (!conflict) return { status: 404, code: "conflict_not_found", message: "Необработанный конфликт не найден" };
+
+        const incomingData = conflict.incomingData as Record<string, unknown> | null;
+        const inn = incomingData?.inn;
+        if (typeof inn !== "string" || !inn) {
+          return { status: 409, code: "conflict_incomplete", message: "В записи конфликта отсутствует ИНН" };
+        }
+
+        const [existingLink] = await tx.select({ id: table.id }).from(table)
+          .where(eq(table.external1cId, external1cId)).limit(1);
+        if (existingLink) {
+          return { status: 409, code: "id_1c_already_linked", message: "Этот Id_1c уже связан с другой записью" };
+        }
+
+        const [entity] = await tx.select().from(table).where(and(
+          eq(table.id, parsed.data.entityId),
+          eq(table.inn, inn),
+          isNull(table.external1cId),
+          eq(table.isActive, true),
+          isNull(table.deletedAt),
+        )).limit(1).for("update");
+        if (!entity) {
+          return { status: 409, code: "candidate_not_available", message: "Запись не подходит: проверьте тип, ИНН и активность" };
+        }
+
+        const [updatedEntity] = await tx.update(table).set({
+          external1cId,
+          updatedAt: sql`NOW()`,
+          updatedById: userId,
+        }).where(eq(table.id, entity.id)).returning();
+        const auditData = {
+          type,
+          id_1c: external1cId,
+          inn,
+          name: typeof incomingData.name === "string" ? incomingData.name : "",
+          full_name: typeof incomingData.full_name === "string" ? incomingData.full_name : null,
+          status: typeof incomingData.status === "string" ? incomingData.status : null,
+        };
+        await insertChangeLog(tx, {
+          requestId,
+          type,
+          entityId: entity.id,
+          external1cId,
+          operation: "admin_link",
+          outcome: "updated",
+          incomingData: auditData,
+          oldData: {
+            id_1c: entity.external1cId ?? null,
+            inn: entity.inn ?? null,
+            name: entity.name,
+            full_name: entity.fullName ?? null,
+          },
+          newData: {
+            id_1c: updatedEntity.external1cId,
+            inn: updatedEntity.inn,
+            name: updatedEntity.name,
+            full_name: updatedEntity.fullName ?? null,
+          },
+        });
+        await tx.update(integrationChangeLogs).set({
+          reviewedAt: sql`NOW()`,
+          reviewedById: userId,
+        }).where(and(
+          eq(integrationChangeLogs.entityType, type),
+          eq(integrationChangeLogs.external1cId, external1cId),
+          eq(integrationChangeLogs.outcome, "conflict"),
+          eq(integrationChangeLogs.errorCode, "ambiguous_inn"),
+          isNull(integrationChangeLogs.reviewedAt),
+        ));
+        return { status: 200, entityId: updatedEntity.id };
+      });
+
+      if (result.status !== 200) {
+        return res.status(result.status).json({ code: result.code, message: result.message });
+      }
+      const topic = type === "supplier" ? "suppliers" : type === "customer" ? "customers" : "logistics-directories";
+      SSEService.notifyEntityChanged(topic);
+      res.json({ linked: true, type, id_1c: external1cId, entity_id: result.entityId });
+    } catch (error: any) {
+      if (error?.code === "23505") {
+        return res.status(409).json({ code: "id_1c_already_linked", message: "Этот Id_1c уже связан с другой записью" });
+      }
+      throw error;
+    }
   }));
 
   app.post(`${adminBase}/changes/:id/review`, requireAdministrator, asyncRoute(async (req, res) => {
