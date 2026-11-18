@@ -704,10 +704,22 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.ok(publicOpenApi.data.paths["/exchange-rates"]);
   assert.ok(publicOpenApi.data.paths["/bases"]);
   assert.ok(publicOpenApi.data.paths["/prices"]);
+  const documentedErrorStatuses = ["400", "401", "404", "405", "413", "500", "503"];
   let methodMismatch;
   for (const [path, operations] of Object.entries(publicOpenApi.data.paths)) {
     for (const supportedMethod of ["get", "post"].filter((method) => operations[method])) {
       assert.ok(operations[supportedMethod].responses["405"], `${supportedMethod.toUpperCase()} ${path} documents 405`);
+      for (const status of documentedErrorStatuses) {
+        const response = operations[supportedMethod].responses[status];
+        if (!response) continue;
+        const errorSchema = response.content?.["application/json"]?.schema;
+        assert.ok(errorSchema?.required?.includes("description"), `${status} ${supportedMethod.toUpperCase()} ${path} documents description`);
+        assert.equal(errorSchema.properties.description.type, "string");
+      }
+      if (supportedMethod === "post" && path.endsWith("/sync")) {
+        const resultSchema = operations[supportedMethod].responses["200"].content["application/json"].schema;
+        assert.ok(resultSchema.properties.results.items.required.includes("description"), `${path} results document description`);
+      }
       const wrongMethod = supportedMethod === "get" ? "POST" : "GET";
       const mismatch = await fetchJson(`${apiRoot}${path}`, {
         method: wrongMethod,
@@ -716,6 +728,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
       assert.equal(mismatch.response.status, 405, `${wrongMethod} ${path} is rejected`);
       assert.match(mismatch.response.headers.get("content-type") ?? "", /application\/json/);
       assert.equal(mismatch.data.code, "method_not_allowed");
+      assert.ok(mismatch.data.description);
       assert.match(mismatch.response.headers.get("allow") ?? "", new RegExp(`\\b${supportedMethod.toUpperCase()}\\b`));
       if (path === "/counterparties/sync") methodMismatch = mismatch;
     }
@@ -725,6 +738,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(unknownEndpoint.response.status, 404);
   assert.match(unknownEndpoint.response.headers.get("content-type") ?? "", /application\/json/);
   assert.equal(unknownEndpoint.data.code, "endpoint_not_found");
+  assert.ok(unknownEndpoint.data.description);
   assert.equal(Object.hasOwn(publicOpenApi.data.components.schemas.NomenclatureSyncItem.properties, "is_default"), false);
   for (const [path, methods] of Object.entries(publicOpenApi.data.paths)) {
     for (const operation of Object.values(methods)) {

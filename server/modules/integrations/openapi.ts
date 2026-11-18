@@ -58,6 +58,7 @@ const syncOperation = (summary: string, tag: string, schemaName: string) => ({
         description: "Ключ отсутствует, неверен или отозван",
         content: errorContent,
       },
+      "404": { description: "Эндпоинт интеграции не найден", content: errorContent },
       "405": {
         description: "Метод не поддерживается для этого эндпоинта",
         content: errorContent,
@@ -75,7 +76,10 @@ const readOperation = (summary: string, tag: string) => ({
     security: [{ bearerAuth: [] }],
     responses: {
       "200": { description: "Справочник получен" },
+      "400": { description: "Некорректный JSON запроса", content: errorContent },
+      "413": { description: "Размер запроса превышает допустимый предел", content: errorContent },
       "401": { description: "Неверный API-ключ", content: errorContent },
+      "404": { description: "Эндпоинт интеграции не найден", content: errorContent },
       "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
       "500": { description: "Внутренняя ошибка интеграции", content: errorContent },
       "503": { description: "Сервис временно недоступен", content: errorContent },
@@ -97,6 +101,7 @@ const pagedReadOperation = (summary: string, tag: string, description = "Пос�
       "400": { description: "Некорректные параметры страницы или JSON запроса", content: errorContent },
       "413": { description: "Размер запроса превышает допустимый предел", content: errorContent },
       "401": { description: "Неверный API-ключ", content: errorContent },
+      "404": { description: "Эндпоинт интеграции не найден", content: errorContent },
       "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
       "500": { description: "Внутренняя ошибка интеграции", content: errorContent },
       "503": { description: "Сервис временно недоступен", content: errorContent },
@@ -244,7 +249,10 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         responses: {
           "200": { description: "API доступен" },
+          "400": { description: "Некорректный JSON запроса", content: errorContent },
+          "413": { description: "Размер запроса превышает допустимый предел", content: errorContent },
           "401": { description: "Неверный API-ключ", content: errorContent },
+          "404": { description: "Эндпоинт интеграции не найден", content: errorContent },
           "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
           "503": { description: "Сервис временно недоступен", content: errorContent },
         },
@@ -272,7 +280,10 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         responses: {
           "200": { description: "Базисы получены" },
+          "400": { description: "Некорректный JSON запроса", content: errorContent },
+          "413": { description: "Размер запроса превышает допустимый предел", content: errorContent },
           "401": { description: "Неверный API-ключ", content: errorContent },
+          "404": { description: "Эндпоинт интеграции не найден", content: errorContent },
           "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
           "500": { description: "Внутренняя ошибка интеграции", content: errorContent },
           "503": { description: "Сервис временно недоступен", content: errorContent },
