@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Express, Request, Response, NextFunction } from "express";
-import { and, desc, eq, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../../db";
 import { requireAdministrator, requireAuth } from "../../../middleware/middleware";
@@ -70,6 +70,73 @@ const reviewTableByType: Record<string, any> = {
   currencies,
   exchange_rates: exchangeRates,
 };
+
+function parseIntegrationSearch(value: unknown): string[] | null {
+  if (value === undefined) return [];
+  if (typeof value !== "string" || value.length > 200) return null;
+  return value.trim().toLocaleLowerCase("ru").split(/\s+/).filter(Boolean).slice(0, 12);
+}
+
+function buildTextSearchConditions(terms: string[], fields: any[]) {
+  return terms.map((term) => {
+    const pattern = `%${term}%`;
+    return or(...fields.map((field) =>
+      sql`COALESCE((${field})::text, '') ILIKE ${pattern}`,
+    ))!;
+  });
+}
+
+const changeSearchFields = [
+  sql`${integrationChangeLogs.id}`,
+  sql`${integrationChangeLogs.entityType}`,
+  sql`${integrationChangeLogs.entityId}`,
+  sql`${integrationChangeLogs.external1cId}`,
+  sql`${integrationChangeLogs.requestId}`,
+  sql`${integrationChangeLogs.operation}`,
+  sql`${integrationChangeLogs.outcome}`,
+  sql`${integrationChangeLogs.errorCode}`,
+  sql`${integrationChangeLogs.errorMessage}`,
+  sql`${integrationChangeLogs.incomingData}::text`,
+  sql`${integrationChangeLogs.oldData}::text`,
+  sql`${integrationChangeLogs.newData}::text`,
+  sql`${integrationChangeLogs.createdAt}`,
+];
+
+const pendingSearchFields = [
+  sql`${integrationChangeLogs.id}`,
+  sql`${integrationChangeLogs.entityType}`,
+  sql`${integrationChangeLogs.entityId}`,
+  sql`${integrationChangeLogs.external1cId}`,
+  sql`${integrationChangeLogs.requestId}`,
+  sql`${integrationChangeLogs.operation}`,
+  sql`${integrationChangeLogs.errorCode}`,
+  sql`${integrationChangeLogs.errorMessage}`,
+  sql`${integrationChangeLogs.incomingData}::text`,
+  sql`${integrationChangeLogs.oldData}::text`,
+  sql`${integrationChangeLogs.newData}::text`,
+  sql`${integrationChangeLogs.createdAt}`,
+];
+
+const requestSearchFields = [
+  sql`${integrationRequestLogs.id}`,
+  sql`${integrationRequestLogs.requestId}`,
+  sql`${integrationRequestLogs.apiKeyId}`,
+  sql`${integrationRequestLogs.method}`,
+  sql`${integrationRequestLogs.path}`,
+  sql`${integrationRequestLogs.statusCode}`,
+  sql`${integrationRequestLogs.durationMs}`,
+  sql`${integrationRequestLogs.itemCount}`,
+  sql`${integrationRequestLogs.errorCode}`,
+  sql`${integrationRequestLogs.errorMessage}`,
+  sql`${integrationRequestLogs.clientIp}`,
+  sql`${integrationRequestLogs.userAgent}`,
+  sql`${integrationRequestLogs.requestContentType}`,
+  sql`${integrationRequestLogs.requestContentLength}`,
+  sql`${integrationRequestLogs.responseContentType}`,
+  sql`${integrationRequestLogs.responseContentLength}`,
+  sql`${integrationRequestLogs.responseSummary}::text`,
+  sql`${integrationRequestLogs.createdAt}`,
+];
 
 function asyncRoute(handler: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) {
   return (req: Request, res: Response, next: NextFunction) => {
@@ -361,6 +428,7 @@ async function reviewPendingChanges(options: {
   ids?: number[];
   all?: boolean;
   excludeIds?: number[];
+  searchTerms?: string[];
   action: "approve" | "reject";
   userId: string;
 }) {
@@ -373,6 +441,9 @@ async function reviewPendingChanges(options: {
     if (options.ids) conditions.push(inArray(integrationChangeLogs.id, options.ids));
     if (options.all && options.excludeIds?.length) {
       conditions.push(notInArray(integrationChangeLogs.id, options.excludeIds));
+    }
+    if (options.all && options.searchTerms?.length) {
+      conditions.push(...buildTextSearchConditions(options.searchTerms, pendingSearchFields));
     }
     const changes = await tx.select().from(integrationChangeLogs)
       .where(and(...conditions))
@@ -796,6 +867,8 @@ export function registerIntegrationRoutes(app: Express) {
   }));
 
   app.get(`${adminBase}/pending`, requireAdministrator, asyncRoute(async (req, res) => {
+    const searchTerms = parseIntegrationSearch(req.query.search);
+    if (!searchTerms) return res.status(400).json({ message: "Поисковый запрос должен быть строкой не длиннее 200 символов" });
     const rawCursor = req.query.beforeId;
     const cursor = rawCursor === undefined ? null :
       typeof rawCursor === "string" && /^\d+$/.test(rawCursor) ? Number(rawCursor) : NaN;
@@ -809,16 +882,23 @@ export function registerIntegrationRoutes(app: Express) {
       return res.status(400).json({ message: "Размер страницы должен быть от 1 до 50" });
     }
     const pageSize = requestedPageSize;
-    const conditions = [
+    const baseConditions = [
       eq(integrationChangeLogs.outcome, "created"),
       isNull(integrationChangeLogs.reviewedAt),
       inArray(integrationChangeLogs.entityType, [...reviewableEntityTypes]),
     ];
+    const searchConditions = buildTextSearchConditions(searchTerms, pendingSearchFields);
+    const countConditions = [...baseConditions, ...searchConditions];
+    const conditions = [...countConditions];
     if (cursor !== null) conditions.push(lt(integrationChangeLogs.id, cursor));
-    const rows = await db.select().from(integrationChangeLogs)
-      .where(and(...conditions))
-      .orderBy(desc(integrationChangeLogs.id))
-      .limit(pageSize + 1);
+    const [rows, countRows] = await Promise.all([
+      db.select().from(integrationChangeLogs)
+        .where(and(...conditions))
+        .orderBy(desc(integrationChangeLogs.id))
+        .limit(pageSize + 1),
+      db.select({ count: sql<number>`count(*)::int` }).from(integrationChangeLogs)
+        .where(and(...countConditions)),
+    ]);
     const hasMore = rows.length > pageSize;
     const pageRows = rows.slice(0, pageSize);
     const pendingItems = await Promise.all(pageRows.map(async (row) => {
@@ -830,6 +910,7 @@ export function registerIntegrationRoutes(app: Express) {
     res.json({
       items: pendingItems,
       pageSize,
+      totalCount: countRows[0]?.count ?? 0,
       hasMore,
       nextCursor: hasMore ? pageRows[pageRows.length - 1]?.id ?? null : null,
     });
@@ -1004,6 +1085,8 @@ export function registerIntegrationRoutes(app: Express) {
 
   app.post(`${adminBase}/changes/review-bulk`, requireAdministrator, asyncRoute(async (req, res) => {
     const { ids, all, excludeIds, action } = req.body ?? {};
+    const searchTerms = parseIntegrationSearch(req.body?.search);
+    if (!searchTerms) return res.status(400).json({ message: "Поисковый запрос должен быть строкой не длиннее 200 символов" });
     const isIdList = Array.isArray(ids) && ids.length > 0 && ids.length <= 5000 &&
       ids.every((id: unknown) => Number.isSafeInteger(id) && (id as number) > 0);
     const isSelectAll = all === true && (excludeIds === undefined ||
@@ -1019,6 +1102,7 @@ export function registerIntegrationRoutes(app: Express) {
       ids: isIdList ? ids : undefined,
       all: isSelectAll,
       excludeIds: isSelectAll ? excludeIds ?? [] : [],
+      searchTerms,
       action,
       userId: req.session.userId!,
     });
@@ -1051,6 +1135,8 @@ export function registerIntegrationRoutes(app: Express) {
   }));
 
   app.get(`${adminBase}/changes`, requireAdministrator, asyncRoute(async (req, res) => {
+    const searchTerms = parseIntegrationSearch(req.query.search);
+    if (!searchTerms) return res.status(400).json({ message: "Поисковый запрос должен быть строкой не длиннее 200 символов" });
     const rawCursor = req.query.beforeId;
     const cursor = rawCursor === undefined ? null :
       typeof rawCursor === "string" && /^\d+$/.test(rawCursor) ? Number(rawCursor) : NaN;
@@ -1063,7 +1149,10 @@ export function registerIntegrationRoutes(app: Express) {
     if (!Number.isSafeInteger(requestedPageSize) || requestedPageSize < 1 || requestedPageSize > 50) {
       return res.status(400).json({ message: "Размер страницы должен быть от 1 до 50" });
     }
-    const conditions = [eq(integrationChangeLogs.integration, "1c")];
+    const baseConditions = [eq(integrationChangeLogs.integration, "1c")];
+    const searchConditions = buildTextSearchConditions(searchTerms, changeSearchFields);
+    const countConditions = [...baseConditions, ...searchConditions];
+    const conditions = [...countConditions];
     if (cursor !== null) conditions.push(lt(integrationChangeLogs.id, cursor));
     const [rows, totalResult] = await Promise.all([
       db.select().from(integrationChangeLogs)
@@ -1071,7 +1160,7 @@ export function registerIntegrationRoutes(app: Express) {
         .orderBy(desc(integrationChangeLogs.id))
         .limit(requestedPageSize + 1),
       db.select({ count: sql<number>`count(*)::int` }).from(integrationChangeLogs)
-        .where(eq(integrationChangeLogs.integration, "1c")),
+        .where(and(...countConditions)),
     ]);
     const hasMore = rows.length > requestedPageSize;
     const changes = rows.slice(0, requestedPageSize);
@@ -1085,6 +1174,8 @@ export function registerIntegrationRoutes(app: Express) {
   }));
 
   app.get(`${adminBase}/logs`, requireAdministrator, asyncRoute(async (req, res) => {
+    const searchTerms = parseIntegrationSearch(req.query.search);
+    if (!searchTerms) return res.status(400).json({ message: "Поисковый запрос должен быть строкой не длиннее 200 символов" });
     const rawCursor = req.query.beforeId;
     const cursor = rawCursor === undefined ? null :
       typeof rawCursor === "string" && /^\d+$/.test(rawCursor) ? Number(rawCursor) : NaN;
@@ -1098,14 +1189,17 @@ export function registerIntegrationRoutes(app: Express) {
       return res.status(400).json({ message: "Размер страницы должен быть от 1 до 50" });
     }
     const pageSize = requestedPageSize;
-    const conditions = [eq(integrationRequestLogs.integration, "1c")];
+    const baseConditions = [eq(integrationRequestLogs.integration, "1c")];
+    const searchConditions = buildTextSearchConditions(searchTerms, requestSearchFields);
+    const countConditions = [...baseConditions, ...searchConditions];
+    const conditions = [...countConditions];
     if (cursor !== null) conditions.push(lt(integrationRequestLogs.id, cursor));
     const rows = await db.select().from(integrationRequestLogs)
       .where(and(...conditions))
       .orderBy(desc(integrationRequestLogs.id))
       .limit(pageSize + 1);
     const [totalResult] = await db.select({ count: sql<number>`count(*)::int` }).from(integrationRequestLogs)
-      .where(eq(integrationRequestLogs.integration, "1c"));
+      .where(and(...countConditions));
     const hasMoreRequests = rows.length > pageSize;
     const requests = rows.slice(0, pageSize);
     const changes = cursor === null

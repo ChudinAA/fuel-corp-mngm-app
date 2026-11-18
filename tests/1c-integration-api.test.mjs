@@ -393,6 +393,12 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     3,
     "pending review pages do not duplicate imported entities",
   );
+  const filteredPending = await fetchJson(
+    `/api/admin/integrations/1c/pending?search=${encodeURIComponent(`SUPPLIER ${ids.supplier}`)}`,
+  );
+  assert.equal(filteredPending.response.status, 200);
+  assert.equal(filteredPending.data.totalCount, 1);
+  assert.equal(filteredPending.data.items[0].external1cId, ids.supplier);
 
   const changePageOne = await fetchJson("/api/admin/integrations/1c/changes?limit=2");
   assert.equal(changePageOne.response.status, 200);
@@ -405,6 +411,13 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(changePageTwo.data.hasMore, false);
   const firstChangeIds = new Set(changePageOne.data.changes.map((item) => item.id));
   assert.ok(changePageTwo.data.changes.every((item) => !firstChangeIds.has(item.id)));
+  const changeSearch = await fetchJson(
+    `/api/admin/integrations/1c/changes?search=${encodeURIComponent(`СТАРОЕ ${ids.matchedSupplier}`)}`,
+  );
+  assert.equal(changeSearch.response.status, 200);
+  assert.equal(changeSearch.data.totalCount, 1, "search covers old structured field values and all terms");
+  assert.equal(changeSearch.data.changes[0].external1cId, ids.matchedSupplier);
+  assert.equal(changeSearch.data.changes[0].oldData.full_name, "Старое полное название");
 
   const syncedUnit = await fetchJson(`${apiRoot}/units-of-measure/sync`, {
     method: "POST",
@@ -955,12 +968,20 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(rejectedCurrencyRow.rows[0].is_active, false);
 
   const pendingBeforeApproveAll = await fetchJson("/api/admin/integrations/1c/status");
+  const approveFiltered = await fetchJson("/api/admin/integrations/1c/changes/review-bulk", {
+    method: "POST",
+    body: { all: true, excludeIds: [], search: `carrier ${ids.carrier}`, action: "approve" },
+  });
+  assert.equal(approveFiltered.response.status, 200);
+  assert.equal(approveFiltered.data.reviewed, 1, "filtered select-all only reviews matching pending records");
+  const pendingAfterFilteredReview = await fetchJson("/api/admin/integrations/1c/status");
+  assert.equal(pendingAfterFilteredReview.data.pendingReviewCount, pendingBeforeApproveAll.data.pendingReviewCount - 1);
   const approveAllRemaining = await fetchJson("/api/admin/integrations/1c/changes/review-bulk", {
     method: "POST",
     body: { all: true, excludeIds: [], action: "approve" },
   });
   assert.equal(approveAllRemaining.response.status, 200);
-  assert.equal(approveAllRemaining.data.reviewed, pendingBeforeApproveAll.data.pendingReviewCount, "select-all acts on all pending entity types");
+  assert.equal(approveAllRemaining.data.reviewed, pendingAfterFilteredReview.data.pendingReviewCount, "unfiltered select-all acts on all remaining pending entity types");
   const pendingAfterReview = await fetchJson("/api/admin/integrations/1c/status");
   assert.equal(pendingAfterReview.data.pendingReviewCount, 0);
 
@@ -1206,6 +1227,15 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   const rotatedKeyHealth = await fetchJson(`${apiRoot}/health`, { token: secondKey, cookie: null });
   assert.equal(rotatedKeyHealth.response.status, 200);
 
+  const deepSearchRequestId = randomUUID();
+  const deepSearchSeed = await pool.query(
+    `INSERT INTO integration_request_logs
+       (request_id, method, path, status_code, duration_ms, error_code, response_summary)
+     VALUES ($1, 'POST', $2, 500, 41, 'search-test', $3::jsonb)
+     RETURNING id`,
+    [deepSearchRequestId, `/api/integrations/1c/v1/deep-search-${suffix}`, JSON.stringify({ result: `nested-result-${suffix}` })],
+  );
+  paginationLogIds.push(deepSearchSeed.rows[0].id);
   const paginationSeed = await pool.query(
     `INSERT INTO integration_request_logs (request_id, method, path, status_code, duration_ms)
      SELECT gen_random_uuid(), 'GET', '/api/integrations/1c/v1/pagination-test', 200, 1
@@ -1222,6 +1252,12 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   const firstPageIds = new Set(firstPage.data.requests.map((row) => row.id));
   assert.ok(secondPage.data.requests.every((row) => !firstPageIds.has(row.id)));
   assert.deepEqual(secondPage.data.changes, []);
+  const deepLogSearch = await fetchJson(
+    `/api/admin/integrations/1c/logs?limit=1&search=${encodeURIComponent(`NESTED-RESULT-${suffix} ${deepSearchRequestId}`)}`,
+  );
+  assert.equal(deepLogSearch.response.status, 200);
+  assert.equal(deepLogSearch.data.totalCount, 1, "request search includes nested response details and request ID");
+  assert.equal(deepLogSearch.data.requests[0].requestId, deepSearchRequestId);
 
   const revoke = await fetchJson("/api/admin/integrations/1c/api-key", { method: "DELETE" });
   assert.equal(revoke.response.status, 200);

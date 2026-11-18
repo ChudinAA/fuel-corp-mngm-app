@@ -29,6 +29,7 @@ import {
 } from "@/components/entity-actions-menu";
 import { AuditPanel } from "@/components/audit-panel";
 import { IntegrationPendingReviewActions } from "@/components/integration-1c/pending-review-actions";
+import { Integration1CSourceBadge } from "@/components/integration-1c/source-badge";
 import { formatPricePerTonne } from "@shared/units";
 import { formatStoredBasisRatePerTonne } from "@/pages/shared/utils/basis-price-units";
 import {
@@ -106,9 +107,11 @@ export function SuppliersTab() {
   });
 
   const filteredSuppliers =
-    suppliers?.filter((s) =>
-      s.name.toLowerCase().includes(search.toLowerCase()),
-    ) || [];
+    suppliers?.filter((s) => {
+      const query = search.trim().toLocaleLowerCase("ru");
+      const haystack = `${s.name} ${s.fullName ?? ""} ${s.inn ?? ""}`.toLocaleLowerCase("ru");
+      return haystack.includes(query);
+    }) || [];
 
   return (
     <Card>
@@ -190,6 +193,7 @@ export function SuppliersTab() {
                           <TooltipProvider>
                             <div className="flex items-center gap-1.5">
                               <span>{supplier.name}</span>
+                              <Integration1CSourceBadge id1c={supplier.external1cId} />
                               {supplier.integrationPendingReview && <Badge variant="outline" className="border-amber-500 text-amber-700 dark:text-amber-300">Ожидает проверки 1С</Badge>}
                               {supplier.isWarehouse && (
                                 <Tooltip>
@@ -202,6 +206,9 @@ export function SuppliersTab() {
                                 </Tooltip>
                               )}
                             </div>
+                            {supplier.fullName && supplier.fullName !== supplier.name && (
+                              <p className="mt-1 text-xs font-normal text-muted-foreground">{supplier.fullName}</p>
+                            )}
                           </TooltipProvider>
                         </TableCell>
                         <TableCell>

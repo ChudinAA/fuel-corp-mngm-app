@@ -2,6 +2,23 @@ const schemaRef = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const uuid = { type: "string", format: "uuid" };
 const nullableUuid = { type: "string", format: "uuid", nullable: true };
 
+const errorResponse = (description: string) => ({
+  description,
+  content: {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["description"],
+        properties: {
+          code: { type: "string" },
+          message: { type: "string" },
+          description: { type: "string" },
+        },
+      },
+    },
+  },
+});
+
 const batchResponse = {
   type: "object",
   properties: {
@@ -12,6 +29,7 @@ const batchResponse = {
       type: "array",
       items: {
         type: "object",
+        required: ["description"],
         properties: {
           id_1c: schemaRef("Id1c"),
           type: schemaRef("IntegrationEntityType"),
@@ -38,9 +56,9 @@ const syncOperation = (summary: string, tag: string, schemaName: string) => ({
     requestBody: { required: true, content: { "application/json": { schema: syncRequest(schemaName) } } },
     responses: {
       "200": { description: "Обработка пакета завершена", content: { "application/json": { schema: batchResponse } } },
-      "400": { description: "Некорректная структура запроса; описание причины возвращается в поле description." },
-      "401": { description: "Ключ отсутствует, неверен или отозван; описание причины возвращается в поле description." },
-      "405": { description: "Метод не поддерживается для этого эндпоинта; описание причины возвращается в поле description." },
+      "400": errorResponse("Некорректная структура запроса; описание причины возвращается в поле description."),
+      "401": errorResponse("Ключ отсутствует, неверен или отозван; описание причины возвращается в поле description."),
+      "405": errorResponse("Метод не поддерживается для этого эндпоинта; описание причины возвращается в поле description."),
     },
   },
 });
@@ -52,8 +70,8 @@ const readOperation = (summary: string, tag: string) => ({
     security: [{ bearerAuth: [] }],
     responses: {
       "200": { description: "Справочник получен" },
-      "401": { description: "Неверный API-ключ" },
-      "405": { description: "Метод не поддерживается для этого эндпоинта" },
+      "401": errorResponse("Неверный API-ключ"),
+      "405": errorResponse("Метод не поддерживается для этого эндпоинта"),
     },
   },
 });
@@ -69,9 +87,9 @@ const pagedReadOperation = (summary: string, tag: string, description = "Пос�
     ],
     responses: {
       "200": { description: "Страница справочника получена" },
-      "400": { description: "Некорректные параметры страницы" },
-      "401": { description: "Неверный API-ключ" },
-      "405": { description: "Метод не поддерживается для этого эндпоинта" },
+      "400": errorResponse("Некорректные параметры страницы"),
+      "401": errorResponse("Неверный API-ключ"),
+      "405": errorResponse("Метод не поддерживается для этого эндпоинта"),
     },
   },
 });
@@ -216,8 +234,8 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         responses: {
           "200": { description: "API доступен" },
-          "401": { description: "Неверный API-ключ" },
-          "405": { description: "Метод не поддерживается для этого эндпоинта" },
+          "401": errorResponse("Неверный API-ключ"),
+          "405": errorResponse("Метод не поддерживается для этого эндпоинта"),
         },
       },
     },
@@ -243,8 +261,8 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         responses: {
           "200": { description: "Базисы получены" },
-          "401": { description: "Неверный API-ключ" },
-          "405": { description: "Метод не поддерживается для этого эндпоинта" },
+          "401": errorResponse("Неверный API-ключ"),
+          "405": errorResponse("Метод не поддерживается для этого эндпоинта"),
         },
       },
     },

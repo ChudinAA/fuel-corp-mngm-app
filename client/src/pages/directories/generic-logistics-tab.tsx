@@ -26,6 +26,7 @@ import { Search, Pencil, Trash2 } from "lucide-react";
 import { EntityActionsMenu } from "@/components/entity-actions-menu";
 import { AddLogisticsDialog } from "./logistics-dialog";
 import { IntegrationPendingReviewActions } from "@/components/integration-1c/pending-review-actions";
+import { Integration1CSourceBadge } from "@/components/integration-1c/source-badge";
 import { useAuth } from "@/hooks/use-auth";
 import { BaseTypeBadge } from "@/components/base-type-badge";
 import type { Base } from "@shared/schema";
@@ -106,9 +107,13 @@ export function GenericLogisticsTab({
   const carrierById = new Map<string, any>(carriers.map((c: any) => [c.id, c]));
 
   const filteredItems =
-    items?.filter((item) =>
-      getItemDisplayName(item).toLowerCase().includes(search.toLowerCase()),
-    ) || [];
+    items?.filter((item) => {
+      const query = search.trim().toLocaleLowerCase("ru");
+      const searchable = type === "carrier"
+        ? `${item.name ?? ""} ${item.fullName ?? ""} ${item.inn ?? ""}`
+        : getItemDisplayName(item);
+      return searchable.toLocaleLowerCase("ru").includes(query);
+    }) || [];
 
   // ─── Column definitions per type ──────────────────────────────────────────
 
@@ -208,6 +213,7 @@ export function GenericLogisticsTab({
             <TableCell className="font-medium">
               <div className="flex flex-wrap items-center gap-2">
                 {item.name}
+                <Integration1CSourceBadge id1c={item.external1cId} />
                 {item.integrationPendingReview && <span className="rounded border border-amber-500 px-1.5 py-0.5 text-xs text-amber-700 dark:text-amber-300">Ожидает проверки 1С</span>}
               </div>
               {item.fullName && <div className="mt-1 text-xs font-normal text-muted-foreground">{item.fullName}</div>}

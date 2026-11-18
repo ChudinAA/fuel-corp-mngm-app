@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 import { EntityActionsMenu } from "@/components/entity-actions-menu";
 import { ProductTypeBadge } from "@/components/product-type-badge";
+import { Integration1CSourceBadge } from "@/components/integration-1c/source-badge";
 import { NomenclatureItemDialog } from "./catalogs/nomenclature-item-dialog";
 import { NomenclatureKindDialog, type NomenclatureType } from "./catalogs/nomenclature-kind-dialog";
 import { UnitCatalogDialog } from "./catalogs/unit-catalog-dialog";
@@ -150,7 +151,7 @@ export function NomenclatureTab() {
                   const typeName = item.typeName || types.find((type) => type.id === item.nomenclatureTypeId)?.name || "Не задан";
                   const pending = defaultMutation.isPending && defaultMutation.variables?.item.id === item.id;
                   return <div key={item.id} className="grid grid-cols-[minmax(0,1fr)_64px_36px] items-center gap-2 border-t px-3 py-3 transition-colors hover:bg-muted/20 sm:px-4 md:grid-cols-[minmax(0,1fr)_minmax(110px,.65fr)_minmax(100px,.7fr)_68px_36px] md:gap-2">
-                     <div className="min-w-0"><div className="flex min-w-0 items-center gap-1.5"><p className="truncate font-medium">{item.name}</p>{item.id1c && <Badge variant="outline" className="shrink-0 text-[10px]">1С</Badge>}</div><p className="truncate text-xs text-muted-foreground md:hidden">{item.unitShortName || "—"} · {typeName}</p></div>
+                     <div className="min-w-0"><div className="flex min-w-0 items-center gap-1.5"><p className="truncate font-medium">{item.name}</p><Integration1CSourceBadge id1c={item.id1c} /></div><p className="truncate text-xs text-muted-foreground md:hidden">{item.unitShortName || "—"} · {typeName}</p></div>
                     <div className="hidden min-w-0 md:block"><p className="truncate text-sm">{item.unitShortName || "—"}</p><p className="truncate text-xs text-muted-foreground">{item.unitFullName}</p></div>
                     <div className="hidden min-w-0 md:block"><Badge variant="outline" className={`max-w-full truncate ${!item.nomenclatureTypeId ? "text-muted-foreground" : ""}`}>{typeName}</Badge></div>
                       <span className="flex justify-center"><Switch aria-label={`По умолчанию: ${item.name}`} checked={!!item.isDefault} disabled={!canEdit || pending || !item.productType} onCheckedChange={(checked) => defaultMutation.mutate({ item, isDefault: checked })} /></span>
@@ -175,7 +176,7 @@ export function NomenclatureTab() {
                 typesError ? <div className="flex items-center justify-between gap-2 p-4 text-sm text-destructive"><span>Не удалось загрузить виды</span><Button size="sm" variant="outline" onClick={() => refetchTypes()}>Повторить</Button></div> :
                 types.length === 0 ? <div className="p-5 text-center text-sm text-muted-foreground">Виды пока не добавлены.</div> :
                 types.map((type) => <div key={type.id} className="flex items-center justify-between gap-2 border-t px-3 py-2.5 first:border-t-0">
-                   <span className="flex min-w-0 items-center gap-1.5"><span className="truncate text-sm font-medium">{type.name}</span>{type.id1c && <Badge variant="outline" className="shrink-0 text-[10px]">1С</Badge>}</span>
+                   <span className="flex min-w-0 items-center gap-1.5"><span className="truncate text-sm font-medium">{type.name}</span><Integration1CSourceBadge id1c={type.id1c} /></span>
                    {(!type.id1c || isAdmin) ? <EntityActionsMenu triggerClassName="h-8 w-8" audit={{ entityType: "nomenclature_types", entityId: type.id, entityName: type.name }} actions={[
                     { id: "edit", label: "Изменить", icon: Pencil, onClick: () => { setEditingKind(type); setKindDialogOpen(true); }, permission: { module: "directories", action: "edit" } },
                     { id: "delete", label: "Удалить", icon: Trash2, onClick: () => setDeleting({ id: type.id, name: type.name, kind: "type" }), variant: "destructive", permission: { module: "directories", action: "delete" } },
@@ -197,7 +198,7 @@ export function NomenclatureTab() {
                   const reference = units.find((candidate) => candidate.id === unit.referenceUnitId);
                   const factor = unit.conversionFactor ? Number(unit.conversionFactor) : null;
                   return <div key={unit.id} className="grid grid-cols-[minmax(0,1fr)_36px] items-center gap-2 border-t px-3 py-2.5 first:border-t-0">
-                     <div className="min-w-0"><p className="flex min-w-0 items-center gap-1.5 text-sm font-medium"><span className="truncate">{unit.shortName} <span className="font-normal text-muted-foreground">· {unit.fullName}</span></span>{unit.id1c && <Badge variant="outline" className="shrink-0 text-[10px]">1С</Badge>}</p><p className="truncate text-xs text-muted-foreground">{factor && reference ? `1 ${unit.shortName} = ${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 }).format(factor)} ${reference.shortName}` : "Без пересчёта"}</p></div>
+                     <div className="min-w-0"><p className="flex min-w-0 items-center gap-1.5 text-sm font-medium"><span className="truncate">{unit.shortName} <span className="font-normal text-muted-foreground">· {unit.fullName}</span></span><Integration1CSourceBadge id1c={unit.id1c} /></p><p className="truncate text-xs text-muted-foreground">{factor && reference ? `1 ${unit.shortName} = ${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 }).format(factor)} ${reference.shortName}` : "Без пересчёта"}</p></div>
                      {(!unit.id1c || isAdmin) ? <EntityActionsMenu triggerClassName="h-8 w-8" audit={{ entityType: "units_of_measure", entityId: unit.id, entityName: unit.shortName }} actions={[
                       { id: "edit", label: "Изменить", icon: Pencil, onClick: () => editUnit(unit), permission: { module: "directories", action: "edit" } },
                       { id: "delete", label: "Удалить", icon: Trash2, onClick: () => setDeleting({ id: unit.id, name: unit.shortName, kind: "unit" }), variant: "destructive", permission: { module: "directories", action: "delete" } },

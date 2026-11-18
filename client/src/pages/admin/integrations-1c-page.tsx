@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/use-auth";
@@ -12,7 +12,8 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import { AlertTriangle, Check, Clipboard, Eye, KeyRound, Loader2, RefreshCw, ShieldCheck, Trash2, X } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { AlertTriangle, Check, Clipboard, Eye, KeyRound, Loader2, RefreshCw, Search, ShieldCheck, Trash2, X } from "lucide-react";
 
 type IntegrationStatus = {
   activeKey: { id: string; keyPrefix: string; createdAt: string } | null;
@@ -23,6 +24,7 @@ type IntegrationStatus = {
 type PendingPage = {
   items: any[];
   pageSize: number;
+  totalCount: number;
   hasMore: boolean;
   nextCursor: number | null;
 };
@@ -76,6 +78,19 @@ async function checkResponse(response: Response) {
 
 function formatBytes(value: number | null | undefined) {
   return value == null ? "—" : `${value} Б`;
+}
+
+function useDebouncedValue<T>(value: T, delay = 250) {
+  const [debouncedValue, setDebouncedValue] = useState(value);
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setDebouncedValue(value), delay);
+    return () => window.clearTimeout(timeout);
+  }, [value, delay]);
+  return debouncedValue;
+}
+
+function searchParam(value: string) {
+  return value ? `&search=${encodeURIComponent(value)}` : "";
 }
 
 function pendingRecordTitle(item: any) {
@@ -143,11 +158,22 @@ export default function Integration1CPage() {
   const [pendingDialogOpen, setPendingDialogOpen] = useState(false);
   const [changesDialogOpen, setChangesDialogOpen] = useState(false);
   const [requestLogsDialogOpen, setRequestLogsDialogOpen] = useState(false);
+  const [changesSearchInput, setChangesSearchInput] = useState("");
+  const [requestLogsSearchInput, setRequestLogsSearchInput] = useState("");
+  const [pendingSearchInput, setPendingSearchInput] = useState("");
+  const changesSearch = useDebouncedValue(changesSearchInput);
+  const requestLogsSearch = useDebouncedValue(requestLogsSearchInput);
+  const pendingSearch = useDebouncedValue(pendingSearchInput);
   const [conflictSelections, setConflictSelections] = useState<Record<string, string>>({});
   const [detailDialog, setDetailDialog] = useState<{ title: string; description: string; data: unknown } | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [excludedIds, setExcludedIds] = useState<Set<number>>(new Set());
   const [allSelected, setAllSelected] = useState(false);
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setExcludedIds(new Set());
+    setAllSelected(false);
+  }, [pendingSearch]);
 
   const { data: status, isLoading } = useQuery<IntegrationStatus>({
     queryKey: ["/api/admin/integrations/1c/status"],
@@ -165,11 +191,11 @@ export default function Integration1CPage() {
     enabled: isAdmin,
   });
   const pendingQuery = useInfiniteQuery<PendingPage>({
-    queryKey: ["/api/admin/integrations/1c/pending", "pages"],
+    queryKey: ["/api/admin/integrations/1c/pending", "pages", pendingSearch],
     initialPageParam: null as number | null,
     queryFn: async ({ pageParam }) => {
       const cursor = pageParam === null ? "" : `&beforeId=${pageParam}`;
-      return checkResponse(await apiRequest("GET", `/api/admin/integrations/1c/pending?limit=50${cursor}`));
+      return checkResponse(await apiRequest("GET", `/api/admin/integrations/1c/pending?limit=50${cursor}${searchParam(pendingSearch)}`));
     },
     getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.nextCursor : undefined,
     enabled: isAdmin && pendingDialogOpen,
@@ -180,11 +206,11 @@ export default function Integration1CPage() {
     enabled: isAdmin,
   });
   const changesQuery = useInfiniteQuery<ChangeLogPage>({
-    queryKey: ["/api/admin/integrations/1c/changes", "pages"],
+    queryKey: ["/api/admin/integrations/1c/changes", "pages", changesSearch],
     initialPageParam: null as number | null,
     queryFn: async ({ pageParam }) => {
       const cursor = pageParam === null ? "" : `&beforeId=${pageParam}`;
-      return checkResponse(await apiRequest("GET", `/api/admin/integrations/1c/changes?limit=50${cursor}`));
+      return checkResponse(await apiRequest("GET", `/api/admin/integrations/1c/changes?limit=50${cursor}${searchParam(changesSearch)}`));
     },
     getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.nextCursor : undefined,
     enabled: isAdmin && changesDialogOpen,
@@ -203,11 +229,11 @@ export default function Integration1CPage() {
     enabled: isAdmin,
   });
   const requestLogsQuery = useInfiniteQuery<any>({
-    queryKey: ["/api/admin/integrations/1c/logs", "pages"],
+    queryKey: ["/api/admin/integrations/1c/logs", "pages", requestLogsSearch],
     initialPageParam: null as number | null,
     queryFn: async ({ pageParam }) => {
       const cursor = pageParam === null ? "" : `&beforeId=${pageParam}`;
-      return checkResponse(await apiRequest("GET", `/api/admin/integrations/1c/logs?limit=50${cursor}`));
+      return checkResponse(await apiRequest("GET", `/api/admin/integrations/1c/logs?limit=50${cursor}${searchParam(requestLogsSearch)}`));
     },
     getNextPageParam: (lastPage: any) => lastPage.hasMoreRequests ? lastPage.nextCursor : undefined,
     enabled: isAdmin && requestLogsDialogOpen,
@@ -218,15 +244,16 @@ export default function Integration1CPage() {
       requestLogsPreviewQuery.refetch(),
       queryClient.resetQueries({
         queryKey: ["/api/admin/integrations/1c/logs", "pages"],
-        exact: true,
       }),
     ]);
   };
   const requestLogs = requestLogsQuery.data?.pages.flatMap((page: any) => page.requests ?? []) ?? [];
   const requestLogPreviews = requestLogsPreviewQuery.data?.requests ?? [];
   const changePreviews = changesPreview?.changes ?? [];
+  const filteredPendingCount = pendingQuery.data?.pages[0]?.totalCount
+    ?? (pendingSearch ? 0 : status?.pendingReviewCount ?? 0);
   const selectedCount = allSelected
-    ? Math.max(0, (status?.pendingReviewCount ?? 0) - excludedIds.size)
+    ? Math.max(0, (pendingQuery.data?.pages[0]?.totalCount ?? 0) - excludedIds.size)
     : selectedIds.size;
   const visibleSelected = visiblePendingItems.filter((item) =>
     allSelected ? !excludedIds.has(item.id) : selectedIds.has(item.id),
@@ -262,7 +289,7 @@ export default function Integration1CPage() {
   const bulkReviewMutation = useMutation({
     mutationFn: async (action: "approve" | "reject") => {
       const body = allSelected
-        ? { all: true, excludeIds: [...excludedIds], action }
+        ? { all: true, excludeIds: [...excludedIds], search: pendingSearch, action }
         : { ids: [...selectedIds], action };
       return checkResponse(await apiRequest("POST", "/api/admin/integrations/1c/changes/review-bulk", body));
     },
@@ -374,6 +401,7 @@ export default function Integration1CPage() {
       setSelectedIds(new Set());
       setExcludedIds(new Set());
       setAllSelected(false);
+      setPendingSearchInput("");
     } else {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/integrations/1c/pending", "pages"] });
     }
@@ -625,14 +653,24 @@ export default function Integration1CPage() {
           <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 text-left">
             <DialogTitle>История запросов 1С</DialogTitle>
             <DialogDescription>
-              {requestLogsPreviewQuery.data?.totalCount ?? 0} запросов · страницы по 50. Токены и тела запросов не сохраняются.
+              {requestLogsQuery.data?.pages[0]?.totalCount ?? requestLogsPreviewQuery.data?.totalCount ?? 0} запросов · страницы по 50. Токены и тела запросов не сохраняются.
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={requestLogsSearchInput}
+                onChange={(event) => setRequestLogsSearchInput(event.target.value)}
+                placeholder="Поиск по адресу, методу, коду ошибки, Request ID…"
+                aria-label="Поиск по журналу запросов"
+                className="pl-9"
+              />
+            </div>
             {requestLogsQuery.isLoading ? (
               <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Загрузка журнала…</div>
             ) : requestLogs.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">Запросов пока не было.</p>
+              <p className="py-8 text-center text-sm text-muted-foreground">{requestLogsSearch ? "По запросу ничего не найдено." : "Запросов пока не было."}</p>
             ) : requestLogs.map((row: any) => (
               <RequestLogEntry
                 key={row.id}
@@ -688,14 +726,24 @@ export default function Integration1CPage() {
           <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 text-left">
             <DialogTitle>Последние изменения</DialogTitle>
             <DialogDescription>
-              {changesPreview?.totalCount ?? 0} результатов · страницы по 50 записей. Нажмите «Поля», чтобы увидеть данные обработки.
+              {changesQuery.data?.pages[0]?.totalCount ?? changesPreview?.totalCount ?? 0} результатов · страницы по 50 записей. Поиск проверяет также данные в разделе «Поля».
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={changesSearchInput}
+                onChange={(event) => setChangesSearchInput(event.target.value)}
+                placeholder="Поиск по изменениям, Id_1c, полям и ошибкам…"
+                aria-label="Поиск по последним изменениям"
+                className="pl-9"
+              />
+            </div>
             {changesQuery.isLoading ? (
               <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Загрузка изменений…</div>
             ) : visibleChangeLogs.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">Изменений пока нет.</p>
+              <p className="py-8 text-center text-sm text-muted-foreground">{changesSearch ? "По запросу ничего не найдено." : "Изменений пока нет."}</p>
             ) : visibleChangeLogs.map((row: any) => (
               <article key={row.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2.5">
                 <div className="min-w-0 flex-1 space-y-1">
@@ -740,10 +788,20 @@ export default function Integration1CPage() {
           <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 text-left">
             <DialogTitle>Новые записи на проверку</DialogTitle>
             <DialogDescription>
-              {status.pendingReviewCount} ожидают решения. Выберите строки на странице или отметьте сразу все записи.
+              Найдено {filteredPendingCount} из {status.pendingReviewCount} ожидающих решения. Выбор всех записей действует на найденные.
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={pendingSearchInput}
+                onChange={(event) => setPendingSearchInput(event.target.value)}
+                placeholder="Поиск по названию, ИНН, Id_1c и полям записи…"
+                aria-label="Поиск по новым записям на проверку"
+                className="pl-9"
+              />
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex cursor-pointer items-center gap-2 text-sm">
                 <Checkbox
@@ -753,21 +811,21 @@ export default function Integration1CPage() {
                 />
                 Выбрать страницу ({visiblePendingItems.length})
               </label>
-              <Button type="button" variant="ghost" size="sm" className="h-auto p-0 hover:bg-transparent hover:underline" onClick={toggleSelectAllPending}>
-                {allSelected ? "Снять выбор со всех записей" : `Выбрать все ${status.pendingReviewCount}`}
+              <Button type="button" variant="ghost" size="sm" className="h-auto p-0 hover:bg-transparent hover:underline" onClick={toggleSelectAllPending} disabled={!filteredPendingCount}>
+                {allSelected ? "Снять выбор со всех найденных" : `Выбрать все ${filteredPendingCount} найденных`}
               </Button>
             </div>
             {allSelected && (
               <Alert className="py-2">
                 <AlertDescription className="text-xs">
-                  Выбраны все ожидающие записи{excludedIds.size ? `, кроме ${excludedIds.size}` : ""}. Снимите галочки с отдельных строк, чтобы исключить их.
+                  Выбраны все найденные записи{excludedIds.size ? `, кроме ${excludedIds.size}` : ""}. Снимите галочки с отдельных строк, чтобы исключить их.
                 </AlertDescription>
               </Alert>
             )}
             {pendingQuery.isLoading ? (
               <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Загрузка записей…</div>
             ) : visiblePendingItems.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">Новых записей на проверку нет.</p>
+              <p className="py-8 text-center text-sm text-muted-foreground">{pendingSearch ? "По запросу ничего не найдено." : "Новых записей на проверку нет."}</p>
             ) : (
               <div className="space-y-2">
                 {visiblePendingItems.map((item) => {

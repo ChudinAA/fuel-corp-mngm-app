@@ -45,6 +45,7 @@ import { Badge } from "@/components/ui/badge";
 import { Plus, Pencil, Trash2, DollarSign, Loader2, ArrowRight } from "lucide-react";
 import { DateInput } from "@/components/ui/date-input";
 import { useErrorModal } from "@/hooks/use-error-modal";
+import { Integration1CSourceBadge } from "@/components/integration-1c/source-badge";
 
 interface ExchangeRate {
   id: string;
@@ -415,6 +416,7 @@ export function ExchangeRatesTab() {
                         <Badge variant="outline">{rate.currency}</Badge>
                         <ArrowRight className="h-3 w-3 text-muted-foreground" />
                         <Badge variant="outline">{rate.targetCurrency || "RUB"}</Badge>
+                        <Integration1CSourceBadge id1c={rate.id1c} />
                       </div>
                     </TableCell>
                     <TableCell className="font-medium">{parseFloat(rate.rate).toFixed(4)}</TableCell>
@@ -533,7 +535,10 @@ export function ExchangeRatesTab() {
               {currencies.map((currency) => (
                 <TableRow key={currency.id} data-testid={`row-currency-${currency.id}`}>
                   <TableCell>
-                    <Badge variant="secondary">{currency.code}</Badge>
+                    <div className="flex items-center gap-2">
+                      <Badge variant="secondary">{currency.code}</Badge>
+                      <Integration1CSourceBadge id1c={currency.id1c} />
+                    </div>
                   </TableCell>
                   <TableCell>
                     {currency.name} {currency.symbol && `(${currency.symbol})`}

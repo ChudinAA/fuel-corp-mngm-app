@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
+import { Integration1CSourceBadge } from "@/components/integration-1c/source-badge";
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 import { EntityActionsMenu } from "@/components/entity-actions-menu";
 import { ContractCatalogDialog } from "./catalogs/contract-catalog-dialog";
@@ -126,7 +127,7 @@ export function ContractsTab() {
                       {item.parentContractId && <span className="shrink-0 text-muted-foreground" aria-hidden="true">↳</span>}
                       <p className="truncate font-medium">{item.contractName}</p>
                       {item.parentContractId && <Badge variant="secondary" className="hidden shrink-0 sm:inline-flex">Приложение</Badge>}
-                      {item.id1c && <Badge variant="outline" className="shrink-0 text-[10px]">1С</Badge>}
+                      <Integration1CSourceBadge id1c={item.id1c} />
                     </div>
                     <p className="truncate text-sm text-muted-foreground">№ {item.contractNumber} <span className="sm:hidden">· {item.contractDate?.slice(0, 10) || "—"}</span></p>
                     <span className="mt-1 flex min-w-0 items-center gap-1.5 sm:hidden">
@@ -141,7 +142,7 @@ export function ContractsTab() {
                   <span className="hidden text-sm text-muted-foreground sm:block">{item.contractDate?.slice(0, 10) || "—"}</span>
                   <span className="hidden text-xs text-muted-foreground sm:block">{item.parentContractId ? "" : `${contracts.filter((c) => c.parentContractId === item.id).length} прил.`}</span>
                   <div className="flex items-center justify-end gap-1">
-                    {!item.parentContractId && hasPermission("directories", "create") && <Button type="button" size="icon" variant="ghost" className="h-8 w-8" aria-label={`Добавить приложение к ${item.contractName}`} title="Добавить приложение" onClick={() => openAppendix(item)}><FilePlus2 className="h-4 w-4" /></Button>}
+                    {!item.parentContractId && hasPermission("directories", "create") && (!item.id1c || isAdmin) && <Button type="button" size="icon" variant="ghost" className="h-8 w-8" aria-label={`Добавить приложение к ${item.contractName}`} title="Добавить приложение" onClick={() => openAppendix(item)}><FilePlus2 className="h-4 w-4" /></Button>}
                   {(!item.id1c || isAdmin) && (
                     <EntityActionsMenu
                       triggerClassName="h-8 w-8"

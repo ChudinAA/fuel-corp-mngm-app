@@ -26,6 +26,7 @@ import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 import { EntityActionsMenu } from "@/components/entity-actions-menu";
 import { AuditPanel } from "@/components/audit-panel";
 import { IntegrationPendingReviewActions } from "@/components/integration-1c/pending-review-actions";
+import { Integration1CSourceBadge } from "@/components/integration-1c/source-badge";
 import { Pencil, Trash2, Search, Users, History } from "lucide-react";
 import { AddCustomerDialog } from "./customers-dialog";
 import type { Base, Customer } from "@shared/schema";
@@ -81,9 +82,11 @@ export function CustomersTab() {
   });
 
   const filteredItems =
-    customers?.filter((item) =>
-      item.name.toLowerCase().includes(search.toLowerCase()),
-    ) || [];
+    customers?.filter((item) => {
+      const query = search.trim().toLocaleLowerCase("ru");
+      const haystack = `${item.name} ${item.fullName ?? ""} ${item.inn ?? ""}`.toLocaleLowerCase("ru");
+      return haystack.includes(query);
+    }) || [];
 
   return (
     <Card>
@@ -164,8 +167,12 @@ export function CustomersTab() {
                         <TableCell className="font-medium">
                           <div className="flex flex-wrap items-center gap-2">
                             {item.name}
+                            <Integration1CSourceBadge id1c={item.external1cId} />
                             {item.integrationPendingReview && <Badge variant="outline" className="border-amber-500 text-amber-700 dark:text-amber-300">Ожидает проверки 1С</Badge>}
                           </div>
+                          {item.fullName && item.fullName !== item.name && (
+                            <p className="mt-1 text-xs font-normal text-muted-foreground">{item.fullName}</p>
+                          )}
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline">
