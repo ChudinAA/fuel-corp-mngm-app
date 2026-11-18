@@ -651,14 +651,14 @@ export default function Integration1CPage() {
       </Card>
 
       <Dialog open={requestLogsDialogOpen} onOpenChange={setRequestLogsDialogOpen}>
-        <DialogContent className="flex max-h-[90vh] w-[calc(100vw-1rem)] max-w-5xl flex-col gap-0 overflow-hidden p-0">
+        <DialogContent className="flex h-[82vh] max-h-[90vh] w-[calc(100vw-1rem)] max-w-5xl flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 text-left">
             <DialogTitle>История запросов 1С</DialogTitle>
             <DialogDescription>
               {requestLogsQuery.data?.pages[0]?.totalCount ?? requestLogsPreviewQuery.data?.totalCount ?? 0} запросов · страницы по 50. Токены и тела запросов не сохраняются.
             </DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4">
+          <div className="shrink-0 border-b bg-background px-5 py-3">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -669,10 +669,12 @@ export default function Integration1CPage() {
                 className="pl-9"
               />
             </div>
-            {requestLogsQuery.isLoading ? (
-              <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Загрузка журнала…</div>
+          </div>
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4">
+            {requestLogsSearchInput.trim() !== requestLogsSearch.trim() || (requestLogsQuery.isFetching && !requestLogsQuery.isFetchingNextPage) ? (
+              <div className="flex min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Поиск запросов…</div>
             ) : requestLogs.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">{requestLogsSearch ? "По запросу ничего не найдено." : "Запросов пока не было."}</p>
+              <p className="py-8 text-center text-sm text-muted-foreground">{requestLogsSearch.trim() ? "По запросу ничего не найдено." : "Запросов пока не было."}</p>
             ) : requestLogs.map((row: any) => (
               <RequestLogEntry
                 key={row.id}
@@ -724,14 +726,14 @@ export default function Integration1CPage() {
       </Card>
 
       <Dialog open={changesDialogOpen} onOpenChange={setChangesDialogOpen}>
-        <DialogContent className="flex max-h-[90vh] w-[calc(100vw-1rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0">
+        <DialogContent className="flex h-[82vh] max-h-[90vh] w-[calc(100vw-1rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 text-left">
             <DialogTitle>Последние изменения</DialogTitle>
             <DialogDescription>
               {changesQuery.data?.pages[0]?.totalCount ?? changesPreview?.totalCount ?? 0} результатов · страницы по 50 записей. Поиск проверяет также данные в разделе «Поля».
             </DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4">
+          <div className="shrink-0 border-b bg-background px-5 py-3">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -742,10 +744,12 @@ export default function Integration1CPage() {
                 className="pl-9"
               />
             </div>
-            {changesQuery.isLoading ? (
-              <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Загрузка изменений…</div>
+          </div>
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4">
+            {changesSearchInput.trim() !== changesSearch.trim() || (changesQuery.isFetching && !changesQuery.isFetchingNextPage) ? (
+              <div className="flex min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Поиск изменений…</div>
             ) : visibleChangeLogs.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">{changesSearch ? "По запросу ничего не найдено." : "Изменений пока нет."}</p>
+              <p className="py-8 text-center text-sm text-muted-foreground">{changesSearch.trim() ? "По запросу ничего не найдено." : "Изменений пока нет."}</p>
             ) : visibleChangeLogs.map((row: any) => (
               <article key={row.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2.5">
                 <div className="min-w-0 flex-1 space-y-1">
@@ -786,14 +790,14 @@ export default function Integration1CPage() {
       </Dialog>
 
       <Dialog open={pendingDialogOpen} onOpenChange={onPendingDialogChange}>
-        <DialogContent className="flex max-h-[90vh] w-[calc(100vw-1rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0">
+        <DialogContent className="flex h-[82vh] max-h-[90vh] w-[calc(100vw-1rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 text-left">
             <DialogTitle>Новые записи на проверку</DialogTitle>
             <DialogDescription>
               Найдено {filteredPendingCount} из {status.pendingReviewCount} ожидающих решения. Выбор всех записей действует на найденные.
             </DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+          <div className="shrink-0 border-b bg-background px-5 py-3">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -804,6 +808,8 @@ export default function Integration1CPage() {
                 className="pl-9"
               />
             </div>
+          </div>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex cursor-pointer items-center gap-2 text-sm">
                 <Checkbox
@@ -825,8 +831,8 @@ export default function Integration1CPage() {
                 </AlertDescription>
               </Alert>
             )}
-            {pendingQuery.isLoading ? (
-              <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Загрузка записей…</div>
+            {pendingSearchInput.trim() !== pendingSearch.trim() || (pendingQuery.isFetching && !pendingQuery.isFetchingNextPage) ? (
+              <div className="flex min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Поиск записей…</div>
             ) : visiblePendingItems.length === 0 ? (
               <p className="py-8 text-center text-sm text-muted-foreground">{pendingSearch.trim() ? "По запросу ничего не найдено." : "Новых записей на проверку нет."}</p>
             ) : (
