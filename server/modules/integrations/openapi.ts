@@ -12,7 +12,6 @@ const batchResponse = {
       type: "array",
       items: {
         type: "object",
-        required: ["id_1c", "type", "outcome", "description"],
         properties: {
           id_1c: schemaRef("Id1c"),
           type: schemaRef("IntegrationEntityType"),
@@ -25,16 +24,6 @@ const batchResponse = {
     },
   },
 };
-const integrationErrorResponse = {
-  type: "object",
-  required: ["code", "description"],
-  properties: {
-    code: { type: "string" },
-    message: { type: "string", description: "Подробности для обратной совместимости." },
-    description: { type: "string", description: "Понятное описание причины на русском языке." },
-  },
-};
-const errorContent = { "application/json": { schema: integrationErrorResponse } };
 const syncRequest = (schemaName: string) => ({
   required: ["items"],
   type: "object",
@@ -49,22 +38,9 @@ const syncOperation = (summary: string, tag: string, schemaName: string) => ({
     requestBody: { required: true, content: { "application/json": { schema: syncRequest(schemaName) } } },
     responses: {
       "200": { description: "Обработка пакета завершена", content: { "application/json": { schema: batchResponse } } },
-      "400": {
-        description: "Некорректная структура запроса",
-        content: { "application/json": { schema: integrationErrorResponse } },
-      },
-      "413": { description: "Размер запроса превышает допустимый предел", content: errorContent },
-      "401": {
-        description: "Ключ отсутствует, неверен или отозван",
-        content: errorContent,
-      },
-      "404": { description: "Эндпоинт интеграции не найден", content: errorContent },
-      "405": {
-        description: "Метод не поддерживается для этого эндпоинта",
-        content: errorContent,
-      },
-      "500": { description: "Внутренняя ошибка интеграции", content: errorContent },
-      "503": { description: "Сервис временно недоступен", content: errorContent },
+      "400": { description: "Некорректная структура запроса; описание причины возвращается в поле description." },
+      "401": { description: "Ключ отсутствует, неверен или отозван; описание причины возвращается в поле description." },
+      "405": { description: "Метод не поддерживается для этого эндпоинта; описание причины возвращается в поле description." },
     },
   },
 });
@@ -76,13 +52,8 @@ const readOperation = (summary: string, tag: string) => ({
     security: [{ bearerAuth: [] }],
     responses: {
       "200": { description: "Справочник получен" },
-      "400": { description: "Некорректный JSON запроса", content: errorContent },
-      "413": { description: "Размер запроса превышает допустимый предел", content: errorContent },
-      "401": { description: "Неверный API-ключ", content: errorContent },
-      "404": { description: "Эндпоинт интеграции не найден", content: errorContent },
-      "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
-      "500": { description: "Внутренняя ошибка интеграции", content: errorContent },
-      "503": { description: "Сервис временно недоступен", content: errorContent },
+      "401": { description: "Неверный API-ключ" },
+      "405": { description: "Метод не поддерживается для этого эндпоинта" },
     },
   },
 });
@@ -98,13 +69,9 @@ const pagedReadOperation = (summary: string, tag: string, description = "Пос�
     ],
     responses: {
       "200": { description: "Страница справочника получена" },
-      "400": { description: "Некорректные параметры страницы или JSON запроса", content: errorContent },
-      "413": { description: "Размер запроса превышает допустимый предел", content: errorContent },
-      "401": { description: "Неверный API-ключ", content: errorContent },
-      "404": { description: "Эндпоинт интеграции не найден", content: errorContent },
-      "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
-      "500": { description: "Внутренняя ошибка интеграции", content: errorContent },
-      "503": { description: "Сервис временно недоступен", content: errorContent },
+      "400": { description: "Некорректные параметры страницы" },
+      "401": { description: "Неверный API-ключ" },
+      "405": { description: "Метод не поддерживается для этого эндпоинта" },
     },
   },
 });
@@ -249,12 +216,8 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         responses: {
           "200": { description: "API доступен" },
-          "400": { description: "Некорректный JSON запроса", content: errorContent },
-          "413": { description: "Размер запроса превышает допустимый предел", content: errorContent },
-          "401": { description: "Неверный API-ключ", content: errorContent },
-          "404": { description: "Эндпоинт интеграции не найден", content: errorContent },
-          "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
-          "503": { description: "Сервис временно недоступен", content: errorContent },
+          "401": { description: "Неверный API-ключ" },
+          "405": { description: "Метод не поддерживается для этого эндпоинта" },
         },
       },
     },
@@ -280,13 +243,8 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         responses: {
           "200": { description: "Базисы получены" },
-          "400": { description: "Некорректный JSON запроса", content: errorContent },
-          "413": { description: "Размер запроса превышает допустимый предел", content: errorContent },
-          "401": { description: "Неверный API-ключ", content: errorContent },
-          "404": { description: "Эндпоинт интеграции не найден", content: errorContent },
-          "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
-          "500": { description: "Внутренняя ошибка интеграции", content: errorContent },
-          "503": { description: "Сервис временно недоступен", content: errorContent },
+          "401": { description: "Неверный API-ключ" },
+          "405": { description: "Метод не поддерживается для этого эндпоинта" },
         },
       },
     },
