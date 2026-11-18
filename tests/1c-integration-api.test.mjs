@@ -14,6 +14,7 @@ const ids = {
   customer: randomUUID(),
   carrier: randomUUID(),
   matchedSupplier: randomUUID(),
+  longInnSupplier: randomUUID(),
   unknownDeletion: randomUUID(),
   ambiguous: randomUUID(),
   contract: randomUUID(),
@@ -175,7 +176,7 @@ after(async () => {
       await pool.query("DELETE FROM integration_request_logs WHERE id = ANY($1::int[])", [paginationLogIds]);
     }
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = ANY($1::text[])", [[
-      ids.supplier, ids.customer, ids.carrier, ids.matchedSupplier, ids.unknownDeletion, ids.ambiguous,
+      ids.supplier, ids.customer, ids.carrier, ids.matchedSupplier, ids.longInnSupplier, ids.unknownDeletion, ids.ambiguous,
       ids.contract, ids.nomenclatureType, ids.unit, ids.nomenclature,
       ids.existingCurrency, ids.targetCurrency, ids.currencyNew, ids.existingRate, ids.newRate,
     ]]);
@@ -199,7 +200,7 @@ after(async () => {
     await pool.query("DELETE FROM nomenclature_types WHERE id_1c = $1::uuid", [ids.nomenclatureType]);
     await pool.query("DELETE FROM units_of_measure WHERE id_1c = $1::uuid", [ids.unit]);
     await pool.query("DELETE FROM suppliers WHERE id_1c = ANY($1::text[]) OR inn = ANY($2::text[]) OR id = ANY($3::uuid[])", [
-      [ids.supplier, ids.matchedSupplier, ids.ambiguous],
+      [ids.supplier, ids.matchedSupplier, ids.longInnSupplier, ids.ambiguous],
       [inns.supplier, inns.matched, inns.ambiguous],
       ambiguousSupplierCandidateIds,
     ]);
@@ -255,8 +256,10 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
 
   const missingAuth = await fetchJson(`${apiRoot}/health`, { cookie: null });
   assert.equal(missingAuth.response.status, 401);
+  assert.match(missingAuth.data.description, /требуется API-ключ/i);
   const invalidAuth = await fetchJson(`${apiRoot}/health`, { token: "not-a-valid-key", cookie: null });
   assert.equal(invalidAuth.response.status, 401);
+  assert.match(invalidAuth.data.description, /API-ключ неверен или отозван/i);
   const health = await fetchJson(`${apiRoot}/health`, { token: firstKey, cookie: null });
   assert.equal(health.response.status, 200);
   assert.equal(health.data.status, "ok");
@@ -274,6 +277,33 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     }] },
   });
   assert.equal(invalidPayload.response.status, 400);
+  assert.match(invalidPayload.data.description, /Проверьте структуру запроса/);
+
+  const malformedJsonResponse = await fetch(new URL(`${apiRoot}/counterparties/sync`, baseUrl), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${firstKey}`,
+      "Content-Type": "application/json",
+    },
+    body: "{",
+  });
+  const malformedJson = await malformedJsonResponse.json();
+  assert.equal(malformedJsonResponse.status, 400);
+  assert.equal(malformedJson.code, "malformed_json");
+  assert.match(malformedJson.description, /некорректный JSON/);
+
+  const oversizedResponse = await fetch(new URL(`${apiRoot}/counterparties/sync`, baseUrl), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${firstKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ items: [{ name: "x".repeat(110_000) }] }),
+  });
+  const oversizedPayload = await oversizedResponse.json();
+  assert.equal(oversizedResponse.status, 413);
+  assert.equal(oversizedPayload.code, "payload_too_large");
+  assert.match(oversizedPayload.description, /превышает допустимый предел/);
 
   const matchSeed = await pool.query(
     `INSERT INTO suppliers (name, full_name, inn, is_active, integration_pending_review)
@@ -333,6 +363,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(imported.response.status, 200, JSON.stringify(imported.data));
   assert.deepEqual(imported.data.counts, { created: 3, updated: 1 });
   assert.equal(imported.data.request_id, imported.requestId);
+  assert.ok(imported.data.results.every((result) => typeof result.description === "string" && result.description.length > 0));
 
   const [supplier, customer, carrier, matched] = await Promise.all([
     pool.query("SELECT * FROM suppliers WHERE id_1c = $1", [ids.supplier]),
@@ -1013,6 +1044,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   });
   assert.deepEqual(conflict.data.counts, { conflict: 3 });
   assert.ok(conflict.data.results.every((result) => result.code === "ambiguous_inn"));
+  assert.ok(conflict.data.results.every((result) => result.description === "По ИНН найдено несколько записей. Сопоставьте запись вручную в приложении."));
 
   const conflictList = await fetchJson("/api/admin/integrations/1c/conflicts");
   assert.equal(conflictList.response.status, 200);
@@ -1097,6 +1129,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     }] },
   });
   assert.equal(unknownDeletion.data.results[0].outcome, "skipped");
+  assert.match(unknownDeletion.data.results[0].description, /Удаление пропущено/);
 
   const exportResponse = await fetchJson(`${apiRoot}/counterparties`, { token: firstKey, cookie: null });
   assert.equal(exportResponse.response.status, 200);
@@ -1129,6 +1162,25 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(audit.rows.find((row) => row.incoming_data?.id_1c === ids.supplier)?.incoming_data?.inn, inns.supplier);
   assert.equal(audit.rows.find((row) => row.incoming_data?.id_1c === ids.supplier)?.new_data?.name, "1С: новый поставщик");
   assert.ok(audit.rows.some((row) => row.operation === "link_and_update" && row.outcome === "updated"));
+
+  const longInn = "9".repeat(50);
+  const longInnResponse = await fetchJson(`${apiRoot}/counterparties/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      type: "supplier",
+      id_1c: ids.longInnSupplier,
+      inn: longInn,
+      name: "Зарубежный контрагент с длинным ИНН",
+      status: "active",
+    }] },
+  });
+  assert.equal(longInnResponse.response.status, 200, JSON.stringify(longInnResponse.data));
+  assert.equal(longInnResponse.data.results[0].outcome, "created");
+  assert.match(longInnResponse.data.results[0].description, /Запись создана/);
+  const persistedLongInn = await pool.query("SELECT inn FROM suppliers WHERE id_1c = $1", [ids.longInnSupplier]);
+  assert.equal(persistedLongInn.rows[0].inn, longInn);
 
   const rotated = await fetchJson("/api/admin/integrations/1c/api-key", { method: "POST", body: {} });
   assert.equal(rotated.response.status, 201);

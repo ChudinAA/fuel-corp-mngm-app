@@ -22,6 +22,7 @@ import {
   unitSyncBatchSchema,
 } from "../catalog-sync-contract";
 import { syncCatalogBatch } from "../catalog-sync";
+import { describeIntegrationError, describeSyncResult } from "../response-descriptions";
 import { openApiSpec } from "../openapi";
 import swaggerUi from "swagger-ui-express";
 import {
@@ -78,6 +79,7 @@ function asyncRoute(handler: (req: Request, res: Response, next: NextFunction) =
       res.status(500).json({
         code: "integration_internal_error",
         message: "Не удалось выполнить операцию интеграции",
+        description: describeIntegrationError("integration_internal_error"),
       });
     });
   };
@@ -90,7 +92,11 @@ function hashKey(key: string) {
 async function authenticateIntegration(req: Request, res: Response, next: NextFunction) {
   const match = /^Bearer\s+(.+)$/i.exec(req.header("authorization") ?? "");
   if (!match) {
-    return res.status(401).json({ code: "missing_bearer_token", message: "Требуется API-ключ в заголовке Authorization: Bearer" });
+    return res.status(401).json({
+      code: "missing_bearer_token",
+      message: "Требуется API-ключ в заголовке Authorization: Bearer",
+      description: describeIntegrationError("missing_bearer_token"),
+    });
   }
 
   const suppliedHash = Buffer.from(hashKey(match[1]), "hex");
@@ -103,13 +109,21 @@ async function authenticateIntegration(req: Request, res: Response, next: NextFu
       return storedHash.length === suppliedHash.length && timingSafeEqual(storedHash, suppliedHash);
     });
     if (!validKey) {
-      return res.status(401).json({ code: "invalid_bearer_token", message: "Неверный или отозванный API-ключ" });
+      return res.status(401).json({
+        code: "invalid_bearer_token",
+        message: "Неверный или отозванный API-ключ",
+        description: describeIntegrationError("invalid_bearer_token"),
+      });
     }
     req.integrationApiKeyId = validKey.id;
     next();
   } catch (error) {
     console.error("[1C integration] API key verification failed:", (error as Error)?.message);
-    return res.status(503).json({ code: "authentication_unavailable", message: "Временная ошибка проверки API-ключа" });
+    return res.status(503).json({
+      code: "authentication_unavailable",
+      message: "Временная ошибка проверки API-ключа",
+      description: describeIntegrationError("authentication_unavailable"),
+    });
   }
 }
 
@@ -177,7 +191,7 @@ async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, reques
       outcome: "error", incomingData: incoming, errorCode: "unsupported_status",
       errorMessage: "Неподдерживаемое значение status",
     });
-    return { id_1c: item.id_1c, type: item.type, outcome: "error", code: "unsupported_status" };
+    return describeSyncResult({ id_1c: item.id_1c, type: item.type, outcome: "error", code: "unsupported_status" });
   }
 
   const table: any = tableByType[item.type];
@@ -301,7 +315,13 @@ async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, reques
       const topic = item.type === "supplier" ? "suppliers" : item.type === "customer" ? "customers" : "logistics-directories";
       SSEService.notifyEntityChanged(topic);
     }
-    return { id_1c: item.id_1c, type: item.type, outcome: result.outcome, code: result.code, entity_id: result.entity?.id ?? null };
+    return describeSyncResult({
+      id_1c: item.id_1c,
+      type: item.type,
+      outcome: result.outcome,
+      code: result.code,
+      entity_id: result.entity?.id ?? null,
+    });
   } catch (error: any) {
     const uniqueConflict = error?.code === "23505";
     await logChange({
@@ -310,7 +330,12 @@ async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, reques
       errorCode: uniqueConflict ? "duplicate_id_1c" : "database_error",
       errorMessage: uniqueConflict ? "Id_1c уже привязан к другой записи" : "Не удалось сохранить изменение",
     }).catch((logError) => console.error("[1C integration] Failed to write change log:", logError?.message));
-    return { id_1c: item.id_1c, type: item.type, outcome: "error", code: uniqueConflict ? "duplicate_id_1c" : "database_error" };
+    return describeSyncResult({
+      id_1c: item.id_1c,
+      type: item.type,
+      outcome: "error",
+      code: uniqueConflict ? "duplicate_id_1c" : "database_error",
+    });
   }
 }
 
@@ -426,7 +451,11 @@ export function registerIntegrationRoutes(app: Express) {
       res.json({ items: all, count: all.length });
     } catch (error) {
       console.error("[1C integration] Counterparty export failed:", (error as Error)?.message);
-      res.status(500).json({ code: "export_failed", message: "Не удалось выгрузить контрагентов" });
+      res.status(500).json({
+        code: "export_failed",
+        message: "Не удалось выгрузить контрагентов",
+        description: describeIntegrationError("export_failed"),
+      });
     }
   });
 
@@ -523,7 +552,11 @@ export function registerIntegrationRoutes(app: Express) {
     const offset = /^\d+$/.test(offsetRaw) ? Number(offsetRaw) : NaN;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500 ||
         !Number.isSafeInteger(offset) || offset < 0) {
-      return res.status(400).json({ code: "invalid_pagination", message: "Укажите limit от 1 до 500 и неотрицательный offset" });
+      return res.status(400).json({
+        code: "invalid_pagination",
+        message: "Укажите limit от 1 до 500 и неотрицательный offset",
+        description: describeIntegrationError("invalid_pagination"),
+      });
     }
     const filter = isNull(exchangeRates.deletedAt);
     const [rows, totalResult] = await Promise.all([
@@ -566,7 +599,11 @@ export function registerIntegrationRoutes(app: Express) {
     const offset = /^\d+$/.test(offsetRaw) ? Number(offsetRaw) : NaN;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500 ||
         !Number.isSafeInteger(offset) || offset < 0) {
-      return res.status(400).json({ code: "invalid_pagination", message: "Укажите limit от 1 до 500 и неотрицательный offset" });
+      return res.status(400).json({
+        code: "invalid_pagination",
+        message: "Укажите limit от 1 до 500 и неотрицательный offset",
+        description: describeIntegrationError("invalid_pagination"),
+      });
     }
     const filter = isNull(prices.deletedAt);
     const [rows, totalResult] = await Promise.all([
@@ -614,6 +651,7 @@ export function registerIntegrationRoutes(app: Express) {
       return res.status(400).json({
         code: "invalid_payload",
         message: parsed.error.issues[0]?.message ?? "Некорректный пакет данных",
+        description: describeIntegrationError("invalid_payload"),
       });
     }
 
@@ -628,7 +666,7 @@ export function registerIntegrationRoutes(app: Express) {
           operation: "sync", outcome: "error", incomingData: sanitizeIncoming(item),
           errorCode: "duplicate_item_in_batch", errorMessage: "Id_1c повторяется в одном пакете",
         });
-        results.push({ id_1c: item.id_1c, type: item.type, outcome: "error", code: "duplicate_item_in_batch" });
+        results.push(describeSyncResult({ id_1c: item.id_1c, type: item.type, outcome: "error", code: "duplicate_item_in_batch" }));
         continue;
       }
       duplicates.add(duplicateKey);
@@ -658,6 +696,7 @@ export function registerIntegrationRoutes(app: Express) {
         return res.status(400).json({
           code: "invalid_payload",
           message: parsed.error.issues[0]?.message ?? "Некорректный пакет данных",
+          description: describeIntegrationError("invalid_payload"),
         });
       }
       req.integrationItemCount = parsed.data.items.length;
@@ -670,7 +709,10 @@ export function registerIntegrationRoutes(app: Express) {
         SSEService.notifyEntityChanged("directories");
         SSEService.notifyEntityChanged("prices");
       }
-      res.json(response);
+      res.json({
+        ...response,
+        results: response.results.map((result) => describeSyncResult(result)),
+      });
     }));
   }
 
@@ -1095,6 +1137,7 @@ export function registerIntegrationRoutes(app: Express) {
       return res.status(404).json({
         code: "endpoint_not_found",
         message: "Эндпоинт интеграции не найден",
+        description: describeIntegrationError("endpoint_not_found"),
       });
     }
 
@@ -1108,6 +1151,7 @@ export function registerIntegrationRoutes(app: Express) {
     return res.status(405).json({
       code: "method_not_allowed",
       message: "Метод не поддерживается для этого эндпоинта",
+      description: describeIntegrationError("method_not_allowed"),
       allowed_methods: allowedMethods.filter((method) => method !== "OPTIONS"),
     });
   });

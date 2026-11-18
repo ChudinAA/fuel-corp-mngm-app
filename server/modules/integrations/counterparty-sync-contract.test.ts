@@ -28,6 +28,12 @@ test("1C batch is bounded and requires at least one record", () => {
   assert.equal(counterpartySyncBatchSchema.safeParse({ items: Array(501).fill(sample) }).success, false);
 });
 
+test("1C counterparty INN accepts at least 50 characters within the text-field limit", () => {
+  assert.equal(counterpartySyncItemSchema.safeParse({ ...sample, inn: "7".repeat(50) }).success, true);
+  assert.equal(counterpartySyncItemSchema.safeParse({ ...sample, inn: "7".repeat(255) }).success, true);
+  assert.equal(counterpartySyncItemSchema.safeParse({ ...sample, inn: "7".repeat(256) }).success, false);
+});
+
 test("1C status values preserve missing status and recognize deletion", () => {
   assert.equal(getCounterpartyStatusKind(undefined), "unchanged");
   assert.equal(getCounterpartyStatusKind(null), "unchanged");

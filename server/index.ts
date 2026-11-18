@@ -8,6 +8,7 @@ import pg from "pg";
 import { RecalculationWorker } from "./modules/warehouses/services/recalculation-worker";
 import { EquipmentRecalculationWorker } from "./modules/warehouses-equipment/services/equipment-recalculation-worker";
 import { integrationRequestLogger } from "./modules/integrations/middleware/integration-request-logger";
+import { describeIntegrationError } from "./modules/integrations/response-descriptions";
 
 const app = express();
 const httpServer = createServer(app);
@@ -121,11 +122,19 @@ process.on("uncaughtException", (error: Error) => {
 (async () => {
   await registerRoutes(httpServer, app);
 
-  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
     const message = err.message || "Internal Server Error";
 
     console.error("[Express] Unhandled error:", err.message || err);
+    if (req.path.startsWith("/api/integrations/1c/v1/")) {
+      const code = err?.type === "entity.parse.failed"
+        ? "malformed_json"
+        : err?.type === "entity.too.large"
+          ? "payload_too_large"
+          : "integration_internal_error";
+      return res.status(status).json({ code, message, description: describeIntegrationError(code) });
+    }
     res.status(status).json({ message });
     // NOTE: do NOT re-throw here — it would become an unhandled rejection
   });

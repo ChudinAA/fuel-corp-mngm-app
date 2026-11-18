@@ -5,7 +5,7 @@ export const allowedCounterpartyTypes = ["supplier", "customer", "carrier"] as c
 export const counterpartySyncItemSchema = z.object({
   type: z.enum(allowedCounterpartyTypes),
   id_1c: z.string().trim().uuid(),
-  inn: z.string().trim().max(32).nullable().optional(),
+  inn: z.string().trim().max(255).nullable().optional(),
   name: z.string().trim().min(1).max(255),
   full_name: z.string().trim().max(500).nullable().optional(),
   status: z.string().trim().max(64).nullable().optional(),

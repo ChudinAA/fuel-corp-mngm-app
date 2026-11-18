@@ -12,17 +12,29 @@ const batchResponse = {
       type: "array",
       items: {
         type: "object",
+        required: ["id_1c", "type", "outcome", "description"],
         properties: {
           id_1c: schemaRef("Id1c"),
           type: schemaRef("IntegrationEntityType"),
           outcome: { type: "string", enum: ["created", "updated", "deleted", "skipped", "error", "conflict"] },
           code: { type: "string" },
+          description: { type: "string", description: "Понятное описание результата или причины ошибки на русском языке." },
           entity_id: schemaRef("Id1c"),
         },
       },
     },
   },
 };
+const integrationErrorResponse = {
+  type: "object",
+  required: ["code", "description"],
+  properties: {
+    code: { type: "string" },
+    message: { type: "string", description: "Подробности для обратной совместимости." },
+    description: { type: "string", description: "Понятное описание причины на русском языке." },
+  },
+};
+const errorContent = { "application/json": { schema: integrationErrorResponse } };
 const syncRequest = (schemaName: string) => ({
   required: ["items"],
   type: "object",
@@ -37,9 +49,21 @@ const syncOperation = (summary: string, tag: string, schemaName: string) => ({
     requestBody: { required: true, content: { "application/json": { schema: syncRequest(schemaName) } } },
     responses: {
       "200": { description: "Обработка пакета завершена", content: { "application/json": { schema: batchResponse } } },
-      "400": { description: "Некорректная структура запроса" },
-      "401": { description: "Ключ отсутствует, неверен или отозван" },
-      "405": { description: "Метод не поддерживается для этого эндпоинта" },
+      "400": {
+        description: "Некорректная структура запроса",
+        content: { "application/json": { schema: integrationErrorResponse } },
+      },
+      "413": { description: "Размер запроса превышает допустимый предел", content: errorContent },
+      "401": {
+        description: "Ключ отсутствует, неверен или отозван",
+        content: errorContent,
+      },
+      "405": {
+        description: "Метод не поддерживается для этого эндпоинта",
+        content: errorContent,
+      },
+      "500": { description: "Внутренняя ошибка интеграции", content: errorContent },
+      "503": { description: "Сервис временно недоступен", content: errorContent },
     },
   },
 });
@@ -51,8 +75,10 @@ const readOperation = (summary: string, tag: string) => ({
     security: [{ bearerAuth: [] }],
     responses: {
       "200": { description: "Справочник получен" },
-      "401": { description: "Неверный API-ключ" },
-      "405": { description: "Метод не поддерживается для этого эндпоинта" },
+      "401": { description: "Неверный API-ключ", content: errorContent },
+      "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
+      "500": { description: "Внутренняя ошибка интеграции", content: errorContent },
+      "503": { description: "Сервис временно недоступен", content: errorContent },
     },
   },
 });
@@ -68,9 +94,12 @@ const pagedReadOperation = (summary: string, tag: string, description = "Пос�
     ],
     responses: {
       "200": { description: "Страница справочника получена" },
-      "400": { description: "Некорректные параметры страницы" },
-      "401": { description: "Неверный API-ключ" },
-      "405": { description: "Метод не поддерживается для этого эндпоинта" },
+      "400": { description: "Некорректные параметры страницы или JSON запроса", content: errorContent },
+      "413": { description: "Размер запроса превышает допустимый предел", content: errorContent },
+      "401": { description: "Неверный API-ключ", content: errorContent },
+      "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
+      "500": { description: "Внутренняя ошибка интеграции", content: errorContent },
+      "503": { description: "Сервис временно недоступен", content: errorContent },
     },
   },
 });
@@ -129,7 +158,7 @@ export const openApiSpec = {
         properties: {
           type: schemaRef("CounterpartyType"),
           id_1c: schemaRef("Id1c"),
-          inn: { type: "string", nullable: true, maxLength: 32 },
+          inn: { type: "string", nullable: true, maxLength: 255 },
           name: { type: "string", maxLength: 255 },
           full_name: { type: "string", nullable: true, maxLength: 500 },
           status: schemaRef("Status"),
@@ -215,8 +244,9 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         responses: {
           "200": { description: "API доступен" },
-          "401": { description: "Неверный API-ключ" },
-          "405": { description: "Метод не поддерживается для этого эндпоинта" },
+          "401": { description: "Неверный API-ключ", content: errorContent },
+          "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
+          "503": { description: "Сервис временно недоступен", content: errorContent },
         },
       },
     },
@@ -242,8 +272,10 @@ export const openApiSpec = {
         security: [{ bearerAuth: [] }],
         responses: {
           "200": { description: "Базисы получены" },
-          "401": { description: "Неверный API-ключ" },
-          "405": { description: "Метод не поддерживается для этого эндпоинта" },
+          "401": { description: "Неверный API-ключ", content: errorContent },
+          "405": { description: "Метод не поддерживается для этого эндпоинта", content: errorContent },
+          "500": { description: "Внутренняя ошибка интеграции", content: errorContent },
+          "503": { description: "Сервис временно недоступен", content: errorContent },
         },
       },
     },
