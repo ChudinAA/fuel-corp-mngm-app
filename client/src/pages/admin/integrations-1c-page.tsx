@@ -90,7 +90,8 @@ function useDebouncedValue<T>(value: T, delay = 250) {
 }
 
 function searchParam(value: string) {
-  return value ? `&search=${encodeURIComponent(value)}` : "";
+  const normalized = value.trim();
+  return normalized ? `&search=${encodeURIComponent(normalized)}` : "";
 }
 
 function pendingRecordTitle(item: any) {
@@ -251,7 +252,8 @@ export default function Integration1CPage() {
   const requestLogPreviews = requestLogsPreviewQuery.data?.requests ?? [];
   const changePreviews = changesPreview?.changes ?? [];
   const filteredPendingCount = pendingQuery.data?.pages[0]?.totalCount
-    ?? (pendingSearch ? 0 : status?.pendingReviewCount ?? 0);
+    ?? (pendingSearch.trim() ? 0 : status?.pendingReviewCount ?? 0);
+  const pendingSelectionDisabled = pendingSearchInput.trim() !== pendingSearch.trim() || pendingQuery.isFetching;
   const selectedCount = allSelected
     ? Math.max(0, (pendingQuery.data?.pages[0]?.totalCount ?? 0) - excludedIds.size)
     : selectedIds.size;
@@ -289,7 +291,7 @@ export default function Integration1CPage() {
   const bulkReviewMutation = useMutation({
     mutationFn: async (action: "approve" | "reject") => {
       const body = allSelected
-        ? { all: true, excludeIds: [...excludedIds], search: pendingSearch, action }
+        ? { all: true, excludeIds: [...excludedIds], search: pendingSearch.trim(), action }
         : { ids: [...selectedIds], action };
       return checkResponse(await apiRequest("POST", "/api/admin/integrations/1c/changes/review-bulk", body));
     },
@@ -808,10 +810,11 @@ export default function Integration1CPage() {
                   checked={visibleAllSelected}
                   onCheckedChange={(checked) => changePageSelection(checked === true)}
                   aria-label="Выбрать все записи на этой странице"
+                  disabled={pendingSelectionDisabled}
                 />
                 Выбрать страницу ({visiblePendingItems.length})
               </label>
-              <Button type="button" variant="ghost" size="sm" className="h-auto p-0 hover:bg-transparent hover:underline" onClick={toggleSelectAllPending} disabled={!filteredPendingCount}>
+              <Button type="button" variant="ghost" size="sm" className="h-auto p-0 hover:bg-transparent hover:underline" onClick={toggleSelectAllPending} disabled={!filteredPendingCount || pendingSelectionDisabled}>
                 {allSelected ? "Снять выбор со всех найденных" : `Выбрать все ${filteredPendingCount} найденных`}
               </Button>
             </div>
@@ -825,7 +828,7 @@ export default function Integration1CPage() {
             {pendingQuery.isLoading ? (
               <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Загрузка записей…</div>
             ) : visiblePendingItems.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">{pendingSearch ? "По запросу ничего не найдено." : "Новых записей на проверку нет."}</p>
+              <p className="py-8 text-center text-sm text-muted-foreground">{pendingSearch.trim() ? "По запросу ничего не найдено." : "Новых записей на проверку нет."}</p>
             ) : (
               <div className="space-y-2">
                 {visiblePendingItems.map((item) => {
@@ -833,7 +836,7 @@ export default function Integration1CPage() {
                   const checked = allSelected ? !excludedIds.has(item.id) : selectedIds.has(item.id);
                   return (
                     <label key={item.id} className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md border p-3 hover:bg-muted/40">
-                      <Checkbox className="mt-0.5" checked={checked} onCheckedChange={(value) => changeSelection(item.id, value === true)} />
+                      <Checkbox className="mt-0.5" checked={checked} onCheckedChange={(value) => changeSelection(item.id, value === true)} disabled={pendingSelectionDisabled} />
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <span className="break-words font-medium">{name}</span>
@@ -860,11 +863,11 @@ export default function Integration1CPage() {
           <DialogFooter className="shrink-0 flex-row flex-wrap justify-between gap-2 px-5 py-3">
             <span className="self-center text-sm text-muted-foreground">Выбрано: {selectedCount}</span>
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" onClick={() => reviewSelected("reject")} disabled={!selectedCount || bulkReviewMutation.isPending}>
+              <Button variant="outline" size="sm" onClick={() => reviewSelected("reject")} disabled={!selectedCount || pendingSelectionDisabled || bulkReviewMutation.isPending}>
                 {bulkReviewMutation.isPending && bulkReviewMutation.variables === "reject" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <X className="mr-2 h-4 w-4" />}
                 Отклонить
               </Button>
-              <Button size="sm" onClick={() => reviewSelected("approve")} disabled={!selectedCount || bulkReviewMutation.isPending}>
+              <Button size="sm" onClick={() => reviewSelected("approve")} disabled={!selectedCount || pendingSelectionDisabled || bulkReviewMutation.isPending}>
                 {bulkReviewMutation.isPending && bulkReviewMutation.variables === "approve" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
                 Подтвердить
               </Button>
