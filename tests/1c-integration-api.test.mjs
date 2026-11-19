@@ -19,6 +19,7 @@ const ids = {
   ambiguous: randomUUID(),
   contract: randomUUID(),
   sharedContract: randomUUID(),
+  sharedAppendix: randomUUID(),
   sharedBuyerContract: randomUUID(),
   nomenclatureType: randomUUID(),
   unit: randomUUID(),
@@ -182,10 +183,11 @@ after(async () => {
     }
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = ANY($1::text[])", [[
       ids.supplier, ids.customer, ids.carrier, ids.matchedSupplier, ids.longInnSupplier, ids.unknownDeletion, ids.ambiguous,
-      ids.contract, ids.sharedContract, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.nomenclature,
+      ids.contract, ids.sharedContract, ids.sharedAppendix, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.nomenclature,
       ids.existingCurrency, ids.targetCurrency, ids.currencyNew, ids.existingRate, ids.newRate,
     ]]);
     if (sharedAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [sharedAppendixId]);
+    await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [ids.sharedAppendix]);
     if (sharedGroupPriceId) await pool.query("DELETE FROM prices WHERE id = $1", [sharedGroupPriceId]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id = $1 OR id_1c = ANY($2::uuid[])", [editorContractId ?? null, [ids.contract, ids.sharedContract, ids.sharedBuyerContract]]);
     if (ambiguousSupplierContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [ambiguousSupplierContractId]);
@@ -1321,6 +1323,56 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   );
   assert.deepEqual(new Set(primaryContract.counterpartyGroupMemberIds), new Set(supplierGroup.map((row) => row.id)));
   assert.equal(secondaryBuyerContracts.data.filter((item) => item.id === sharedBuyerRows.rows[0].id).length, 1, "buyer contracts are available from every member of their group");
+
+  const syncSharedSupplierAppendix = (name) => fetchJson(`${apiRoot}/contracts/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.sharedAppendix,
+      contract_name: name,
+      contract_number: `SG-A1C-${suffix}`,
+      contract_date: "2026-11-17",
+      counterparty_type: "supplier",
+      counterparty_id_1c: ids.ambiguous,
+      parent_contract_id_1c: ids.sharedContract,
+      status: "active",
+    }] },
+  });
+  const sharedAppendixSync = await syncSharedSupplierAppendix(`1C shared supplier appendix ${suffix}`);
+  assert.equal(sharedAppendixSync.response.status, 200);
+  assert.equal(sharedAppendixSync.data.results[0].outcome, "created");
+  const updatedSharedAppendixSync = await syncSharedSupplierAppendix(`Updated shared supplier appendix ${suffix}`);
+  assert.equal(updatedSharedAppendixSync.response.status, 200);
+  assert.equal(updatedSharedAppendixSync.data.results[0].outcome, "updated", "re-sync updates the same appendix");
+
+  const [sharedParentRows, sharedAppendixRows] = await Promise.all([
+    pool.query("SELECT id FROM counterparty_contracts WHERE id_1c = $1::uuid", [ids.sharedContract]),
+    pool.query(
+      "SELECT id, parent_contract_id, parent_id_1c, contract_name FROM counterparty_contracts WHERE id_1c = $1::uuid",
+      [ids.sharedAppendix],
+    ),
+  ]);
+  assert.equal(sharedParentRows.rows.length, 1, "the imported parent remains one database record");
+  assert.equal(sharedAppendixRows.rows.length, 1, "the imported appendix remains one database record after re-sync");
+  assert.equal(sharedAppendixRows.rows[0].parent_contract_id, sharedParentRows.rows[0].id, "the appendix keeps its local parent FK after re-sync");
+  assert.equal(sharedAppendixRows.rows[0].parent_id_1c, ids.sharedContract, "the appendix keeps its 1C parent reference after re-sync");
+  assert.equal(sharedAppendixRows.rows[0].contract_name, `Updated shared supplier appendix ${suffix}`);
+
+  const [secondarySupplierWithAppendix, unrelatedSupplierWithAppendix] = await Promise.all([
+    fetchJson(`/api/contracts?supplierId=${secondarySharedSupplier.id}`),
+    fetchJson(`/api/contracts?supplierId=${unselectedSupplierId}`),
+  ]);
+  assert.equal(
+    secondarySupplierWithAppendix.data.filter((item) => item.id === sharedAppendixRows.rows[0].id).length,
+    1,
+    "the secondary group member can retrieve the imported appendix through the shared parent",
+  );
+  assert.equal(
+    unrelatedSupplierWithAppendix.data.some((item) => item.id === sharedAppendixRows.rows[0].id),
+    false,
+    "an unrelated supplier cannot retrieve the imported group appendix",
+  );
 
   const sharedAppendixResponse = await fetchJson("/api/contracts", {
     method: "POST",
