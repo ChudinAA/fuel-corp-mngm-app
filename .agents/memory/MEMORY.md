@@ -16,7 +16,7 @@
 - [Browser verification constraints](browser-verification.md) — verify the app page target; portal dialogs sit outside `main`, and async defaults can reset inputs.
 - [Stock-test database isolation](stock-test-database-isolation.md) — использовать только временный локальный PostgreSQL-кластер, без отдельно настраиваемой тестовой БД.
 - [Integration test process isolation](test-process-isolation.md) — каждый отдельный API-test процесс должен самостоятельно получать свою авторизованную HTTP-сессию.
-- [Правила мастер-данных 1С](1c-counterparty-master-data.md) — ИНН и названия контрагентов принадлежат 1С; новые записи ожидают проверки администратора.
+- [Правила мастер-данных 1С](1c-counterparty-master-data.md) — одиночные связи используют мастер-данные 1С; общие связи сохраняют веб-названия и синхронизируют полное название/ИНН.
 - [Правила владения каталогами 1С](onec-catalog-ownership.md) — настройки по умолчанию и символ валюты принадлежат приложению; курсы и валюты — 1С.
 - [Local PostgreSQL test cluster](local-postgres-test-cluster.md) — temporary PostgreSQL clusters in Replit need a writable socket directory passed to `pg_ctl`.
 - [Заказы заправки: восстановление и E2E](refueling-order-restoration-e2e.md) — восстанавливать только строки, удалённые одной операцией; пересчёты тестировать с приходными движениями.

@@ -373,7 +373,7 @@ async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, reques
               ? target.external1cId === item.id_1c ? item.id_1c : null
               : item.id_1c,
             inn: item.inn !== undefined ? item.inn : target.inn ?? null,
-            name: item.name,
+            name: mapping ? target.name : item.name,
             fullName: item.full_name !== undefined ? item.full_name : target.fullName ?? null,
             integrationStatus: item.status ? item.status : target.integrationStatus ?? null,
             deletedAt: nowDeleted ? target.deletedAt ?? sql`NOW()` : isActiveFromStatus ? null : target.deletedAt ?? null,
