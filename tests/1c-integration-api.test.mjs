@@ -55,6 +55,7 @@ let localUnitId;
 let localNomenclatureId;
 let localBaseId;
 let localPriceId;
+let ambiguousSupplierPriceId;
 let ambiguousSupplierCandidateIds = [];
 let ambiguousCustomerCandidateIds = [];
 let ambiguousCarrierCandidateIds = [];
@@ -188,6 +189,7 @@ after(async () => {
     if (localNomenclatureTypeId) await pool.query("DELETE FROM nomenclature_types WHERE id = $1", [localNomenclatureTypeId]);
     if (localUnitId) await pool.query("DELETE FROM units_of_measure WHERE id = $1", [localUnitId]);
     if (localPriceId) await pool.query("DELETE FROM prices WHERE id = $1", [localPriceId]);
+    if (ambiguousSupplierPriceId) await pool.query("DELETE FROM prices WHERE id = $1", [ambiguousSupplierPriceId]);
     if (localBaseId) await pool.query("DELETE FROM bases WHERE id = $1", [localBaseId]);
     await pool.query("DELETE FROM exchange_rates WHERE id_1c = ANY($1::uuid[])", [[ids.existingRate, ids.newRate]]);
     await pool.query("DELETE FROM currencies WHERE id_1c = ANY($1::uuid[]) OR code = ANY($2::text[])", [
@@ -1043,6 +1045,15 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     "SELECT id FROM suppliers WHERE inn = $1 ORDER BY name",
     [inns.ambiguous],
   )).rows.map((row) => row.id);
+  const ambiguousSupplierPrice = await pool.query(
+    `INSERT INTO prices
+       (product_type, counterparty_type, basis, date_from, date_to, counterparty_id,
+        counterparty_role, price_values, volume, currency, basis_id, price_unit, volume_unit)
+     VALUES ('kerosene', 'wholesale', $1, '2026-11-01', '2026-12-31', $2,
+        'supplier', ARRAY['96000']::text[], 10, $3, $4, 'tonne', 'tonne') RETURNING id`,
+    [`Ambiguous supplier base ${suffix}`, ambiguousSupplierCandidateIds[1], currencyCodes.existing, localBaseId],
+  );
+  ambiguousSupplierPriceId = ambiguousSupplierPrice.rows[0].id;
   await pool.query(
     `INSERT INTO customers (name, inn, module)
      VALUES ('1C test customer duplicate A', $1, 'both'), ('1C test customer duplicate B', $1, 'both')`,
@@ -1143,11 +1154,12 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     assert.equal(linked.data.entity_ids.length, body.entityIds?.length ?? 1);
   }
 
-  const [linkedSupplier, linkedCustomer, linkedCarrier, preservedContract, remainingConflicts] = await Promise.all([
+  const [linkedSupplier, linkedCustomer, linkedCarrier, preservedContract, preservedPrice, remainingConflicts] = await Promise.all([
     pool.query("SELECT id, name, id_1c, integration_mapping_id FROM suppliers WHERE inn = $1 ORDER BY name", [inns.ambiguous]),
     pool.query("SELECT id, id_1c, integration_mapping_id FROM customers WHERE inn = $1 ORDER BY name", [inns.ambiguousCustomer]),
     pool.query("SELECT id, id_1c, integration_mapping_id FROM logistics_carriers WHERE inn = $1 ORDER BY name", [inns.ambiguousCarrier]),
     pool.query("SELECT supplier_id FROM counterparty_contracts WHERE id = $1", [ambiguousSupplierContractId]),
+    pool.query("SELECT counterparty_id FROM prices WHERE id = $1", [ambiguousSupplierPriceId]),
     fetchJson("/api/admin/integrations/1c/conflicts"),
   ]);
   assert.equal(linkedSupplier.rows.length, 3, "neither supplier duplicate or unselected record was deleted");
@@ -1166,6 +1178,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(unselectedSupplier.integration_mapping_id, null, "records not explicitly selected remain unlinked");
   assert.equal(unselectedSupplier.name, `Unselected supplier ${suffix}`, "incoming 1C data does not update unselected records");
   assert.equal(preservedContract.rows[0].supplier_id, ambiguousSupplierCandidateIds[1], "supplier contracts remain attached");
+  assert.equal(preservedPrice.rows[0].counterparty_id, ambiguousSupplierCandidateIds[1], "supplier prices remain attached");
   assert.equal(remainingConflicts.data.conflicts.length, 0, "resolved conflicts leave the admin queue");
   const linkedSecondarySupplierId = supplierGroup.find((row) => row.id_1c === null).id;
   const protectedSharedMasterField = await fetchJson(`/api/suppliers/${linkedSecondarySupplierId}`, {
