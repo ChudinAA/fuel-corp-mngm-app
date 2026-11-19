@@ -273,10 +273,11 @@ export function registerPricesRoutes(app: Express) {
         if (body.contractId && !selectedContract) {
           return res.status(400).json({ message: "Выбранный договор не найден или удалён" });
         }
-        const contractMatchesCounterparty =
-          body.counterpartyRole === "supplier"
-            ? selectedContract?.supplierId === body.counterpartyId
-            : selectedContract?.buyerId === body.counterpartyId;
+        const contractMatchesCounterparty = selectedContract
+          ? body.counterpartyRole === "supplier"
+            ? await storage.catalogs.counterpartyMatches("supplier", selectedContract.supplierId, String(body.counterpartyId))
+            : await storage.catalogs.counterpartyMatches("buyer", selectedContract.buyerId, String(body.counterpartyId))
+          : false;
         if (selectedContract && !contractMatchesCounterparty) {
           return res.status(400).json({ message: "Договор не относится к выбранному контрагенту" });
         }

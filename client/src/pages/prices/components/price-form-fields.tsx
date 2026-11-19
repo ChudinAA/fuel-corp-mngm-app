@@ -79,8 +79,8 @@ export function PriceFormFields({
   const { data: nomenclatureList = [], isSuccess: nomenclatureLoaded } = useQuery<any[]>({ queryKey: ["/api/nomenclature"] });
   const contractsForParty = contractList.filter((item) =>
     counterpartyRole === COUNTERPARTY_ROLE.SUPPLIER
-      ? item.supplierId === counterpartyId
-      : item.buyerId === counterpartyId,
+      ? item.supplierId === counterpartyId || item.counterpartyGroupMemberIds?.includes(counterpartyId)
+      : item.buyerId === counterpartyId || item.counterpartyGroupMemberIds?.includes(counterpartyId),
   );
   const nomenclatureForProduct = nomenclatureList.filter((item) => item.productType === productType);
   const selectedNomenclatureId = useWatch({ control, name: "nomenclatureId" });
@@ -659,7 +659,7 @@ export function PriceFormFields({
               <SelectContent>
                 {!isPriceContractRequired(counterpartyType) && <SelectItem value="__none__">Без договора</SelectItem>}
                 {contractsForParty.map((item) => <SelectItem key={item.id} value={item.id}>
-                  {item.contractNumber} — {item.contractName}{item.parentContractId ? " (приложение)" : ""}
+                  {item.contractNumber} — {item.contractName}{item.parentContractId ? " (приложение)" : ""}{item.counterpartyGroupNames?.length ? " · общая группа 1С" : ""}
                 </SelectItem>)}
               </SelectContent>
             </Select>

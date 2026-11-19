@@ -401,7 +401,7 @@ export function AddDeliveryCostDialog({
                       <SelectItem value="__none">Без договора</SelectItem>
                       {contracts.map((contract) => (
                         <SelectItem key={contract.id} value={contract.id}>
-                          {contract.parentContractId ? "Приложение" : "Договор"} № {contract.contractNumber} — {contract.contractName}
+                          {contract.parentContractId ? "Приложение" : "Договор"} № {contract.contractNumber} — {contract.contractName}{contract.counterpartyGroupNames?.length ? " · общая группа 1С" : ""}
                         </SelectItem>
                       ))}
                     </SelectContent>

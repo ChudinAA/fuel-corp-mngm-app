@@ -64,7 +64,7 @@ export function registerDeliveryRoutes(app: Express) {
         const data = insertDeliveryCostSchema.parse(coerced);
         if (data.contractId) {
           const contract = await storage.catalogs.getContract(data.contractId);
-          if (!contract || contract.carrierId !== data.carrierId) {
+          if (!contract || !(await storage.catalogs.counterpartyMatches("carrier", contract.carrierId, data.carrierId))) {
             return res.status(400).json({ message: "Выберите договор выбранного перевозчика" });
           }
         }
@@ -113,7 +113,11 @@ export function registerDeliveryRoutes(app: Express) {
         const effectiveContractId = rawData.contractId === undefined ? current.contractId : rawData.contractId;
         if (effectiveContractId) {
           const contract = await storage.catalogs.getContract(effectiveContractId);
-          if (!contract || contract.carrierId !== (rawData.carrierId ?? current.carrierId)) {
+          if (!contract || !(await storage.catalogs.counterpartyMatches(
+            "carrier",
+            contract.carrierId,
+            rawData.carrierId ?? current.carrierId,
+          ))) {
             return res.status(400).json({ message: "Выберите договор выбранного перевозчика" });
           }
         }

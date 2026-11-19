@@ -18,6 +18,8 @@ const ids = {
   unknownDeletion: randomUUID(),
   ambiguous: randomUUID(),
   contract: randomUUID(),
+  sharedContract: randomUUID(),
+  sharedBuyerContract: randomUUID(),
   nomenclatureType: randomUUID(),
   unit: randomUUID(),
   nomenclature: randomUUID(),
@@ -60,6 +62,8 @@ let ambiguousSupplierCandidateIds = [];
 let ambiguousCustomerCandidateIds = [];
 let ambiguousCarrierCandidateIds = [];
 let ambiguousSupplierContractId;
+let sharedAppendixId;
+let sharedGroupPriceId;
 const testEditorEmail = `1c-editor-${suffix}@example.test`;
 
 async function fetchJson(path, { method = "GET", body, token, cookie = adminCookie } = {}) {
@@ -178,10 +182,12 @@ after(async () => {
     }
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = ANY($1::text[])", [[
       ids.supplier, ids.customer, ids.carrier, ids.matchedSupplier, ids.longInnSupplier, ids.unknownDeletion, ids.ambiguous,
-      ids.contract, ids.nomenclatureType, ids.unit, ids.nomenclature,
+      ids.contract, ids.sharedContract, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.nomenclature,
       ids.existingCurrency, ids.targetCurrency, ids.currencyNew, ids.existingRate, ids.newRate,
     ]]);
-    await pool.query("DELETE FROM counterparty_contracts WHERE id = $1 OR id_1c = $2::uuid", [editorContractId ?? null, ids.contract]);
+    if (sharedAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [sharedAppendixId]);
+    if (sharedGroupPriceId) await pool.query("DELETE FROM prices WHERE id = $1", [sharedGroupPriceId]);
+    await pool.query("DELETE FROM counterparty_contracts WHERE id = $1 OR id_1c = ANY($2::uuid[])", [editorContractId ?? null, [ids.contract, ids.sharedContract, ids.sharedBuyerContract]]);
     if (ambiguousSupplierContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [ambiguousSupplierContractId]);
     await pool.query("DELETE FROM nomenclature WHERE id = $1 OR id_1c = $2::uuid", [editorNomenclatureId ?? null, ids.nomenclature]);
     if (localContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [localContractId]);
@@ -587,6 +593,10 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(contractFromDb.rows[0].contract_name, `1C contract updated ${suffix}`);
   assert.equal(contractFromDb.rows[0].supplier_id, supplier.rows[0].id);
   assert.equal(contractFromDb.rows[0].counterparty_id_1c, ids.supplier);
+  const ordinarySupplierContracts = await fetchJson(`/api/contracts?supplierId=${supplier.rows[0].id}`);
+  const ordinaryContract = ordinarySupplierContracts.data.find((item) => item.id1c === ids.contract);
+  assert.ok(ordinaryContract, "contracts for an ordinary single-linked supplier remain available");
+  assert.equal(ordinaryContract.counterpartyGroupNames, undefined, "single-linked contracts are not mislabeled as groups");
   assert.equal(itemFromDb.rows[0].unit_id, (await pool.query("SELECT id FROM units_of_measure WHERE id_1c = $1::uuid", [ids.unit])).rows[0].id);
   assert.equal(itemFromDb.rows[0].nomenclature_type_id, (await pool.query("SELECT id FROM nomenclature_types WHERE id_1c = $1::uuid", [ids.nomenclatureType])).rows[0].id);
   const matchedCurrency = await pool.query("SELECT * FROM currencies WHERE code = $1", [currencyCodes.existing]);
@@ -1241,6 +1251,149 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.deepEqual(new Set(linkAudits.rows.map((row) => row.entity_type)), new Set(["supplier", "customer", "carrier"]));
   assert.equal(linkAudits.rows.find((row) => row.entity_type === "supplier").count, 2, "each linked supplier gets an audit entry");
   assert.equal(linkAudits.rows.find((row) => row.entity_type === "customer").count, 2, "each linked customer gets an audit entry");
+
+  const primarySharedSupplier = supplierGroup.find((row) => row.id_1c === ids.ambiguous);
+  const secondarySharedSupplier = supplierGroup.find((row) => row.id_1c === null);
+  const primarySharedCustomer = customerGroup.find((row) => row.id_1c === ids.ambiguous);
+  const secondarySharedCustomer = customerGroup.find((row) => row.id_1c === null);
+  assert.ok(primarySharedSupplier && secondarySharedSupplier);
+  assert.ok(primarySharedCustomer && secondarySharedCustomer);
+  const syncSharedSupplierContract = async (name) => fetchJson(`${apiRoot}/contracts/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.sharedContract,
+      contract_name: name,
+      contract_number: `SG-${suffix}`,
+      contract_date: "2026-11-15",
+      counterparty_type: "supplier",
+      counterparty_id_1c: ids.ambiguous,
+      status: "active",
+    }] },
+  });
+  const sharedSupplierContractSync = await syncSharedSupplierContract(`1C shared supplier contract ${suffix}`);
+  assert.equal(sharedSupplierContractSync.response.status, 200);
+  assert.equal(sharedSupplierContractSync.data.results[0].outcome, "created");
+  const updatedSharedSupplierContractSync = await syncSharedSupplierContract(`Updated shared supplier contract ${suffix}`);
+  assert.equal(updatedSharedSupplierContractSync.data.results[0].outcome, "updated", "re-sync updates the same shared contract");
+  const sharedBuyerContractSync = await fetchJson(`${apiRoot}/contracts/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.sharedBuyerContract,
+      contract_name: `1C shared buyer contract ${suffix}`,
+      contract_number: `BG-${suffix}`,
+      contract_date: "2026-11-16",
+      counterparty_type: "customer",
+      counterparty_id_1c: ids.ambiguous,
+      status: "active",
+    }] },
+  });
+  assert.equal(sharedBuyerContractSync.response.status, 200);
+  assert.equal(sharedBuyerContractSync.data.results[0].outcome, "created");
+
+  const [sharedSupplierRows, sharedBuyerRows] = await Promise.all([
+    pool.query("SELECT id, id_1c, supplier_id, buyer_id FROM counterparty_contracts WHERE id_1c = $1::uuid", [ids.sharedContract]),
+    pool.query("SELECT id, id_1c, supplier_id, buyer_id FROM counterparty_contracts WHERE id_1c = $1::uuid", [ids.sharedBuyerContract]),
+  ]);
+  assert.equal(sharedSupplierRows.rows.length, 1, "a shared supplier contract remains one database record");
+  assert.equal(sharedSupplierRows.rows[0].supplier_id, primarySharedSupplier.id, "the single contract keeps its concrete primary supplier FK");
+  assert.equal(sharedBuyerRows.rows.length, 1, "a shared buyer contract remains one database record");
+  assert.equal(sharedBuyerRows.rows[0].buyer_id, primarySharedCustomer.id, "the single contract keeps its concrete primary buyer FK");
+  const sharedSupplierContractId = sharedSupplierRows.rows[0].id;
+  const [primarySupplierContracts, secondarySupplierContracts, unrelatedSupplierContracts, secondaryBuyerContracts] = await Promise.all([
+    fetchJson(`/api/contracts?supplierId=${primarySharedSupplier.id}`),
+    fetchJson(`/api/contracts?supplierId=${secondarySharedSupplier.id}`),
+    fetchJson(`/api/contracts?supplierId=${unselectedSupplierId}`),
+    fetchJson(`/api/contracts?buyerId=${secondarySharedCustomer.id}`),
+  ]);
+  const primaryContract = primarySupplierContracts.data.find((item) => item.id === sharedSupplierContractId);
+  const secondaryContractRows = secondarySupplierContracts.data.filter((item) => item.id === sharedSupplierContractId);
+  assert.ok(primaryContract, "the primary supplier can retrieve the shared contract");
+  assert.equal(secondaryContractRows.length, 1, "a secondary supplier retrieves the same single contract");
+  assert.equal(unrelatedSupplierContracts.data.some((item) => item.id === sharedSupplierContractId), false, "an unrelated same-INN supplier cannot retrieve the group contract");
+  assert.deepEqual(
+    new Set(primaryContract.counterpartyGroupNames),
+    new Set(supplierGroup.map((row) => row.name)),
+    "the API returns the local names of the shared supplier group",
+  );
+  assert.deepEqual(new Set(primaryContract.counterpartyGroupMemberIds), new Set(supplierGroup.map((row) => row.id)));
+  assert.equal(secondaryBuyerContracts.data.filter((item) => item.id === sharedBuyerRows.rows[0].id).length, 1, "buyer contracts are available from every member of their group");
+
+  const sharedAppendixResponse = await fetchJson("/api/contracts", {
+    method: "POST",
+    body: {
+      contractName: `Local appendix for shared group ${suffix}`,
+      contractNumber: `SG-A-${suffix}`,
+      contractDate: "2026-11-17",
+      supplierId: secondarySharedSupplier.id,
+      buyerId: null,
+      carrierId: null,
+      parentContractId: sharedSupplierContractId,
+    },
+  });
+  assert.equal(sharedAppendixResponse.response.status, 201, "an appendix may use another local member of the same 1C group");
+  sharedAppendixId = sharedAppendixResponse.data.id;
+  const unrelatedAppendix = await fetchJson("/api/contracts", {
+    method: "POST",
+    body: {
+      contractName: `Invalid appendix ${suffix}`,
+      contractNumber: `SG-X-${suffix}`,
+      contractDate: "2026-11-17",
+      supplierId: unselectedSupplierId,
+      buyerId: null,
+      carrierId: null,
+      parentContractId: sharedSupplierContractId,
+    },
+  });
+  assert.equal(unrelatedAppendix.response.status, 400, "an unrelated supplier cannot append to the shared group contract");
+
+  const localSharedNomenclature = await pool.query("SELECT id FROM nomenclature WHERE id_1c = $1::uuid", [ids.nomenclature]);
+  const sharedPriceResponse = await fetchJson("/api/prices", {
+    method: "POST",
+    body: {
+      productType: "kerosene",
+      counterpartyId: secondarySharedSupplier.id,
+      counterpartyType: "wholesale",
+      counterpartyRole: "supplier",
+      basis: `Shared group price base ${suffix}`,
+      basisId: localBaseId,
+      currency: currencyCodes.existing,
+      contractId: sharedSupplierContractId,
+      nomenclatureId: localSharedNomenclature.rows[0].id,
+      limitType: "volume",
+      contractLimitEnabled: true,
+      contractVolume: { limitUnit: "tonne", limit: 10 },
+      priceRate: { unit: "tonne", values: [95000] },
+      dateFrom: "2027-01-01",
+      dateTo: "2027-12-31",
+    },
+  });
+  assert.equal(sharedPriceResponse.response.status, 201, JSON.stringify(sharedPriceResponse.data));
+  sharedGroupPriceId = sharedPriceResponse.data.id;
+  const unrelatedGroupPrice = await fetchJson("/api/prices", {
+    method: "POST",
+    body: {
+      productType: "kerosene",
+      counterpartyId: unselectedSupplierId,
+      counterpartyType: "wholesale",
+      counterpartyRole: "supplier",
+      basis: `Shared group price base ${suffix}`,
+      basisId: localBaseId,
+      currency: currencyCodes.existing,
+      contractId: sharedSupplierContractId,
+      nomenclatureId: localSharedNomenclature.rows[0].id,
+      limitType: "volume",
+      contractLimitEnabled: true,
+      contractVolume: { limitUnit: "tonne", limit: 10 },
+      priceRate: { unit: "tonne", values: [95000] },
+      dateFrom: "2027-01-01",
+      dateTo: "2027-12-31",
+    },
+  });
+  assert.equal(unrelatedGroupPrice.response.status, 400, "a shared contract cannot be assigned to another local party");
 
   const deleteSharedGroup = await fetchJson(`${apiRoot}/counterparties/sync`, {
     method: "POST",

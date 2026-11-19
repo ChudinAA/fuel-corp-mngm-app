@@ -15,6 +15,12 @@ For 1C-linked contracts, resolve the external owner by `(counterparty_type, coun
 
 **How to apply:** keep linked-record checks server-side across every create/update/delete path, and do not replace existing owner FKs with a polymorphic external reference.
 
+For a shared 1C counterparty group, keep one contract row with one concrete owner FK. Resolve access and presentation through the shared mapping, and allow a different local member only when it belongs to the same group and entity type.
+
+**Why:** one external contract belongs to one 1C counterparty; cloning it for each local alias creates duplicate choices, while dropping the concrete FK weakens referential integrity.
+
+**How to apply:** expand contract lookups and owner checks through the existing mapping for the same party type. Keep unlinked and single-linked counterparties on exact-ID matching.
+
 Do not automatically assign the default nomenclature item to historical prices or deals. Preserve legacy text contract information until the user explicitly maps a record to a directory entry.
 
 **Why:** a default is a preference for new input, not evidence of which nomenclature was used historically. Guessing would silently relabel business records.

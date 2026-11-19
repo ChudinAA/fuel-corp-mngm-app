@@ -13,6 +13,7 @@ const { Pool } = pg;
 const baseUrl = process.env.E2E_BASE_URL;
 const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
 const id1c = randomUUID();
+const contractId1c = randomUUID();
 const types = [
   { type: "supplier", table: "suppliers", inn: `1C-UI-${suffix}-S`, incomingName: `Входящий поставщик ${suffix}` },
   { type: "customer", table: "customers", inn: `1C-UI-${suffix}-C`, incomingName: `Входящий покупатель ${suffix}` },
@@ -28,6 +29,8 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 after(async () => {
   await stopBrowser();
   try {
+    await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [contractId1c]);
+    await pool.query("DELETE FROM counterparty_contracts WHERE contract_number = $1", [`UI-LOCAL-${suffix}`]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = $1", [id1c]);
     for (const { table, inn } of types) {
       await pool.query(`DELETE FROM ${table} WHERE inn = $1`, [inn]);
@@ -372,6 +375,65 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
         assert.equal(linkedEntities[index][0].id_1c, null);
       }
     }
+    const primarySupplier = linkedEntities[0].find((row) => row.id_1c === id1c);
+    assert.ok(primarySupplier, "one local supplier is the concrete owner of the 1C group");
+    const supplierNames = await pool.query(
+      "SELECT id, name FROM suppliers WHERE integration_mapping_id = (SELECT integration_mapping_id FROM suppliers WHERE id = $1) ORDER BY name",
+      [primarySupplier.id],
+    );
+    const insertedContract = await pool.query(
+      `INSERT INTO counterparty_contracts
+         (id_1c, counterparty_id_1c, counterparty_type, integration_status,
+          contract_name, contract_number, contract_date, supplier_id)
+       VALUES ($1, $2, 'supplier', 'active', $3, $4, '2026-11-19', $5)
+       RETURNING id`,
+      [contractId1c, id1c, `UI shared contract ${suffix}`, `UI-SG-${suffix}`, primarySupplier.id],
+    );
+    await pool.query(
+      `INSERT INTO counterparty_contracts (contract_name, contract_number, contract_date, supplier_id)
+       VALUES ($1, $2, '2026-11-19', $3)`,
+      [`Unrelated local contract ${suffix}`, `UI-LOCAL-${suffix}`, primarySupplier.id],
+    );
+    const sharedContractId = insertedContract.rows[0].id;
+    const contractResponse = await cdp.evaluate(
+      `fetch("/api/contracts").then(async (response) => ({ status: response.status, data: await response.json() }))`,
+    );
+    assert.equal(contractResponse.status, 200);
+    const contractRecords = contractResponse.data.filter((item) => item.id === sharedContractId);
+    assert.equal(contractRecords.length, 1, "one 1C contract is returned once for the whole local group");
+    assert.deepEqual(
+      new Set(contractRecords[0].counterpartyGroupNames),
+      new Set(supplierNames.rows.map((row) => row.name)),
+      "the contract response contains every local group name",
+    );
+    await cdp.evaluate(`(() => {
+      window.history.pushState({}, "", "/directories?tab=contracts");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    })()`);
+    await waitFor(cdp, `Boolean(document.querySelector('[data-testid="contract-row-${sharedContractId}"]'))`, "shared contract row in the directory");
+    const visibleContract = await cdp.evaluate(`(() => {
+      const rows = document.querySelectorAll('[data-testid="contract-row-${sharedContractId}"]');
+      return { count: rows.length, text: rows[0]?.innerText ?? "" };
+    })()`);
+    assert.equal(visibleContract.count, 1, "the contract directory renders one row for the shared contract");
+    assert.ok(visibleContract.text.includes("Общая группа 1С"));
+    for (const row of supplierNames.rows) assert.ok(visibleContract.text.includes(row.name), `group name ${row.name} appears in the contract row`);
+    const secondGroupName = supplierNames.rows.find((row) => row.id !== primarySupplier.id).name;
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('[aria-label="Поиск договоров"]');
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setValue.call(input, ${JSON.stringify(secondGroupName)});
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await waitFor(
+      cdp,
+      `document.querySelectorAll('[data-testid^="contract-row-"]').length === 1`,
+      "search to filter out unrelated contracts by a secondary local group name",
+    );
+    const searchedRows = await cdp.evaluate(
+      `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.dataset.testid)`,
+    );
+    assert.deepEqual(searchedRows, [`contract-row-${sharedContractId}`], "search by any local group name finds the single shared contract row");
     assert.deepEqual(failures, []);
   } finally {
     stopListening();

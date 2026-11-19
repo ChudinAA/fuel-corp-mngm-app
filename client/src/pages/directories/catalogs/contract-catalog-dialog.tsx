@@ -17,6 +17,8 @@ type Contract = {
   supplierId: string | null; buyerId: string | null; carrierId: string | null;
   parentContractId: string | null; counterpartyName: string;
   counterpartyType: "supplier" | "buyer" | "carrier";
+  counterpartyGroupMemberIds?: string[];
+  counterpartyGroupNames?: string[];
 };
 type Party = { id: string; name: string };
 type ContractForm = {
@@ -49,7 +51,8 @@ export function ContractCatalogDialog({ open, editItem, initialParent, contracts
   const parties = form.partyType === "supplier" ? suppliers : form.partyType === "buyer" ? buyers : carriers;
   const parentOptions = useMemo(() => contracts.filter((item) => {
     const partyId = form.partyType === "supplier" ? item.supplierId : form.partyType === "buyer" ? item.buyerId : item.carrierId;
-    return !item.parentContractId && item.id !== editItem?.id && !!form.partyId && partyId === form.partyId;
+    const samePartyOrGroup = partyId === form.partyId || item.counterpartyGroupMemberIds?.includes(form.partyId);
+    return !item.parentContractId && item.id !== editItem?.id && !!form.partyId && samePartyOrGroup;
   }), [contracts, editItem?.id, form.partyType, form.partyId]);
 
   useEffect(() => {
@@ -122,7 +125,7 @@ export function ContractCatalogDialog({ open, editItem, initialParent, contracts
               <div className="space-y-1.5"><Label htmlFor="contract-party-type">Сторона договора</Label><select id="contract-party-type" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.partyType} onChange={(event) => setForm({ ...form, partyType: event.target.value as ContractForm["partyType"], partyId: "", parentContractId: "" })}><option value="supplier">Поставщик</option><option value="buyer">Покупатель</option><option value="carrier">Перевозчик</option></select></div>
               <div className="space-y-1.5"><Label htmlFor="contract-party">Контрагент</Label><select id="contract-party" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.partyId} onChange={(event) => setForm({ ...form, partyId: event.target.value, parentContractId: "" })} required><option value="">Выберите</option>{parties.map((party) => <option key={party.id} value={party.id}>{party.name}</option>)}</select></div>
             </div>
-            <div className="space-y-1.5"><Label htmlFor="contract-parent">Связь с договором</Label><select id="contract-parent" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.parentContractId} onChange={(event) => setForm({ ...form, parentContractId: event.target.value })}><option value="">Основной договор</option>{parentOptions.map((item) => <option key={item.id} value={item.id}>№ {item.contractNumber} · {item.contractName}</option>)}</select><p className="text-xs text-muted-foreground">Выберите основной договор, если создаёте приложение.</p></div>
+            <div className="space-y-1.5"><Label htmlFor="contract-parent">Связь с договором</Label><select id="contract-parent" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.parentContractId} onChange={(event) => setForm({ ...form, parentContractId: event.target.value })}><option value="">Основной договор</option>{parentOptions.map((item) => <option key={item.id} value={item.id}>№ {item.contractNumber} · {item.contractName}{item.counterpartyGroupNames?.length ? ` · общая группа 1С: ${item.counterpartyGroupNames.join(", ")}` : ""}</option>)}</select><p className="text-xs text-muted-foreground">Выберите основной договор, если создаёте приложение.</p></div>
             <div className="flex justify-end gap-2 pt-1"><Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>Отмена</Button><Button type="submit" disabled={save.isPending}>{save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{save.isPending ? "Сохранение…" : editItem ? "Сохранить" : "Создать"}</Button></div>
           </form>
         </MinimizableDialogContent>

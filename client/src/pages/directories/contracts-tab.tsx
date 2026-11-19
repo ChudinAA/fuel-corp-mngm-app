@@ -28,6 +28,7 @@ type Contract = {
   parentContractId: string | null;
   counterpartyName: string;
   counterpartyType: "supplier" | "buyer" | "carrier";
+  counterpartyGroupNames?: string[];
 };
 type Party = { id: string; name: string };
 
@@ -61,7 +62,7 @@ export function ContractsTab() {
   });
 
   const matching = useMemo(() => contracts.filter((item) => {
-    const haystack = `${item.contractName} ${item.contractNumber} ${item.counterpartyName} ${partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || ""}`.toLocaleLowerCase("ru");
+    const haystack = `${item.contractName} ${item.contractNumber} ${item.counterpartyName} ${item.counterpartyGroupNames?.join(" ") || ""} ${partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || ""}`.toLocaleLowerCase("ru");
     return haystack.includes(search.trim().toLocaleLowerCase("ru"))
       && (recordType === "all" || (recordType === "appendix" ? !!item.parentContractId : !item.parentContractId))
       && (partyType === "all" || item.counterpartyType === partyType);
@@ -121,7 +122,7 @@ export function ContractsTab() {
           isError ? <div className="flex items-center justify-between gap-3 p-5 text-sm text-destructive"><span>Не удалось загрузить договоры</span><Button size="sm" variant="outline" onClick={() => refetch()}>Повторить</Button></div> :
             visibleRows.length === 0 ? <div className="p-10 text-center"><FileText className="mx-auto mb-2 h-7 w-7 text-muted-foreground/60" /><p className="font-medium">{contracts.length ? "Ничего не найдено" : "Договоров пока нет"}</p><p className="mt-1 text-sm text-muted-foreground">{contracts.length ? "Измените поисковый запрос или фильтры." : "Создайте договор или приложение контрагента."}</p></div> :
               visibleRows.map(({ item, contextOnly }) => (
-                <div key={item.id} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-t px-3 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_110px_76px_40px] sm:gap-3 sm:px-4 ${item.parentContractId ? "bg-muted/15" : ""} ${contextOnly ? "opacity-70" : ""}`}>
+                <div key={item.id} data-testid={`contract-row-${item.id}`} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-t px-3 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_110px_76px_40px] sm:gap-3 sm:px-4 ${item.parentContractId ? "bg-muted/15" : ""} ${contextOnly ? "opacity-70" : ""}`}>
                   <div className={`min-w-0 ${item.parentContractId ? "pl-5 sm:pl-8" : ""}`}>
                     <div className="flex min-w-0 items-center gap-2">
                       {item.parentContractId && <span className="shrink-0 text-muted-foreground" aria-hidden="true">↳</span>}
@@ -130,15 +131,33 @@ export function ContractsTab() {
                       <Integration1CSourceBadge id1c={item.id1c} />
                     </div>
                     <p className="truncate text-sm text-muted-foreground">№ {item.contractNumber} <span className="sm:hidden">· {item.contractDate?.slice(0, 10) || "—"}</span></p>
-                    <span className="mt-1 flex min-w-0 items-center gap-1.5 sm:hidden">
-                      <Badge variant="outline" className={`shrink-0 text-[10px] ${item.counterpartyType === "supplier" ? "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}`}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
-                      <span className="truncate text-xs text-muted-foreground">{partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || item.counterpartyName}</span>
-                    </span>
+                    {item.counterpartyGroupNames?.length ? (
+                      <div className="mt-1 min-w-0 space-y-1 sm:hidden">
+                        <span className="flex items-center gap-1.5">
+                          <Badge variant="outline" className={`shrink-0 text-[10px] ${item.counterpartyType === "supplier" ? "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}`}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
+                          <Badge variant="secondary" className="shrink-0 text-[10px]">Общая группа 1С</Badge>
+                        </span>
+                        <p className="truncate text-xs text-muted-foreground" title={item.counterpartyGroupNames.join(" · ")}>{item.counterpartyGroupNames.join(" · ")}</p>
+                      </div>
+                    ) : (
+                      <span className="mt-1 flex min-w-0 items-center gap-1.5 sm:hidden">
+                        <Badge variant="outline" className={`shrink-0 text-[10px] ${item.counterpartyType === "supplier" ? "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}`}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
+                        <span className="truncate text-xs text-muted-foreground">{partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || item.counterpartyName}</span>
+                      </span>
+                    )}
                   </div>
-                  <span className="hidden min-w-0 items-center gap-2 truncate text-sm sm:flex">
-                    <Badge variant="outline" className={item.counterpartyType === "supplier" ? "shrink-0 border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "shrink-0 border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "shrink-0 border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
-                    <span className="truncate">{partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || item.counterpartyName}</span>
-                  </span>
+                  {item.counterpartyGroupNames?.length ? (
+                    <span className="hidden min-w-0 items-center gap-2 sm:flex">
+                      <Badge variant="outline" className={item.counterpartyType === "supplier" ? "shrink-0 border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "shrink-0 border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "shrink-0 border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
+                      <Badge variant="secondary" className="shrink-0">Общая группа 1С</Badge>
+                      <span className="truncate" title={item.counterpartyGroupNames.join(" · ")}>{item.counterpartyGroupNames.join(" · ")}</span>
+                    </span>
+                  ) : (
+                    <span className="hidden min-w-0 items-center gap-2 truncate text-sm sm:flex">
+                      <Badge variant="outline" className={item.counterpartyType === "supplier" ? "shrink-0 border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "shrink-0 border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "shrink-0 border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
+                      <span className="truncate">{partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || item.counterpartyName}</span>
+                    </span>
+                  )}
                   <span className="hidden text-sm text-muted-foreground sm:block">{item.contractDate?.slice(0, 10) || "—"}</span>
                   <span className="hidden text-xs text-muted-foreground sm:block">{item.parentContractId ? "" : `${contracts.filter((c) => c.parentContractId === item.id).length} прил.`}</span>
                   <div className="flex items-center justify-end gap-1">

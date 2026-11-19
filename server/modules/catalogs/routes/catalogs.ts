@@ -44,6 +44,36 @@ function allowOnlyUnlinkedForNonAdmin(getRecord: (id: string) => Promise<any>, l
   };
 }
 
+type ContractPartyReference = {
+  type: "supplier" | "buyer" | "carrier";
+  id: string;
+};
+
+function getContractPartyReference(contract: {
+  supplierId?: string | null;
+  buyerId?: string | null;
+  carrierId?: string | null;
+}): ContractPartyReference | null {
+  if (contract.supplierId) return { type: "supplier", id: contract.supplierId };
+  if (contract.buyerId) return { type: "buyer", id: contract.buyerId };
+  if (contract.carrierId) return { type: "carrier", id: contract.carrierId };
+  return null;
+}
+
+async function contractPartiesMatch(
+  parent: { supplierId?: string | null; buyerId?: string | null; carrierId?: string | null },
+  child: { supplierId?: string | null; buyerId?: string | null; carrierId?: string | null },
+) {
+  const parentParty = getContractPartyReference(parent);
+  const childParty = getContractPartyReference(child);
+  return Boolean(
+    parentParty
+    && childParty
+    && parentParty.type === childParty.type
+    && await storage.catalogs.counterpartyMatches(parentParty.type, parentParty.id, childParty.id),
+  );
+}
+
 export function registerCatalogRoutes(app: Express) {
   const view = requirePermission("directories", "view");
   const create = requirePermission("directories", "create");
@@ -71,7 +101,7 @@ export function registerCatalogRoutes(app: Express) {
       const data = insertCounterpartyContractSchema.parse({ ...req.body, createdById: req.session.userId });
       if (data.parentContractId) {
         const parent = await storage.catalogs.getContract(data.parentContractId);
-        if (!parent || parent.parentContractId || parent.supplierId !== (data.supplierId ?? null) || parent.buyerId !== (data.buyerId ?? null) || parent.carrierId !== (data.carrierId ?? null)) {
+        if (!parent || parent.parentContractId || !(await contractPartiesMatch(parent, data))) {
           return res.status(400).json({ message: "Приложение должно быть связано с основным договором того же контрагента" });
         }
       }
@@ -94,7 +124,7 @@ export function registerCatalogRoutes(app: Express) {
       insertCounterpartyContractSchema.parse(effective);
       if (effective.parentContractId) {
         const parent = await storage.catalogs.getContract(effective.parentContractId);
-        if (!parent || parent.id === req.params.id || parent.parentContractId || parent.supplierId !== (effective.supplierId ?? null) || parent.buyerId !== (effective.buyerId ?? null) || parent.carrierId !== (effective.carrierId ?? null)) {
+        if (!parent || parent.id === req.params.id || parent.parentContractId || !(await contractPartiesMatch(parent, effective))) {
           return res.status(400).json({ message: "Приложение должно быть связано с основным договором того же контрагента" });
         }
       }
