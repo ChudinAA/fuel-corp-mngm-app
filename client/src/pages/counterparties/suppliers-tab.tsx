@@ -193,7 +193,7 @@ export function SuppliersTab() {
                           <TooltipProvider>
                             <div className="flex items-center gap-1.5">
                               <span>{supplier.name}</span>
-                              <Integration1CSourceBadge id1c={supplier.external1cId} />
+                              <Integration1CSourceBadge id1c={supplier.external1cId ?? supplier.integrationMappingId} />
                               {supplier.integrationPendingReview && <Badge variant="outline" className="border-amber-500 text-amber-700 dark:text-amber-300">Ожидает проверки 1С</Badge>}
                               {supplier.isWarehouse && (
                                 <Tooltip>

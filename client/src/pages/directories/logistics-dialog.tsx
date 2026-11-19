@@ -484,7 +484,7 @@ export function AddLogisticsDialog({
                           : "Название"
                       }
                       data-testid="input-logistics-name"
-                      disabled={selectedType === "carrier" && Boolean(editItem?.data.external1cId) && !isAdmin}
+                      disabled={selectedType === "carrier" && Boolean(editItem?.data.external1cId || editItem?.data.integrationMappingId) && !isAdmin}
                       {...field}
                     />
                   </FormControl>
@@ -505,7 +505,7 @@ export function AddLogisticsDialog({
                         <Input
                           placeholder="Полное название перевозчика"
                           data-testid="input-logistics-fullname"
-                          disabled={Boolean(editItem?.data.external1cId) && !isAdmin}
+                          disabled={Boolean(editItem?.data.external1cId || editItem?.data.integrationMappingId) && !isAdmin}
                           {...field}
                         />
                       </FormControl>
@@ -523,7 +523,7 @@ export function AddLogisticsDialog({
                         <Input
                           placeholder="ИНН"
                           data-testid="input-logistics-inn"
-                          disabled={Boolean(editItem?.data.external1cId) && !isAdmin}
+                          disabled={Boolean(editItem?.data.external1cId || editItem?.data.integrationMappingId) && !isAdmin}
                           {...field}
                         />
                       </FormControl>

@@ -166,6 +166,8 @@ export default function Integration1CPage() {
   const requestLogsSearch = useDebouncedValue(requestLogsSearchInput);
   const pendingSearch = useDebouncedValue(pendingSearchInput);
   const [conflictSelections, setConflictSelections] = useState<Record<string, string>>({});
+  const [multiLinkEnabled, setMultiLinkEnabled] = useState<Record<string, boolean>>({});
+  const [multiLinkSelections, setMultiLinkSelections] = useState<Record<string, Set<string>>>({});
   const [detailDialog, setDetailDialog] = useState<{ title: string; description: string; data: unknown } | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [excludedIds, setExcludedIds] = useState<Set<number>>(new Set());
@@ -311,15 +313,30 @@ export default function Integration1CPage() {
     onError: (error: Error) => toast({ title: "Не удалось обработать записи", description: error.message, variant: "destructive" }),
   });
   const linkConflictMutation = useMutation({
-    mutationFn: async ({ type, id1c, entityId }: { type: string; id1c: string; entityId: string }) => {
+    mutationFn: async ({ type, id1c, entityId, entityIds }: {
+      type: string;
+      id1c: string;
+      entityId?: string;
+      entityIds?: string[];
+    }) => {
       return checkResponse(await apiRequest(
         "POST",
         `/api/admin/integrations/1c/conflicts/${encodeURIComponent(type)}/${encodeURIComponent(id1c)}/link`,
-        { entityId },
+        entityIds ? { entityIds } : { entityId },
       ));
     },
     onSuccess: (_data, variables) => {
       setConflictSelections((current) => {
+        const next = { ...current };
+        delete next[`${variables.type}:${variables.id1c}`];
+        return next;
+      });
+      setMultiLinkEnabled((current) => {
+        const next = { ...current };
+        delete next[`${variables.type}:${variables.id1c}`];
+        return next;
+      });
+      setMultiLinkSelections((current) => {
         const next = { ...current };
         delete next[`${variables.type}:${variables.id1c}`];
         return next;
@@ -561,6 +578,8 @@ export default function Integration1CPage() {
             const key = `${conflict.entityType}:${conflict.external1cId}`;
             const incoming = conflict.incomingData ?? {};
             const candidates = conflict.candidates ?? [];
+            const useMultiLink = multiLinkEnabled[key] ?? false;
+            const selectedMultiIds = multiLinkSelections[key] ?? new Set<string>();
             return (
               <article key={key} className="grid min-w-0 gap-3 rounded-md border p-3 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,1fr)_auto] lg:items-center">
                 <div className="min-w-0">
@@ -573,6 +592,48 @@ export default function Integration1CPage() {
                   </p>
                 </div>
                 {candidates.length ? (
+                  <div className="min-w-0 space-y-2">
+                    <label className="flex cursor-pointer items-center gap-2 text-sm">
+                      <Checkbox
+                        aria-label={`Связать несколько записей для ${incoming.name ?? conflict.external1cId}`}
+                        checked={useMultiLink}
+                        onCheckedChange={(checked) => {
+                          setMultiLinkEnabled((current) => ({ ...current, [key]: checked === true }));
+                          setConflictSelections((current) => {
+                            const next = { ...current };
+                            delete next[key];
+                            return next;
+                          });
+                          setMultiLinkSelections((current) => ({ ...current, [key]: new Set<string>() }));
+                        }}
+                      />
+                      Связать несколько
+                    </label>
+                    {useMultiLink ? (
+                      <div className="max-h-44 space-y-2 overflow-y-auto rounded-md border p-2">
+                        {candidates.map((candidate: any) => {
+                          const checked = selectedMultiIds.has(candidate.id);
+                          const title = `${candidate.name}${candidate.fullName && candidate.fullName !== candidate.name ? ` · ${candidate.fullName}` : ""} · ${candidate.inn}`;
+                          return (
+                            <label key={candidate.id} className="flex cursor-pointer items-start gap-2 text-sm">
+                              <Checkbox
+                                aria-label={`Выбрать запись ${candidate.name}`}
+                                checked={checked}
+                                onCheckedChange={(value) => {
+                                  setMultiLinkSelections((current) => {
+                                    const next = new Set(current[key] ?? []);
+                                    if (value === true) next.add(candidate.id);
+                                    else next.delete(candidate.id);
+                                    return { ...current, [key]: next };
+                                  });
+                                }}
+                              />
+                              <span className="min-w-0 break-words">{title}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    ) : (
                   <select
                     className="h-9 min-w-0 rounded-md border bg-background px-3 text-sm"
                     aria-label={`Локальная запись для ${incoming.name ?? conflict.external1cId}`}
@@ -586,16 +647,27 @@ export default function Integration1CPage() {
                       </option>
                     ))}
                   </select>
+                    )}
+                    {useMultiLink && (
+                      <p className="text-xs text-muted-foreground">
+                        Выбрано: {selectedMultiIds.size}. Карточки и связанные операции не объединяются.
+                      </p>
+                    )}
+                  </div>
                 ) : (
                   <p className="text-sm text-muted-foreground">Нет подходящих активных несвязанных записей.</p>
                 )}
                 <Button
                   size="sm"
-                  disabled={!conflictSelections[key] || !candidates.some((candidate: any) => candidate.id === conflictSelections[key]) || linkConflictMutation.isPending}
+                  disabled={useMultiLink
+                    ? selectedMultiIds.size < 2 || ![...selectedMultiIds].every((id) => candidates.some((candidate: any) => candidate.id === id)) || linkConflictMutation.isPending
+                    : !conflictSelections[key] || !candidates.some((candidate: any) => candidate.id === conflictSelections[key]) || linkConflictMutation.isPending}
                   onClick={() => linkConflictMutation.mutate({
                     type: conflict.entityType,
                     id1c: conflict.external1cId,
-                    entityId: conflictSelections[key],
+                    ...(useMultiLink
+                      ? { entityIds: [...selectedMultiIds] }
+                      : { entityId: conflictSelections[key] }),
                   })}
                 >
                   {linkConflictMutation.isPending && linkConflictMutation.variables?.type === conflict.entityType && linkConflictMutation.variables?.id1c === conflict.external1cId

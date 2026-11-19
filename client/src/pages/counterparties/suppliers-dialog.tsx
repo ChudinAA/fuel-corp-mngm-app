@@ -433,7 +433,7 @@ export function AddSupplierDialog({
                         <Input
                           placeholder="Сокращенное название"
                           data-testid="input-supplier-name"
-                          disabled={Boolean(editItem?.external1cId) && !isAdmin}
+                          disabled={Boolean(editItem?.external1cId || editItem?.integrationMappingId) && !isAdmin}
                           {...field}
                         />
                       </FormControl>
@@ -473,7 +473,7 @@ export function AddSupplierDialog({
                     <Input
                       placeholder="Полное название"
                       data-testid="input-supplier-fullname"
-                      disabled={Boolean(editItem?.external1cId) && !isAdmin}
+                      disabled={Boolean(editItem?.external1cId || editItem?.integrationMappingId) && !isAdmin}
                       {...field}
                     />
                   </FormControl>
@@ -492,7 +492,7 @@ export function AddSupplierDialog({
                     <Input
                       placeholder="ИНН организации"
                       data-testid="input-supplier-inn"
-                      disabled={Boolean(editItem?.external1cId) && !isAdmin}
+                      disabled={Boolean(editItem?.external1cId || editItem?.integrationMappingId) && !isAdmin}
                       {...field}
                       value={field.value ?? ""}
                     />

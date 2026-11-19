@@ -167,7 +167,7 @@ export function CustomersTab() {
                         <TableCell className="font-medium">
                           <div className="flex flex-wrap items-center gap-2">
                             {item.name}
-                            <Integration1CSourceBadge id1c={item.external1cId} />
+                            <Integration1CSourceBadge id1c={item.external1cId ?? item.integrationMappingId} />
                             {item.integrationPendingReview && <Badge variant="outline" className="border-amber-500 text-amber-700 dark:text-amber-300">Ожидает проверки 1С</Badge>}
                           </div>
                           {item.fullName && item.fullName !== item.name && (

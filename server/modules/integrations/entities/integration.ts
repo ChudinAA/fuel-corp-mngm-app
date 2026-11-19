@@ -1,5 +1,6 @@
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -39,6 +40,25 @@ export const integrationSettings = pgTable("integration_settings", {
   updatedAt: timestamp("updated_at", { mode: "string" }).notNull().defaultNow(),
   updatedById: uuid("updated_by_id"),
 });
+
+export const counterparty1cMappings = pgTable(
+  "counterparty_1c_mappings",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    entityType: text("entity_type").notNull(),
+    external1cId: text("id_1c").notNull(),
+    createdAt: timestamp("created_at", { mode: "string" }).notNull().defaultNow(),
+    createdById: uuid("created_by_id"),
+  },
+  (table) => ({
+    entity1cUnique: uniqueIndex("counterparty_1c_mappings_entity_id_1c_unique")
+      .on(table.entityType, table.external1cId),
+    entityTypeCheck: check(
+      "counterparty_1c_mappings_entity_type_check",
+      sql`${table.entityType} IN ('supplier', 'customer', 'carrier')`,
+    ),
+  }),
+);
 
 export const integrationRequestLogs = pgTable(
   "integration_request_logs",

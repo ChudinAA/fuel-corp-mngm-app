@@ -22,6 +22,7 @@ import { aircraftRefueling } from "@shared/schema";
 import { movement } from "@shared/schema";
 import { bases } from "@shared/schema";
 import { opt } from "@shared/schema";
+import { counterparty1cMappings } from "../../integrations/entities/integration";
 
 export const suppliers = pgTable(
   "suppliers",
@@ -31,6 +32,7 @@ export const suppliers = pgTable(
     fullName: text("full_name"),
     inn: text("inn"),
     external1cId: text("id_1c"),
+    integrationMappingId: uuid("integration_mapping_id").references(() => counterparty1cMappings.id, { onDelete: "restrict" }),
     integrationStatus: text("integration_status"),
     integrationPendingReview: boolean("integration_pending_review").notNull().default(false),
     supplyNomenclature: text("supply_nomenclature"),
@@ -63,6 +65,7 @@ export const suppliers = pgTable(
     ),
     isForeignIdx: index("suppliers_is_foreign_idx").on(table.isForeign),
     external1cIdUnique: uniqueIndex("suppliers_id_1c_unique").on(table.external1cId).where(sql`${table.external1cId} IS NOT NULL`),
+    integrationMappingIdx: index("suppliers_integration_mapping_idx").on(table.integrationMappingId),
   }),
 );
 
@@ -116,7 +119,7 @@ export const supplierBasesRelations = relations(supplierBases, ({ one }) => ({
 // ============ INSERT SCHEMAS ============
 
 export const insertSupplierSchema = createInsertSchema(suppliers)
-  .omit({ id: true })
+  .omit({ id: true, integrationMappingId: true })
   .extend({
     baseIds: z.array(z.string().uuid()).optional(),
   });

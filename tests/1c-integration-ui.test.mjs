@@ -32,6 +32,7 @@ after(async () => {
     for (const { table, inn } of types) {
       await pool.query(`DELETE FROM ${table} WHERE inn = $1`, [inn]);
     }
+    await pool.query("DELETE FROM counterparty_1c_mappings WHERE id_1c = $1", [id1c]);
   } finally {
     await pool.end();
   }
@@ -104,6 +105,7 @@ async function startBrowser() {
     "--disable-setuid-sandbox",
     "--disable-dev-shm-usage",
     "--disable-gpu",
+    "--no-proxy-server",
     "--remote-debugging-address=127.0.0.1",
     "--remote-debugging-port=0",
     `--user-data-dir=${profileDir}`,
@@ -208,7 +210,7 @@ async function stopBrowser() {
   }
   browser = undefined;
   if (profileDir) {
-    await rm(profileDir, { recursive: true, force: true });
+    await rm(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
     profileDir = undefined;
   }
 }
@@ -232,8 +234,11 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Network.enable");
+    await cdp.send("Network.setBlockedURLs", {
+      urls: ["https://fonts.googleapis.com/*", "https://fonts.gstatic.com/*"],
+    });
     await cdp.send("Page.navigate", { url: new URL("/auth", baseUrl).toString() });
-    await waitFor(cdp, `Boolean(document.querySelector('[data-testid="button-login"]'))`, "login form");
+    await waitFor(cdp, `Boolean(document.querySelector('[data-testid="button-login"]'))`, "login form", 60_000);
     await cdp.evaluate(`(() => {
       const email = document.querySelector('[data-testid="input-email"]');
       const password = document.querySelector('[data-testid="input-password"]');
@@ -263,33 +268,78 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     for (const entry of types) {
       const targetId = candidateIds.get(entry.type)[1];
       const candidateName = `Кандидат B ${entry.type} ${suffix}`;
+      const multiSelect = entry.type === "supplier";
       const rowState = await cdp.evaluate(`(() => {
         const row = Array.from(document.querySelectorAll("article"))
           .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
         const select = row?.querySelector("select");
-        const button = row?.querySelector("button");
+        const button = Array.from(row?.querySelectorAll("button") ?? [])
+          .find((item) => item.innerText.includes("Связать"));
+        const multiToggle = row?.querySelector('[role="checkbox"][aria-label^="Связать несколько"]');
         return {
           options: Array.from(select?.options ?? []).map((option) => option.textContent.trim()),
           disabledBeforeSelection: button?.disabled,
+          multiToggleUnchecked: multiToggle?.getAttribute("aria-checked") === "false",
         };
       })()`);
-      assert.ok(rowState.options.some((option) => option.includes(candidateName)), `${entry.type} candidates appear in the UI`);
-      assert.equal(rowState.options.length, 3, `${entry.type} UI shows only its matching-ИНН candidates and placeholder`);
+      if (multiSelect) {
+        assert.equal(rowState.multiToggleUnchecked, true, "multi-link is off by default");
+      } else {
+        assert.ok(rowState.options.some((option) => option.includes(candidateName)), `${entry.type} candidates appear in the UI`);
+        assert.equal(rowState.options.length, 3, `${entry.type} UI shows only its matching-ИНН candidates and placeholder`);
+      }
       assert.equal(rowState.disabledBeforeSelection, true, "linking requires an explicit candidate selection");
 
-      await cdp.evaluate(`(() => {
-        const row = Array.from(document.querySelectorAll("article"))
-          .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
-        const select = row.querySelector("select");
-        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(targetId)});
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-      })()`);
+      if (multiSelect) {
+        await cdp.evaluate(`(() => {
+          const row = Array.from(document.querySelectorAll("article"))
+            .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
+          row.querySelector('[role="checkbox"][aria-label^="Связать несколько"]').click();
+        })()`);
+        await waitFor(
+          cdp,
+          `Array.from(document.querySelectorAll("article"))
+            .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}))
+            ?.querySelectorAll('[role="checkbox"][aria-label^="Выбрать запись"]').length === 2`,
+          `${entry.type} multi-select appears after enabling the option`,
+        );
+        await cdp.evaluate(`(() => {
+          const row = Array.from(document.querySelectorAll("article"))
+            .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
+          const boxes = row.querySelectorAll('[role="checkbox"][aria-label^="Выбрать запись"]');
+          boxes[0].click();
+        })()`);
+        await waitFor(
+          cdp,
+          `(() => {
+            const row = Array.from(document.querySelectorAll("article"))
+              .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
+            return Array.from(row?.querySelectorAll("button") ?? [])
+              .find((button) => button.innerText.includes("Связать"))?.disabled === true;
+          })()`,
+          `${entry.type} multi-link remains disabled with one selected record`,
+        );
+        await cdp.evaluate(`(() => {
+          const row = Array.from(document.querySelectorAll("article"))
+            .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
+          row.querySelectorAll('[role="checkbox"][aria-label^="Выбрать запись"]')[1].click();
+        })()`);
+      } else {
+        await cdp.evaluate(`(() => {
+          const row = Array.from(document.querySelectorAll("article"))
+            .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
+          const select = row.querySelector("select");
+          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(targetId)});
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        })()`);
+      }
       await waitFor(
         cdp,
         `(() => {
           const row = Array.from(document.querySelectorAll("article"))
             .find((item) => item.innerText.includes(${JSON.stringify(entry.incomingName)}));
-          return row?.querySelector("button")?.disabled === false;
+          return Array.from(row?.querySelectorAll("button") ?? [])
+            .find((button) => button.innerText.includes("Связать"))?.disabled === false;
         })()`,
         `${entry.type} link button enabled after choosing a candidate`,
       );
@@ -307,14 +357,20 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     }
 
     const linkedEntities = await Promise.all(types.map(async ({ table, inn }) => {
-      const result = await pool.query(`SELECT id, id_1c FROM ${table} WHERE inn = $1 ORDER BY name`, [inn]);
+      const result = await pool.query(`SELECT id, id_1c, integration_mapping_id FROM ${table} WHERE inn = $1 ORDER BY name`, [inn]);
       return result.rows;
     }));
     for (let index = 0; index < types.length; index += 1) {
       assert.equal(linkedEntities[index].length, 2, "linking preserves both local duplicate records");
-      assert.equal(linkedEntities[index][1].id, candidateIds.get(types[index].type)[1]);
-      assert.equal(linkedEntities[index][1].id_1c, id1c);
-      assert.equal(linkedEntities[index][0].id_1c, null);
+      if (types[index].type === "supplier") {
+        assert.ok(linkedEntities[index].every((row) => row.integration_mapping_id), "multi-linked supplier rows reference the shared mapping");
+        assert.equal(new Set(linkedEntities[index].map((row) => row.integration_mapping_id)).size, 1);
+        assert.equal(linkedEntities[index].filter((row) => row.id_1c === id1c).length, 1, "only one supplier retains the unique direct Id_1c");
+      } else {
+        assert.equal(linkedEntities[index][1].id, candidateIds.get(types[index].type)[1]);
+        assert.equal(linkedEntities[index][1].id_1c, id1c);
+        assert.equal(linkedEntities[index][0].id_1c, null);
+      }
     }
     assert.deepEqual(failures, []);
   } finally {

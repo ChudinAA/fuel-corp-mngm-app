@@ -210,6 +210,7 @@ after(async () => {
     await pool.query("DELETE FROM logistics_carriers WHERE id_1c = $1 OR inn = $2 OR id = ANY($3::uuid[])", [
       ids.carrier, inns.ambiguousCarrier, ambiguousCarrierCandidateIds,
     ]);
+    await pool.query("DELETE FROM counterparty_1c_mappings WHERE id_1c = $1", [ids.ambiguous]);
     if (apiKeyIds.size) {
       const keys = [...apiKeyIds];
       await pool.query("DELETE FROM integration_request_logs WHERE api_key_id = ANY($1::uuid[])", [keys]);
@@ -1105,35 +1106,74 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(wrongTypeCandidate.response.status, 409);
   assert.equal(wrongTypeCandidate.data.code, "candidate_not_available");
 
+  const invalidSingleItemGroup = await fetchJson(
+    `/api/admin/integrations/1c/conflicts/supplier/${ids.ambiguous}/link`,
+    { method: "POST", body: { entityIds: [ambiguousSupplierCandidateIds[0]] } },
+  );
+  assert.equal(invalidSingleItemGroup.response.status, 400, "multi-link requires at least two different records");
+  const duplicateGroupMembers = await fetchJson(
+    `/api/admin/integrations/1c/conflicts/supplier/${ids.ambiguous}/link`,
+    { method: "POST", body: { entityIds: [ambiguousSupplierCandidateIds[0], ambiguousSupplierCandidateIds[0]] } },
+  );
+  assert.equal(duplicateGroupMembers.response.status, 400, "multi-link rejects repeated record IDs");
+  const mismatchedGroupMember = await fetchJson(
+    `/api/admin/integrations/1c/conflicts/supplier/${ids.ambiguous}/link`,
+    { method: "POST", body: { entityIds: [ambiguousSupplierCandidateIds[0], ambiguousCustomerCandidateIds[0]] } },
+  );
+  assert.equal(mismatchedGroupMember.response.status, 409, "multi-link rejects records from another directory");
+  assert.equal(mismatchedGroupMember.data.code, "candidate_not_available");
+
+  const unselectedSupplierResult = await pool.query(
+    "INSERT INTO suppliers (name, inn) VALUES ($1, $2) RETURNING id",
+    [`Unselected supplier ${suffix}`, inns.ambiguous],
+  );
+  const unselectedSupplierId = unselectedSupplierResult.rows[0].id;
+
   const linkTargets = [
-    ["supplier", ambiguousSupplierCandidateIds[1]],
-    ["customer", ambiguousCustomerCandidateIds[0]],
-    ["carrier", ambiguousCarrierCandidateIds[1]],
+    ["supplier", { entityIds: ambiguousSupplierCandidateIds }],
+    ["customer", { entityIds: ambiguousCustomerCandidateIds }],
+    ["carrier", { entityId: ambiguousCarrierCandidateIds[1] }],
   ];
-  for (const [type, entityId] of linkTargets) {
+  for (const [type, body] of linkTargets) {
     const linked = await fetchJson(
       `/api/admin/integrations/1c/conflicts/${type}/${ids.ambiguous}/link`,
-      { method: "POST", body: { entityId } },
+      { method: "POST", body },
     );
     assert.equal(linked.response.status, 200, JSON.stringify(linked.data));
-    assert.equal(linked.data.entity_id, entityId);
+    assert.equal(linked.data.entity_ids.length, body.entityIds?.length ?? 1);
   }
 
   const [linkedSupplier, linkedCustomer, linkedCarrier, preservedContract, remainingConflicts] = await Promise.all([
-    pool.query("SELECT id, id_1c FROM suppliers WHERE inn = $1 ORDER BY name", [inns.ambiguous]),
-    pool.query("SELECT id, id_1c FROM customers WHERE inn = $1 ORDER BY name", [inns.ambiguousCustomer]),
-    pool.query("SELECT id, id_1c FROM logistics_carriers WHERE inn = $1 ORDER BY name", [inns.ambiguousCarrier]),
+    pool.query("SELECT id, name, id_1c, integration_mapping_id FROM suppliers WHERE inn = $1 ORDER BY name", [inns.ambiguous]),
+    pool.query("SELECT id, id_1c, integration_mapping_id FROM customers WHERE inn = $1 ORDER BY name", [inns.ambiguousCustomer]),
+    pool.query("SELECT id, id_1c, integration_mapping_id FROM logistics_carriers WHERE inn = $1 ORDER BY name", [inns.ambiguousCarrier]),
     pool.query("SELECT supplier_id FROM counterparty_contracts WHERE id = $1", [ambiguousSupplierContractId]),
     fetchJson("/api/admin/integrations/1c/conflicts"),
   ]);
-  assert.equal(linkedSupplier.rows.length, 2, "neither supplier duplicate was deleted");
+  assert.equal(linkedSupplier.rows.length, 3, "neither supplier duplicate or unselected record was deleted");
   assert.equal(linkedCustomer.rows.length, 2, "neither customer duplicate was deleted");
   assert.equal(linkedCarrier.rows.length, 2, "neither carrier duplicate was deleted");
-  assert.equal(linkedSupplier.rows.find((row) => row.id === ambiguousSupplierCandidateIds[1]).id_1c, ids.ambiguous);
-  assert.equal(linkedCustomer.rows.find((row) => row.id === ambiguousCustomerCandidateIds[0]).id_1c, ids.ambiguous);
+  const supplierGroup = linkedSupplier.rows.filter((row) => ambiguousSupplierCandidateIds.includes(row.id));
+  const customerGroup = linkedCustomer.rows;
+  assert.ok(supplierGroup.every((row) => row.integration_mapping_id), "each selected supplier shares the central mapping");
+  assert.equal(new Set(supplierGroup.map((row) => row.integration_mapping_id)).size, 1, "selected suppliers point to one shared mapping");
+  assert.equal(supplierGroup.filter((row) => row.id_1c === ids.ambiguous).length, 1, "the legacy unique Id_1c remains on one primary supplier only");
+  assert.ok(customerGroup.every((row) => row.integration_mapping_id), "each selected customer shares the central mapping");
+  assert.equal(new Set(customerGroup.map((row) => row.integration_mapping_id)).size, 1, "selected customers point to one shared mapping");
+  assert.equal(customerGroup.filter((row) => row.id_1c === ids.ambiguous).length, 1, "the legacy unique Id_1c remains on one primary customer only");
   assert.equal(linkedCarrier.rows.find((row) => row.id === ambiguousCarrierCandidateIds[1]).id_1c, ids.ambiguous);
+  const unselectedSupplier = linkedSupplier.rows.find((row) => row.id === unselectedSupplierId);
+  assert.equal(unselectedSupplier.integration_mapping_id, null, "records not explicitly selected remain unlinked");
+  assert.equal(unselectedSupplier.name, `Unselected supplier ${suffix}`, "incoming 1C data does not update unselected records");
   assert.equal(preservedContract.rows[0].supplier_id, ambiguousSupplierCandidateIds[1], "supplier contracts remain attached");
   assert.equal(remainingConflicts.data.conflicts.length, 0, "resolved conflicts leave the admin queue");
+  const linkedSecondarySupplierId = supplierGroup.find((row) => row.id_1c === null).id;
+  const protectedSharedMasterField = await fetchJson(`/api/suppliers/${linkedSecondarySupplierId}`, {
+    method: "PATCH",
+    cookie: editorCookie,
+    body: { name: "Несанкционированное изменение общей связи" },
+  });
+  assert.equal(protectedSharedMasterField.response.status, 409, "ordinary users cannot edit 1C master fields through a shared mapping");
 
   const retryAfterLink = await fetchJson(`${apiRoot}/counterparties/sync`, {
     method: "POST",
@@ -1146,11 +1186,61 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     ] },
   });
   assert.deepEqual(retryAfterLink.data.counts, { updated: 3 });
+  const [updatedGroupSuppliers, updatedGroupCustomers, updatedUnselectedSupplier] = await Promise.all([
+    pool.query("SELECT name, integration_status, deleted_at FROM suppliers WHERE id = ANY($1::uuid[])", [ambiguousSupplierCandidateIds]),
+    pool.query("SELECT name, integration_status, deleted_at FROM customers WHERE id = ANY($1::uuid[])", [ambiguousCustomerCandidateIds]),
+    pool.query("SELECT name, integration_status, deleted_at FROM suppliers WHERE id = $1", [unselectedSupplierId]),
+  ]);
+  assert.ok(updatedGroupSuppliers.rows.every((row) => row.name === "Поставщик после привязки" && row.integration_status === "active"));
+  assert.ok(updatedGroupCustomers.rows.every((row) => row.name === "Покупатель после привязки" && row.integration_status === "active"));
+  assert.equal(updatedUnselectedSupplier.rows[0].name, `Unselected supplier ${suffix}`);
+  assert.equal(updatedUnselectedSupplier.rows[0].integration_status, null);
   const linkAudits = await pool.query(
-    "SELECT entity_type, id_1c, outcome FROM integration_change_logs WHERE id_1c = $1 AND operation = 'admin_link'",
+    "SELECT entity_type, id_1c, outcome, count(*)::int AS count FROM integration_change_logs WHERE id_1c = $1 AND operation = 'admin_link' GROUP BY entity_type, id_1c, outcome",
     [ids.ambiguous],
   );
   assert.deepEqual(new Set(linkAudits.rows.map((row) => row.entity_type)), new Set(["supplier", "customer", "carrier"]));
+  assert.equal(linkAudits.rows.find((row) => row.entity_type === "supplier").count, 2, "each linked supplier gets an audit entry");
+  assert.equal(linkAudits.rows.find((row) => row.entity_type === "customer").count, 2, "each linked customer gets an audit entry");
+
+  const deleteSharedGroup = await fetchJson(`${apiRoot}/counterparties/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      type: "supplier",
+      id_1c: ids.ambiguous,
+      inn: inns.ambiguous,
+      name: "Поставщик из 1С",
+      status: "deleted",
+    }] },
+  });
+  assert.equal(deleteSharedGroup.data.results[0].outcome, "deleted");
+  const deletedSharedSuppliers = await pool.query(
+    "SELECT deleted_at FROM suppliers WHERE id = ANY($1::uuid[])",
+    [ambiguousSupplierCandidateIds],
+  );
+  assert.ok(deletedSharedSuppliers.rows.every((row) => row.deleted_at), "1C deletion status applies to every linked supplier");
+  const restoreSharedGroup = await fetchJson(`${apiRoot}/counterparties/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      type: "supplier",
+      id_1c: ids.ambiguous,
+      inn: inns.ambiguous,
+      name: "Поставщик после восстановления",
+      status: "active",
+    }] },
+  });
+  assert.equal(restoreSharedGroup.data.results[0].outcome, "updated");
+  const restoredSharedSuppliers = await pool.query(
+    "SELECT name, deleted_at FROM suppliers WHERE id = ANY($1::uuid[])",
+    [ambiguousSupplierCandidateIds],
+  );
+  assert.ok(restoredSharedSuppliers.rows.every((row) => row.name === "Поставщик после восстановления" && row.deleted_at === null));
+  const restoredUnselected = await pool.query("SELECT deleted_at FROM suppliers WHERE id = $1", [unselectedSupplierId]);
+  assert.equal(restoredUnselected.rows[0].deleted_at, null, "the unrelated same-INN supplier is not included in group deletion");
 
   const unknownDeletion = await fetchJson(`${apiRoot}/counterparties/sync`, {
     method: "POST",
@@ -1170,6 +1260,11 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(exportResponse.response.status, 200);
   assert.ok(exportResponse.data.items.some((row) => row.id_1c === ids.supplier && row.type === "supplier"));
   assert.ok(exportResponse.data.items.some((row) => row.id_1c === ids.carrier && row.type === "carrier"));
+  assert.equal(
+    exportResponse.data.items.filter((row) => row.type === "supplier" && row.name === "Поставщик после восстановления").length,
+    1,
+    "the 1C export returns one primary row for a shared mapping, not duplicate rows",
+  );
 
   for (const requestId of trackedRequestIds) await waitForRequestLog(requestId);
   const requestLog = await waitForRequestLog(imported.requestId);

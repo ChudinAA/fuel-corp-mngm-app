@@ -19,6 +19,7 @@ import { z } from "zod";
 import { bases, users } from "@shared/schema";
 import { aircraftRefueling } from "@shared/schema";
 import { opt } from "@shared/schema";
+import { counterparty1cMappings } from "../../integrations/entities/integration";
 
 export const customers = pgTable(
   "customers",
@@ -30,6 +31,7 @@ export const customers = pgTable(
     description: text("description"),
     inn: text("inn"),
     external1cId: text("id_1c"),
+    integrationMappingId: uuid("integration_mapping_id").references(() => counterparty1cMappings.id, { onDelete: "restrict" }),
     integrationStatus: text("integration_status"),
     integrationPendingReview: boolean("integration_pending_review").notNull().default(false),
     contractNumber: text("contract_number"),
@@ -60,6 +62,7 @@ export const customers = pgTable(
     ),
     isForeignIdx: index("customers_is_foreign_idx").on(table.isForeign),
     external1cIdUnique: uniqueIndex("customers_id_1c_unique").on(table.external1cId).where(sql`${table.external1cId} IS NOT NULL`),
+    integrationMappingIdx: index("customers_integration_mapping_idx").on(table.integrationMappingId),
   }),
 );
 
@@ -104,7 +107,7 @@ export const customerBasesRelations = relations(customerBases, ({ one }) => ({
 // ============ INSERT SCHEMAS ============
 
 export const insertCustomerSchema = createInsertSchema(customers)
-  .omit({ id: true })
+  .omit({ id: true, integrationMappingId: true })
   .extend({
     baseIds: z.array(z.string().uuid()).optional(),
   });

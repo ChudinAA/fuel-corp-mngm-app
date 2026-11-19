@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Express, Request, Response, NextFunction } from "express";
-import { and, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../../db";
 import { requireAdministrator, requireAuth } from "../../../middleware/middleware";
@@ -27,6 +27,7 @@ import { openApiSpec } from "../openapi";
 import swaggerUi from "swagger-ui-express";
 import {
   counterpartyContracts,
+  counterparty1cMappings,
   customers,
   currencies,
   exchangeRates,
@@ -264,13 +265,35 @@ async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, reques
   const table: any = tableByType[item.type];
   try {
     const result = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${item.type}), hashtext(${item.id_1c}))`);
+      const [mapping] = await tx.select().from(counterparty1cMappings).where(and(
+        eq(counterparty1cMappings.entityType, item.type),
+        eq(counterparty1cMappings.external1cId, item.id_1c),
+      )).limit(1);
       let [entity] = await tx.select().from(table).where(eq(table.external1cId, item.id_1c)).limit(1);
-      let matchedBy = "id_1c";
+      let linkedEntities: any[] = [];
+      let matchedBy = mapping ? "shared_id_1c" : "id_1c";
+      if (mapping) {
+        linkedEntities = await tx.select().from(table)
+          .where(eq(table.integrationMappingId, mapping.id))
+          .orderBy(asc(table.id))
+          .for("update");
+        if (linkedEntities.length === 0) {
+          const failure = { outcome: "error", code: "counterparty_mapping_empty", entity: null, entities: [], operation: "sync" };
+          await insertChangeLog(tx, {
+            requestId, type: item.type, external1cId: item.id_1c, operation: failure.operation,
+            outcome: failure.outcome, incomingData: incoming, errorCode: failure.code,
+            errorMessage: "Для общей связи с 1С не найдены локальные записи",
+          });
+          return failure;
+        }
+        entity = linkedEntities.find((candidate) => candidate.external1cId === item.id_1c) ?? linkedEntities[0];
+      }
 
       if (!entity && item.inn) {
         const matches = await tx.select().from(table).where(eq(table.inn, item.inn)).limit(2);
         if (matches.length > 1) {
-          const failure = { outcome: "conflict", code: "ambiguous_inn", entity: null, oldData: null, newData: null, operation: "match" };
+          const failure = { outcome: "conflict", code: "ambiguous_inn", entity: null, entities: [], oldData: null, newData: null, operation: "match" };
           await insertChangeLog(tx, {
             requestId, type: item.type, external1cId: item.id_1c, operation: failure.operation,
             outcome: failure.outcome, incomingData: incoming, errorCode: failure.code,
@@ -281,8 +304,9 @@ async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, reques
         if (matches.length === 1) {
           entity = matches[0];
           matchedBy = "inn";
+          linkedEntities = [entity];
           if (entity.external1cId && entity.external1cId !== item.id_1c) {
-            const failure = { outcome: "conflict", code: "inn_linked_to_other_id_1c", entity, oldData: null, newData: null, operation: "match" };
+            const failure = { outcome: "conflict", code: "inn_linked_to_other_id_1c", entity, entities: [], oldData: null, newData: null, operation: "match" };
             await insertChangeLog(tx, {
               requestId, type: item.type, entityId: entity.id, external1cId: item.id_1c,
               operation: failure.operation, outcome: failure.outcome, incomingData: incoming,
@@ -294,7 +318,7 @@ async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, reques
       }
 
       if (!entity && statusKind === "deleted") {
-        const failure = { outcome: "skipped", code: "delete_for_unknown_entity", entity: null, oldData: null, newData: null, operation: "delete" };
+        const failure = { outcome: "skipped", code: "delete_for_unknown_entity", entity: null, entities: [], oldData: null, newData: null, operation: "delete" };
         await insertChangeLog(tx, {
           requestId, type: item.type, external1cId: item.id_1c, operation: failure.operation,
           outcome: failure.outcome, incomingData: incoming, errorCode: failure.code,
@@ -303,7 +327,7 @@ async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, reques
         return failure;
       }
       if (!entity && !item.inn) {
-        const failure = { outcome: "error", code: "inn_required_for_create", entity: null, oldData: null, newData: null, operation: "create" };
+        const failure = { outcome: "error", code: "inn_required_for_create", entity: null, entities: [], oldData: null, newData: null, operation: "create" };
         await insertChangeLog(tx, {
           requestId, type: item.type, external1cId: item.id_1c, operation: failure.operation,
           outcome: failure.outcome, incomingData: incoming, errorCode: failure.code,
@@ -312,47 +336,71 @@ async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, reques
         return failure;
       }
 
-      const oldData = entity ? {
-        id_1c: entity.external1cId ?? null,
-        inn: entity.inn ?? null,
-        name: entity.name,
-        full_name: entity.fullName ?? null,
-        status: entity.integrationStatus ?? null,
-        deleted_at: entity.deletedAt ?? null,
-      } : null;
       const nowDeleted = statusKind === "deleted" || (statusKind === "unchanged" && Boolean(entity?.deletedAt));
       const isActiveFromStatus = statusKind === "active";
-      const nextFields: Record<string, unknown> = {
-        external1cId: item.id_1c,
-        inn: item.inn !== undefined ? item.inn : entity?.inn ?? null,
-        name: item.name,
-        fullName: item.full_name !== undefined ? item.full_name : entity?.fullName ?? null,
-        integrationStatus: item.status ? item.status : entity?.integrationStatus ?? null,
-        deletedAt: nowDeleted ? entity?.deletedAt ?? sql`NOW()` : isActiveFromStatus ? null : entity?.deletedAt ?? null,
-        deletedById: isActiveFromStatus ? null : entity?.deletedById ?? null,
-        updatedAt: sql`NOW()`,
-      };
 
       let operation: string;
       let updatedEntity: any;
+      const updatedEntities: any[] = [];
       if (!entity) {
         operation = "create";
         const createFields: Record<string, unknown> = {
-          ...nextFields,
+          external1cId: item.id_1c,
+          inn: item.inn ?? null,
+          name: item.name,
+          fullName: item.full_name ?? null,
+          integrationStatus: item.status ?? null,
           integrationPendingReview: true,
         };
-        delete createFields.updatedAt;
-        delete createFields.deletedAt;
-        delete createFields.deletedById;
         if (item.type === "customer") createFields.module = "both";
         const inserted: any = await tx.insert(table).values(createFields).returning();
         updatedEntity = inserted[0] ?? inserted.rows?.[0];
+        updatedEntities.push(updatedEntity);
       } else {
         operation = nowDeleted ? "delete" : matchedBy === "inn" ? "link_and_update" : "update";
-        [updatedEntity] = await tx.update(table)
-          .set(nextFields)
-          .where(eq(table.id, entity.id))
-          .returning();
+        const targets = mapping ? linkedEntities : [entity];
+        for (const target of targets) {
+          const oldData = {
+            id_1c: target.external1cId ?? null,
+            inn: target.inn ?? null,
+            name: target.name,
+            full_name: target.fullName ?? null,
+            status: target.integrationStatus ?? null,
+            deleted_at: target.deletedAt ?? null,
+          };
+          const nextFields: Record<string, unknown> = {
+            external1cId: mapping
+              ? target.external1cId === item.id_1c ? item.id_1c : null
+              : item.id_1c,
+            inn: item.inn !== undefined ? item.inn : target.inn ?? null,
+            name: item.name,
+            fullName: item.full_name !== undefined ? item.full_name : target.fullName ?? null,
+            integrationStatus: item.status ? item.status : target.integrationStatus ?? null,
+            deletedAt: nowDeleted ? target.deletedAt ?? sql`NOW()` : isActiveFromStatus ? null : target.deletedAt ?? null,
+            deletedById: isActiveFromStatus ? null : target.deletedById ?? null,
+            updatedAt: sql`NOW()`,
+          };
+          const [updated] = await tx.update(table)
+            .set(nextFields)
+            .where(eq(table.id, target.id))
+            .returning();
+          updatedEntities.push(updated);
+          const newData = {
+            id_1c: updated.external1cId ?? null,
+            inn: updated.inn ?? null,
+            name: updated.name,
+            full_name: updated.fullName ?? null,
+            status: updated.integrationStatus ?? null,
+            deleted_at: updated.deletedAt ?? null,
+          };
+          await insertChangeLog(tx, {
+            requestId, type: item.type, entityId: updated.id, external1cId: item.id_1c,
+            operation, outcome: nowDeleted ? "deleted" : "updated", incomingData: incoming, oldData, newData,
+          });
+        }
+        updatedEntity = mapping
+          ? updatedEntities.find((candidate) => candidate.external1cId === item.id_1c) ?? updatedEntities[0]
+          : updatedEntities[0];
       }
 
       const newData = {
@@ -364,21 +412,23 @@ async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, reques
         deleted_at: updatedEntity.deletedAt ?? null,
       };
       const outcome = operation === "create" ? "created" : nowDeleted ? "deleted" : "updated";
-      await insertChangeLog(tx, {
-        requestId, type: item.type, entityId: updatedEntity.id, external1cId: item.id_1c,
-        operation, outcome, incomingData: incoming, oldData, newData,
-      });
+      if (operation === "create") {
+        await insertChangeLog(tx, {
+          requestId, type: item.type, entityId: updatedEntity.id, external1cId: item.id_1c,
+          operation, outcome, incomingData: incoming, oldData: null, newData,
+        });
+      }
       return {
         outcome,
         code: matchedBy,
         entity: updatedEntity,
-        oldData,
+        entities: updatedEntities,
         newData,
         operation,
       };
     });
 
-    if (result.entity && ["created", "updated", "deleted"].includes(result.outcome)) {
+    if (result.entities?.length && ["created", "updated", "deleted"].includes(result.outcome)) {
       const topic = item.type === "supplier" ? "suppliers" : item.type === "customer" ? "customers" : "logistics-directories";
       SSEService.notifyEntityChanged(topic);
     }
@@ -507,6 +557,7 @@ export function registerIntegrationRoutes(app: Express) {
         const table: any = tableByType[type];
         const rows = await db.select().from(table).where(isNull(table.deletedAt));
         for (const row of rows) {
+          if (row.integrationMappingId && !row.external1cId) continue;
           all.push({
             type,
             id_1c: row.external1cId ?? null,
@@ -944,6 +995,13 @@ export function registerIntegrationRoutes(app: Express) {
         .where(eq(table.external1cId, row.external1cId))
         .limit(1);
       if (alreadyLinked) return null;
+      const [sharedMapping] = await db.select({ id: counterparty1cMappings.id }).from(counterparty1cMappings)
+        .where(and(
+          eq(counterparty1cMappings.entityType, type),
+          eq(counterparty1cMappings.external1cId, row.external1cId),
+        ))
+        .limit(1);
+      if (sharedMapping) return null;
 
       const candidates = await db.select({
         id: table.id,
@@ -953,6 +1011,7 @@ export function registerIntegrationRoutes(app: Express) {
       }).from(table).where(and(
         eq(table.inn, incomingData.inn),
         isNull(table.external1cId),
+        isNull(table.integrationMappingId),
         eq(table.isActive, true),
         isNull(table.deletedAt),
       ));
@@ -964,7 +1023,17 @@ export function registerIntegrationRoutes(app: Express) {
   app.post(`${adminBase}/conflicts/:type/:external1cId/link`, requireAdministrator, asyncRoute(async (req, res) => {
     const type = req.params.type as CounterpartyType;
     const external1cId = req.params.external1cId;
-    const parsed = z.object({ entityId: z.string().uuid() }).safeParse(req.body);
+    const parsed = z.object({
+      entityId: z.string().uuid().optional(),
+      entityIds: z.array(z.string().uuid()).min(2).max(200).optional(),
+    }).strict().superRefine((body, context) => {
+      if (Boolean(body.entityId) === Boolean(body.entityIds)) {
+        context.addIssue({ code: z.ZodIssueCode.custom, message: "Укажите одну запись или несколько записей" });
+      }
+      if (body.entityIds && new Set(body.entityIds).size !== body.entityIds.length) {
+        context.addIssue({ code: z.ZodIssueCode.custom, message: "В списке есть повторяющиеся записи" });
+      }
+    }).safeParse(req.body);
     if (!allowedEntities.includes(type) || !external1cId || !parsed.success) {
       return res.status(400).json({ code: "invalid_conflict_link", message: "Укажите тип, Id_1c и локальную запись" });
     }
@@ -974,6 +1043,7 @@ export function registerIntegrationRoutes(app: Express) {
     const requestId = randomUUID();
     try {
       const result = await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${type}), hashtext(${external1cId}))`);
         const [conflict] = await tx.select().from(integrationChangeLogs).where(and(
           eq(integrationChangeLogs.integration, "1c"),
           eq(integrationChangeLogs.entityType, type),
@@ -992,26 +1062,15 @@ export function registerIntegrationRoutes(app: Express) {
 
         const [existingLink] = await tx.select({ id: table.id }).from(table)
           .where(eq(table.external1cId, external1cId)).limit(1);
-        if (existingLink) {
+        const [existingMapping] = await tx.select({ id: counterparty1cMappings.id }).from(counterparty1cMappings)
+          .where(and(
+            eq(counterparty1cMappings.entityType, type),
+            eq(counterparty1cMappings.external1cId, external1cId),
+          )).limit(1);
+        if (existingLink || existingMapping) {
           return { status: 409, code: "id_1c_already_linked", message: "Этот Id_1c уже связан с другой записью" };
         }
 
-        const [entity] = await tx.select().from(table).where(and(
-          eq(table.id, parsed.data.entityId),
-          eq(table.inn, inn),
-          isNull(table.external1cId),
-          eq(table.isActive, true),
-          isNull(table.deletedAt),
-        )).limit(1).for("update");
-        if (!entity) {
-          return { status: 409, code: "candidate_not_available", message: "Запись не подходит: проверьте тип, ИНН и активность" };
-        }
-
-        const [updatedEntity] = await tx.update(table).set({
-          external1cId,
-          updatedAt: sql`NOW()`,
-          updatedById: userId,
-        }).where(eq(table.id, entity.id)).returning();
         const auditData = {
           type,
           id_1c: external1cId,
@@ -1020,27 +1079,97 @@ export function registerIntegrationRoutes(app: Express) {
           full_name: typeof incomingData.full_name === "string" ? incomingData.full_name : null,
           status: typeof incomingData.status === "string" ? incomingData.status : null,
         };
-        await insertChangeLog(tx, {
-          requestId,
-          type,
-          entityId: entity.id,
-          external1cId,
-          operation: "admin_link",
-          outcome: "updated",
-          incomingData: auditData,
-          oldData: {
-            id_1c: entity.external1cId ?? null,
-            inn: entity.inn ?? null,
-            name: entity.name,
-            full_name: entity.fullName ?? null,
-          },
-          newData: {
-            id_1c: updatedEntity.external1cId,
-            inn: updatedEntity.inn,
-            name: updatedEntity.name,
-            full_name: updatedEntity.fullName ?? null,
-          },
-        });
+        let updatedEntities: any[] = [];
+        if (parsed.data.entityIds) {
+          const candidates = await tx.select().from(table).where(and(
+            inArray(table.id, parsed.data.entityIds),
+            eq(table.inn, inn),
+            isNull(table.external1cId),
+            isNull(table.integrationMappingId),
+            eq(table.isActive, true),
+            isNull(table.deletedAt),
+          )).orderBy(asc(table.id)).for("update");
+          if (candidates.length !== parsed.data.entityIds.length) {
+            return { status: 409, code: "candidate_not_available", message: "Одна или несколько записей не подходят: проверьте справочник, ИНН и активность" };
+          }
+          const [mapping] = await tx.insert(counterparty1cMappings).values({
+            entityType: type,
+            external1cId,
+            createdById: userId,
+          }).returning();
+          const primaryEntityId = candidates[0].id;
+          for (const entity of candidates) {
+            const [updatedEntity] = await tx.update(table).set({
+              external1cId: entity.id === primaryEntityId ? external1cId : null,
+              integrationMappingId: mapping.id,
+              updatedAt: sql`NOW()`,
+              updatedById: userId,
+            }).where(eq(table.id, entity.id)).returning();
+            updatedEntities.push(updatedEntity);
+            await insertChangeLog(tx, {
+              requestId,
+              type,
+              entityId: entity.id,
+              external1cId,
+              operation: "admin_link",
+              outcome: "updated",
+              incomingData: auditData,
+              oldData: {
+                id_1c: entity.external1cId ?? null,
+                inn: entity.inn ?? null,
+                name: entity.name,
+                full_name: entity.fullName ?? null,
+              },
+              newData: {
+                id_1c: updatedEntity.external1cId ?? null,
+                integration_mapping_id: mapping.id,
+                inn: updatedEntity.inn,
+                name: updatedEntity.name,
+                full_name: updatedEntity.fullName ?? null,
+              },
+            });
+          }
+        } else {
+          const [entity] = await tx.select().from(table).where(and(
+            eq(table.id, parsed.data.entityId!),
+            eq(table.inn, inn),
+            isNull(table.external1cId),
+            isNull(table.integrationMappingId),
+            eq(table.isActive, true),
+            isNull(table.deletedAt),
+          )).limit(1).for("update");
+          if (!entity) {
+            return { status: 409, code: "candidate_not_available", message: "Запись не подходит: проверьте тип, ИНН и активность" };
+          }
+
+          const [updatedEntity] = await tx.update(table).set({
+            external1cId,
+            updatedAt: sql`NOW()`,
+            updatedById: userId,
+          }).where(eq(table.id, entity.id)).returning();
+          updatedEntities.push(updatedEntity);
+          await insertChangeLog(tx, {
+            requestId,
+            type,
+            entityId: entity.id,
+            external1cId,
+            operation: "admin_link",
+            outcome: "updated",
+            incomingData: auditData,
+            oldData: {
+              id_1c: entity.external1cId ?? null,
+              inn: entity.inn ?? null,
+              name: entity.name,
+              full_name: entity.fullName ?? null,
+            },
+            newData: {
+              id_1c: updatedEntity.external1cId,
+              inn: updatedEntity.inn,
+              name: updatedEntity.name,
+              full_name: updatedEntity.fullName ?? null,
+            },
+          });
+        }
         await tx.update(integrationChangeLogs).set({
           reviewedAt: sql`NOW()`,
           reviewedById: userId,
@@ -1051,7 +1180,7 @@ export function registerIntegrationRoutes(app: Express) {
           eq(integrationChangeLogs.errorCode, "ambiguous_inn"),
           isNull(integrationChangeLogs.reviewedAt),
         ));
-        return { status: 200, entityId: updatedEntity.id };
+        return { status: 200, entityId: updatedEntities[0].id, entityIds: updatedEntities.map((entity) => entity.id) };
       });
 
       if (result.status !== 200) {
@@ -1059,7 +1188,7 @@ export function registerIntegrationRoutes(app: Express) {
       }
       const topic = type === "supplier" ? "suppliers" : type === "customer" ? "customers" : "logistics-directories";
       SSEService.notifyEntityChanged(topic);
-      res.json({ linked: true, type, id_1c: external1cId, entity_id: result.entityId });
+      res.json({ linked: true, type, id_1c: external1cId, entity_id: result.entityId, entity_ids: result.entityIds });
     } catch (error: any) {
       if (error?.code === "23505") {
         return res.status(409).json({ code: "id_1c_already_linked", message: "Этот Id_1c уже связан с другой записью" });
@@ -1253,6 +1382,10 @@ export function registerIntegrationRoutes(app: Express) {
 
 export async function enforceIntegrationMasterData(req: Request, res: Response, next: NextFunction) {
   try {
+    if (Object.prototype.hasOwnProperty.call(req.body ?? {}, "integrationMappingId") ||
+      Object.prototype.hasOwnProperty.call(req.body ?? {}, "integration_mapping_id")) {
+      return res.status(400).json({ message: "Общую связь с 1С можно назначить только через раздел неоднозначных ИНН" });
+    }
     if (!await getMasterDataMode()) return next();
     if (await isAdministrator(req.session.userId)) return next();
     return res.status(403).json({ message: "Создание и удаление справочников, управляемых 1С, доступно только администратору при включённой интеграции" });
@@ -1263,7 +1396,7 @@ export async function enforceIntegrationMasterData(req: Request, res: Response, 
 }
 
 export function rejectIntegrationManagedFields(req: Request, res: Response, next: NextFunction) {
-  const managedKeys = ["id1c", "id_1c", "integrationStatus", "integration_status", "deletedAt", "deletedById"];
+  const managedKeys = ["id1c", "id_1c", "integrationMappingId", "integration_mapping_id", "integrationStatus", "integration_status", "deletedAt", "deletedById"];
   if (managedKeys.some((key) => Object.prototype.hasOwnProperty.call(req.body ?? {}, key))) {
     return res.status(400).json({ message: "Связь с 1С и статус удаления можно менять только через API интеграции" });
   }
@@ -1314,7 +1447,7 @@ export function protectLinkedExchangeRateFields(req: Request, res: Response, nex
 
 export function protectLinkedCounterpartyMasterFields(type: CounterpartyType) {
   return async (req: Request, res: Response, next: NextFunction) => {
-    const protectedKeys = ["external1cId", "integrationStatus", "integrationPendingReview"];
+    const protectedKeys = ["external1cId", "id_1c", "integrationMappingId", "integration_mapping_id", "integrationStatus", "integrationPendingReview"];
     if (protectedKeys.some((key) => Object.prototype.hasOwnProperty.call(req.body ?? {}, key))) {
       return res.status(400).json({ message: "Поля синхронизации доступны только через API интеграции" });
     }
@@ -1323,7 +1456,7 @@ export function protectLinkedCounterpartyMasterFields(type: CounterpartyType) {
       if (await isAdministrator(req.session.userId)) return next();
       const table: any = tableByType[type];
       const [entity] = await db.select().from(table).where(eq(table.id, req.params.id)).limit(1);
-      if (!entity?.external1cId) return next();
+      if (!entity?.external1cId && !entity?.integrationMappingId) return next();
       const fieldMap: Record<string, string> = { name: "name", fullName: "fullName", inn: "inn" };
       const changed = Object.entries(fieldMap).some(([inputKey, dbKey]) =>
         Object.prototype.hasOwnProperty.call(req.body ?? {}, inputKey) &&

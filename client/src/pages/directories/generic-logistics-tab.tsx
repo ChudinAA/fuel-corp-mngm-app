@@ -213,7 +213,7 @@ export function GenericLogisticsTab({
             <TableCell className="font-medium">
               <div className="flex flex-wrap items-center gap-2">
                 {item.name}
-                <Integration1CSourceBadge id1c={item.external1cId} />
+                <Integration1CSourceBadge id1c={item.external1cId ?? item.integrationMappingId} />
                 {item.integrationPendingReview && <span className="rounded border border-amber-500 px-1.5 py-0.5 text-xs text-amber-700 dark:text-amber-300">Ожидает проверки 1С</span>}
               </div>
               {item.fullName && <div className="mt-1 text-xs font-normal text-muted-foreground">{item.fullName}</div>}

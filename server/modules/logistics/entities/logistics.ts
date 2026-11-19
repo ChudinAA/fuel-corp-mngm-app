@@ -21,6 +21,7 @@ import { opt } from "../../opt/entities/opt";
 import { movement } from "../../movement/entities/movement";
 import { deliveryCost } from "../../delivery/entities/delivery";
 import { bases } from "../../bases/entities/bases";
+import { counterparty1cMappings } from "../../integrations/entities/integration";
 
 // Перевозчики
 export const logisticsCarriers = pgTable("logistics_carriers", {
@@ -30,6 +31,7 @@ export const logisticsCarriers = pgTable("logistics_carriers", {
   description: text("description"),
   inn: text("inn"),
   external1cId: text("id_1c"),
+  integrationMappingId: uuid("integration_mapping_id").references(() => counterparty1cMappings.id, { onDelete: "restrict" }),
   integrationStatus: text("integration_status"),
   integrationPendingReview: boolean("integration_pending_review").notNull().default(false),
   isActive: boolean("is_active").default(true),
@@ -43,6 +45,7 @@ export const logisticsCarriers = pgTable("logistics_carriers", {
   nameIdx: index("logistics_carriers_name_idx").on(table.name),
   isActiveIdx: index("logistics_carriers_is_active_idx").on(table.isActive),
   external1cIdUnique: uniqueIndex("logistics_carriers_id_1c_unique").on(table.external1cId).where(sql`${table.external1cId} IS NOT NULL`),
+  integrationMappingIdx: index("logistics_carriers_integration_mapping_idx").on(table.integrationMappingId),
 }));
 
 // Места доставки
@@ -186,7 +189,7 @@ export const logisticsDriversRelations = relations(
 
 export const insertLogisticsCarrierSchema = createInsertSchema(
   logisticsCarriers,
-).omit({ id: true }).strict();
+).omit({ id: true, integrationMappingId: true }).strict();
 export const insertLogisticsDeliveryLocationSchema = createInsertSchema(
   logisticsDeliveryLocations,
 ).omit({ id: true }).strict();
