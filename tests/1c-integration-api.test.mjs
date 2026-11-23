@@ -345,6 +345,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(largeContractBatch.response.status, 200, "a 400-item contract batch larger than 100 KB is accepted");
   assert.equal(largeContractBatch.data.count, 400);
   assert.equal(largeContractBatch.data.counts.skipped, 400);
+  await pool.query("DELETE FROM integration_change_logs WHERE request_id = $1", [largeContractBatch.requestId]);
 
   const beyondIntegrationLimitResponse = await fetch(new URL(`${apiRoot}/contracts/sync`, baseUrl), {
     method: "POST",
