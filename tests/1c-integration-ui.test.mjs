@@ -14,6 +14,8 @@ const baseUrl = process.env.E2E_BASE_URL;
 const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
 const id1c = randomUUID();
 const contractId1c = randomUUID();
+const orphanContractId1c = randomUUID();
+const orphanCounterpartyId1c = randomUUID();
 const warehouseId1c = randomUUID();
 const equipmentId1c = randomUUID();
 const types = [
@@ -32,6 +34,7 @@ after(async () => {
   await stopBrowser();
   try {
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [contractId1c]);
+    await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [orphanContractId1c]);
     await pool.query("DELETE FROM counterparty_contracts WHERE contract_number = $1", [`UI-LOCAL-${suffix}`]);
   await pool.query("DELETE FROM warehouses WHERE id_1c = $1::uuid", [warehouseId1c]);
   await pool.query("DELETE FROM equipments WHERE id_1c = $1::uuid", [equipmentId1c]);
@@ -398,6 +401,14 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
        VALUES ($1, $2, '2026-11-19', $3)`,
       [`Unrelated local contract ${suffix}`, `UI-LOCAL-${suffix}`, primarySupplier.id],
     );
+    const orphanContract = await pool.query(
+      `INSERT INTO counterparty_contracts
+         (id_1c, counterparty_id_1c, counterparty_type, integration_status,
+          contract_name, contract_number, contract_date)
+       VALUES ($1, $2, 'supplier', 'active', $3, $4, '2026-11-19')
+       RETURNING id`,
+      [orphanContractId1c, orphanCounterpartyId1c, `UI contract with missing party ${suffix}`, `UI-MISSING-${suffix}`],
+    );
     const sharedContractId = insertedContract.rows[0].id;
     const contractResponse = await cdp.evaluate(
       `fetch("/api/contracts").then(async (response) => ({ status: response.status, data: await response.json() }))`,
@@ -415,6 +426,7 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       window.dispatchEvent(new PopStateEvent("popstate"));
     })()`);
     await waitFor(cdp, `Boolean(document.querySelector('[data-testid="contract-row-${sharedContractId}"]'))`, "shared contract row in the directory");
+    await waitFor(cdp, `Boolean(document.querySelector('[data-testid="contract-row-${orphanContract.rows[0].id}"]'))`, "contract row with a missing 1C counterparty");
     const visibleContract = await cdp.evaluate(`(() => {
       const rows = document.querySelectorAll('[data-testid="contract-row-${sharedContractId}"]');
       return { count: rows.length, text: rows[0]?.innerText ?? "" };
@@ -422,6 +434,9 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     assert.equal(visibleContract.count, 1, "the contract directory renders one row for the shared contract");
     assert.ok(visibleContract.text.includes("Общая группа 1С"));
     for (const row of supplierNames.rows) assert.ok(visibleContract.text.includes(row.name), `group name ${row.name} appears in the contract row`);
+    const visibleOrphanContract = await cdp.evaluate(`document.querySelector('[data-testid="contract-row-${orphanContract.rows[0].id}"]')?.innerText ?? ""`);
+    assert.ok(visibleOrphanContract.includes("Не найден в приложении"));
+    assert.ok(visibleOrphanContract.includes(`Id_1c: ${orphanCounterpartyId1c}`));
     const secondGroupName = supplierNames.rows.find((row) => row.id !== primarySupplier.id).name;
     await cdp.evaluate(`(() => {
       const input = document.querySelector('[aria-label="Поиск договоров"]');

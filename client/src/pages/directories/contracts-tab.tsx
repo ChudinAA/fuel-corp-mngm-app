@@ -25,12 +25,17 @@ type Contract = {
   supplierId: string | null;
   buyerId: string | null;
   carrierId: string | null;
+  counterparty1cId?: string | null;
   parentContractId: string | null;
   counterpartyName: string;
   counterpartyType: "supplier" | "buyer" | "carrier";
   counterpartyGroupNames?: string[];
 };
 type Party = { id: string; name: string };
+
+function hasMissingCounterparty(item: Contract) {
+  return !item.supplierId && !item.buyerId && !item.carrierId && !!item.counterparty1cId;
+}
 
 export function ContractsTab() {
   const { toast } = useToast();
@@ -62,7 +67,7 @@ export function ContractsTab() {
   });
 
   const matching = useMemo(() => contracts.filter((item) => {
-    const haystack = `${item.contractName} ${item.contractNumber} ${item.counterpartyName} ${item.counterpartyGroupNames?.join(" ") || ""} ${partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || ""}`.toLocaleLowerCase("ru");
+    const haystack = `${item.contractName} ${item.contractNumber} ${item.counterpartyName} ${item.counterparty1cId || ""} ${item.counterpartyGroupNames?.join(" ") || ""} ${partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || ""}`.toLocaleLowerCase("ru");
     return haystack.includes(search.trim().toLocaleLowerCase("ru"))
       && (recordType === "all" || (recordType === "appendix" ? !!item.parentContractId : !item.parentContractId))
       && (partyType === "all" || item.counterpartyType === partyType);
@@ -142,7 +147,9 @@ export function ContractsTab() {
                     ) : (
                       <span className="mt-1 flex min-w-0 items-center gap-1.5 sm:hidden">
                         <Badge variant="outline" className={`shrink-0 text-[10px] ${item.counterpartyType === "supplier" ? "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}`}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
-                        <span className="truncate text-xs text-muted-foreground">{partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || item.counterpartyName}</span>
+                        {hasMissingCounterparty(item)
+                          ? <span className="truncate text-xs text-amber-700 dark:text-amber-300">Не найден · Id_1c: {item.counterparty1cId}</span>
+                          : <span className="truncate text-xs text-muted-foreground">{partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || item.counterpartyName}</span>}
                       </span>
                     )}
                   </div>
@@ -155,7 +162,9 @@ export function ContractsTab() {
                   ) : (
                     <span className="hidden min-w-0 items-center gap-2 truncate text-sm sm:flex">
                       <Badge variant="outline" className={item.counterpartyType === "supplier" ? "shrink-0 border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "shrink-0 border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "shrink-0 border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
-                      <span className="truncate">{partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || item.counterpartyName}</span>
+                      {hasMissingCounterparty(item)
+                        ? <span className="truncate text-amber-700 dark:text-amber-300">Не найден в приложении · Id_1c: {item.counterparty1cId}</span>
+                        : <span className="truncate">{partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || item.counterpartyName}</span>}
                     </span>
                   )}
                   <span className="hidden text-sm text-muted-foreground sm:block">{item.contractDate?.slice(0, 10) || "—"}</span>

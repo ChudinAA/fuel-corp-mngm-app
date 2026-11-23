@@ -23,7 +23,7 @@ type CatalogType =
   | "exchange_rates";
 type SyncInput = Record<string, any> & { id_1c: string; status?: string | null };
 type SyncResult = { id_1c: string; type: CatalogType; outcome: string; code?: string; entity_id?: string | null };
-type BuiltFields = { fields: Record<string, unknown> } | { error: string; message: string };
+type BuiltFields = { fields: Record<string, unknown>; code?: string; message?: string } | { error: string; message: string };
 
 const tableByCounterpartyType = {
   supplier: suppliers,
@@ -116,6 +116,8 @@ async function syncRecord(options: {
       }
 
       let fields: Record<string, unknown> = {};
+      let resultCode: string | undefined;
+      let resultMessage: string | undefined;
       if (statusKind !== "deleted") {
         const built = await options.buildFields(tx, item, current);
         if ("error" in built) {
@@ -126,6 +128,8 @@ async function syncRecord(options: {
           return { outcome: "error", code: built.error, entityId: current?.id ?? null };
         }
         fields = built.fields;
+        resultCode = built.code;
+        resultMessage = built.message;
       }
 
       const values = {
@@ -149,9 +153,9 @@ async function syncRecord(options: {
       await recordChange(tx, {
         requestId, type, entityId: entity.id, externalId: item.id_1c,
         operation: !current ? "create" : statusKind === "deleted" ? "delete" : "update",
-        outcome, incoming: item, oldData, newData: entity,
+        outcome, incoming: item, oldData, newData: entity, code: resultCode, message: resultMessage,
       });
-      return { outcome, entityId: entity.id };
+      return { outcome, entityId: entity.id, code: resultCode };
     });
     return { id_1c: item.id_1c, type, outcome: result.outcome, code: result.code, entity_id: result.entityId };
   } catch (error: any) {
@@ -195,7 +199,27 @@ export async function syncContract(item: SyncInput, requestId: string): Promise<
     requestId, type: "counterparty_contracts", table: counterpartyContracts, item,
     buildFields: async (tx, incoming, current) => {
       const resolved = await resolveCounterparty(tx, incoming);
-      if ("error" in resolved) return resolved;
+      if ("error" in resolved && resolved.error !== "counterparty_not_linked") return resolved;
+      if ("error" in resolved) {
+        return {
+          code: "counterparty_not_linked",
+          message: resolved.message,
+          fields: {
+            contractName: incoming.contract_name,
+            contractNumber: incoming.contract_number,
+            contractDate: incoming.contract_date,
+            supplierId: null,
+            buyerId: null,
+            carrierId: null,
+            counterparty1cId: incoming.counterparty_id_1c,
+            counterpartyType: incoming.counterparty_type,
+            parent1cId: incoming.parent_contract_id_1c !== undefined
+              ? incoming.parent_contract_id_1c
+              : current?.parent1cId ?? null,
+            parentContractId: null,
+          },
+        };
+      }
       let parentContractId = current?.parentContractId ?? null;
       if (incoming.parent_contract_id_1c !== undefined) {
         parentContractId = null;

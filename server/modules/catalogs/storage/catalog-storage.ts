@@ -173,8 +173,17 @@ export class CatalogStorage {
       })();
       return {
         ...contract,
-        counterpartyName: names.get(contract.supplierId || contract.buyerId || contract.carrierId || "") || "",
-        counterpartyType: contract.supplierId ? "supplier" : contract.buyerId ? "buyer" : "carrier",
+        counterpartyName: names.get(contract.supplierId || contract.buyerId || contract.carrierId || "")
+          || (contract.counterparty1cId ? "Контрагент из 1С не найден" : ""),
+        counterpartyType: contract.supplierId
+          ? "supplier"
+          : contract.buyerId
+            ? "buyer"
+            : contract.carrierId
+              ? "carrier"
+              : contract.counterpartyType === "customer"
+                ? "buyer"
+                : contract.counterpartyType,
         counterpartyGroupNames: sharedGroup?.groupNames,
         counterpartyGroupMemberIds: sharedGroup?.groupMemberIds,
       };

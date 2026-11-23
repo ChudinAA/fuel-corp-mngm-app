@@ -82,11 +82,12 @@ export function registerCatalogRoutes(app: Express) {
 
   app.get("/api/contracts", requireAuth, view, async (req, res) => {
     try {
-      res.json(await storage.catalogs.getContracts({
+      const contracts = await storage.catalogs.getContracts({
         supplierId: req.query.supplierId as string | undefined,
         buyerId: req.query.buyerId as string | undefined,
         carrierId: req.query.carrierId as string | undefined,
-      }));
+      });
+      res.json(contracts);
     } catch (error) {
       console.error("Get contracts failed:", error);
       res.status(500).json({ message: "Не удалось загрузить договоры" });

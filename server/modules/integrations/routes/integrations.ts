@@ -253,6 +253,49 @@ async function insertChangeLog(executor: any, data: Parameters<typeof logChange>
   });
 }
 
+async function linkPendingContracts(
+  tx: any,
+  type: CounterpartyType,
+  external1cId: string,
+  entityId: string,
+) {
+  const partyFields = type === "supplier"
+    ? { supplierId: entityId, buyerId: null, carrierId: null }
+    : type === "customer"
+      ? { supplierId: null, buyerId: entityId, carrierId: null }
+      : { supplierId: null, buyerId: null, carrierId: entityId };
+  const pending = await tx.select().from(counterpartyContracts).where(and(
+    eq(counterpartyContracts.counterparty1cId, external1cId),
+    eq(counterpartyContracts.counterpartyType, type),
+    isNull(counterpartyContracts.supplierId),
+    isNull(counterpartyContracts.buyerId),
+    isNull(counterpartyContracts.carrierId),
+    isNull(counterpartyContracts.deletedAt),
+  )).for("update");
+  pending.sort((left: any, right: any) => Number(!!left.parent1cId) - Number(!!right.parent1cId));
+
+  let linkedCount = 0;
+  for (const contract of pending) {
+    let parentContractId: string | null = contract.parentContractId ?? null;
+    if (contract.parent1cId) {
+      const [parent] = await tx.select().from(counterpartyContracts).where(and(
+        eq(counterpartyContracts.id1c, contract.parent1cId),
+        isNull(counterpartyContracts.deletedAt),
+      )).limit(1);
+      if (parent && !parent.parentContractId && (
+        parent.supplierId === entityId || parent.buyerId === entityId || parent.carrierId === entityId
+      )) {
+        parentContractId = parent.id;
+      }
+    }
+    await tx.update(counterpartyContracts)
+      .set({ ...partyFields, parentContractId, updatedAt: sql`NOW()` })
+      .where(eq(counterpartyContracts.id, contract.id));
+    linkedCount++;
+  }
+  return linkedCount;
+}
+
 async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, requestId: string) {
   const incoming = sanitizeIncoming(item);
   const statusKind = getCounterpartyStatusKind(item.status);
@@ -428,12 +471,19 @@ async function syncItem(item: z.infer<typeof counterpartySyncItemSchema>, reques
         entities: updatedEntities,
         newData,
         operation,
+        linkedContractsCount: updatedEntity.deletedAt
+          ? 0
+          : await linkPendingContracts(tx, item.type, item.id_1c, updatedEntity.id),
       };
     });
 
     if (result.entities?.length && ["created", "updated", "deleted"].includes(result.outcome)) {
       const topic = item.type === "supplier" ? "suppliers" : item.type === "customer" ? "customers" : "logistics-directories";
       SSEService.notifyEntityChanged(topic);
+    }
+    if ("linkedContractsCount" in result && result.linkedContractsCount > 0) {
+      SSEService.notifyEntityChanged("directories");
+      SSEService.notifyEntityChanged("prices");
     }
     return describeSyncResult({
       id_1c: item.id_1c,

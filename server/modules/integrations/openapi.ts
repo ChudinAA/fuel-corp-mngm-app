@@ -51,7 +51,7 @@ const syncOperation = (summary: string, tag: string, schemaName: string) => ({
   post: {
     tags: [tag],
     summary,
-    description: "Пакет до 500 элементов. Результат и аудит возвращаются отдельно по каждому Id_1c; повторный Id_1c в одном пакете считается ошибкой.",
+    description: "Пакет до 500 элементов и 2 МБ. Результат и аудит возвращаются отдельно по каждому Id_1c; повторный Id_1c в одном пакете считается ошибкой.",
     security: [{ bearerAuth: [] }],
     requestBody: { required: true, content: { "application/json": { schema: syncRequest(schemaName) } } },
     responses: {

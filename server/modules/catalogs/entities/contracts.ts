@@ -42,7 +42,11 @@ export const counterpartyContracts = pgTable(
     }),
     counterpartyCheck: check(
       "counterparty_contracts_one_counterparty_check",
-      sql`num_nonnulls(${table.supplierId}, ${table.buyerId}, ${table.carrierId}) = 1`,
+      sql`num_nonnulls(${table.supplierId}, ${table.buyerId}, ${table.carrierId}) = 1 OR (
+        num_nonnulls(${table.supplierId}, ${table.buyerId}, ${table.carrierId}) = 0
+        AND ${table.counterparty1cId} IS NOT NULL
+        AND ${table.counterpartyType} IS NOT NULL
+      )`,
     ),
     counterparty1cPairCheck: check(
       "counterparty_contracts_counterparty_1c_pair_check",

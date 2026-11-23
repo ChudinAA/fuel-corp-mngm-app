@@ -24,6 +24,16 @@ declare module "http" {
 }
 
 app.use(
+  "/api/integrations/1c/v1",
+  express.json({
+    limit: "2mb",
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  }),
+);
+
+app.use(
   express.json({
     verify: (req, _res, buf) => {
       req.rawBody = buf;
