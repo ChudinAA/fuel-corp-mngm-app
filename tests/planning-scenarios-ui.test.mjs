@@ -268,10 +268,18 @@ async function setAllocatedVolumeAndComment(
   );
   await setInput(`[data-testid="textarea-comment-${supplierId}-allocatedVolume"]`, comment);
   await click(`[data-testid="button-send-comment-${supplierId}-allocatedVolume"]`, "send scenario comment");
-  const comments = await cdp.evaluate(`fetch(
-    "/api/planning/comments?entityType=planning_resource&entityId=${supplierId}" +
-    "&fieldKey=allocatedVolume&periodFrom=${periodFrom}&periodTo=${periodTo}&scenarioId=${scenarioId}"
-  ).then((response) => response.json())`);
+  const commentsUrl =
+    `/api/planning/comments?entityType=planning_resource&entityId=${supplierId}` +
+    `&fieldKey=allocatedVolume&periodFrom=${periodFrom}&periodTo=${periodTo}&scenarioId=${scenarioId}`;
+  const commentDeadline = Date.now() + 5_000;
+  let comments = [];
+  while (Date.now() < commentDeadline) {
+    comments = await cdp.evaluate(
+      `fetch(${JSON.stringify(commentsUrl)}).then((response) => response.json())`,
+    );
+    if (comments.some((item) => item.text === comment)) break;
+    await delay(100);
+  }
   if (!comments.some((item) => item.text === comment)) {
     const rows = await pool.query(
       "SELECT text, period_from::text, period_to::text, scenario_id FROM planning_comments WHERE entity_id = $1 ORDER BY created_at",

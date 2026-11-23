@@ -44,3 +44,9 @@ Radix popovers and dialogs render through portals outside the page's `main` elem
 **Why:** scenario-comment text was present in the popover but missing from a `main`-scoped assertion; an allocated-volume lookup also finished after the test had started typing.
 
 **How to apply:** inspect the active portal through `document.body` or its dialog/popover role, and wait for related query data before entering values.
+
+After triggering a UI mutation, do not immediately query the same record once and treat a missing result as a product failure; the save request may still be in flight.
+
+**Why:** the planning comment test occasionally fetched before its POST completed, although the comment appeared in the database moments later.
+
+**How to apply:** wait for the successful write response or poll the exact persisted scope with a bounded timeout before asserting the saved record.

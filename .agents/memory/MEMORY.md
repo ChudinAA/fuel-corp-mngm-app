@@ -27,6 +27,7 @@
 - [Migration rehearsal transactions](mass-unit-rehearsal-transactions.md) — replay migrations with their own BEGIN/COMMIT outside temporary probe transactions; nested COMMIT commits the outer PostgreSQL transaction.
 - [UI combobox browser tests](ui-combobox-testing.md) — selecting an already-selected option clears it; verify dependent-field defaults before clicking.
 - [UI fixture economics isolation](ui-fixture-economics.md) — keep fee-bearing supplier-basis fixture rows separate from baseline deal-economics fixtures.
+- [UI test date fixtures](ui-test-date-fixtures.md) — price fixtures used with default-date forms must stay valid relative to CURRENT_DATE; fixed past windows make long E2E flows fail as time passes.
 - [Nomenclature defaults in operations](nomenclature-defaults.md) — new operations, including drafts, must always use the default nomenclature for their product type.
 - [OPT form/API boundaries](opt-form-contract-boundaries.md) — choose mixed-party bases by type and send canonical price IDs/indices, not UI selectors or route IDs.
 - [Equipment stock after deletion](equipment-zero-balance-cost.md) — an empty equipment balance can retain its last average cost; assert quantity and valuation separately.

@@ -98,6 +98,16 @@ async function main({ createDatabase, run }) {
       console.log("Planning scenario UI test passed.");
       return;
     }
+    if (process.argv.includes("--only-ui-core")) {
+      await run(
+        process.execPath,
+        ["--test", "tests/ui-core-pages.test.mjs"],
+        appEnv,
+      );
+      await stopApp();
+      console.log("Core pages UI test passed.");
+      return;
+    }
     if (only1c) {
       await run(
         process.execPath,

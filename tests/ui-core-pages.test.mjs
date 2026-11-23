@@ -508,7 +508,7 @@ async function seedUiFixtures() {
         basis, basis_id, nomenclature_id, price_values, date_from, date_to, volume_unit,
         price_unit, contract_limit_enabled)
      SELECT 'kerosene', s.id, 'wholesale', 'supplier', b.name, b.id, n.id,
-            ARRAY['{"price":20000}'], '2026-10-06', '2026-10-31',
+            ARRAY['{"price":20000}'], '2026-10-06', CURRENT_DATE + 1,
             'tonne', 'tonne', false
      FROM suppliers s, bases b, nomenclature n
      WHERE s.name = $1 AND b.name = $2 AND n.id = $3`,
@@ -520,7 +520,7 @@ async function seedUiFixtures() {
         basis, basis_id, nomenclature_id, price_values, date_from, date_to, volume_unit,
         price_unit, contract_limit_enabled)
      SELECT 'kerosene', s.id, 'refueling', 'supplier', b.name, b.id, n.id,
-             ARRAY['{"price":15000}'], '2026-10-01', '2026-10-31',
+             ARRAY['{"price":15000}'], '2026-10-01', CURRENT_DATE + 1,
             'tonne', 'tonne', false
      FROM suppliers s, bases b, nomenclature n
      WHERE s.name = $1 AND b.name = $2 AND n.id = $3`,
@@ -532,7 +532,7 @@ async function seedUiFixtures() {
         basis, basis_id, nomenclature_id, price_values, date_from, date_to, volume_unit,
         price_unit, contract_limit_enabled)
      SELECT 'kerosene', c.id, 'refueling', 'buyer', b.name, b.id, n.id,
-            ARRAY['{"price":20000}'], '2026-10-01', '2026-10-31',
+            ARRAY['{"price":20000}'], '2026-10-01', CURRENT_DATE + 1,
             'tonne', 'tonne', false
      FROM customers c, bases b, nomenclature n
      WHERE c.name = $1 AND b.name = $2 AND n.id = $3`,
@@ -545,16 +545,16 @@ async function seedUiFixtures() {
         volume_unit, price_unit, contract_limit_enabled)
      VALUES
        ('pvkj', $1, 'wholesale', 'supplier', $2, $3, $4,
-        ARRAY['{"price":12000}'], '2026-10-01', '2026-10-31',
+        ARRAY['{"price":12000}'], '2026-10-01', CURRENT_DATE + 1,
         'tonne', 'tonne', false),
        ('pvkj', $5, 'refueling', 'buyer', $2, $3, $6,
-        ARRAY['{"price":18000}'], '2026-10-01', '2026-10-31',
+        ARRAY['{"price":18000}'], '2026-10-01', CURRENT_DATE + 1,
         'tonne', 'tonne', false),
        ('service', $7, 'refueling', 'supplier', $2, $3, $8,
-        ARRAY['{"price":1500}'], '2026-10-01', '2026-10-31',
+        ARRAY['{"price":1500}'], '2026-10-01', CURRENT_DATE + 1,
         'tonne', 'tonne', false),
        ('service', $5, 'refueling', 'buyer', $2, $3, $8,
-        ARRAY['{"price":2500}'], '2026-10-01', '2026-10-31',
+        ARRAY['{"price":2500}'], '2026-10-01', CURRENT_DATE + 1,
         'tonne', 'tonne', false)`,
     [
       supplier.rows[0].id,
@@ -574,10 +574,12 @@ async function seedUiFixtures() {
         volume_unit, price_unit, contract_limit_enabled)
      VALUES
        ('kerosene', $1, 'wholesale', 'supplier', $2, $3, $4,
-        ARRAY['{"price":30000}', '{"price":31000}'], '2026-10-01', '2026-10-31',
+        ARRAY['{"price":30000}', '{"price":31000}'],
+        CURRENT_DATE - 1, CURRENT_DATE + 1,
         'tonne', 'tonne', false),
        ('kerosene', $5, 'wholesale', 'buyer', $6, $7, $4,
-        ARRAY['{"price":35000}', '{"price":36000}'], '2026-10-01', '2026-10-31',
+        ARRAY['{"price":35000}', '{"price":36000}'],
+        CURRENT_DATE - 1, CURRENT_DATE + 1,
         'tonne', 'tonne', false)`,
     [
       mixedSupplier.rows[0].id,
@@ -596,7 +598,7 @@ async function seedUiFixtures() {
         volume_unit, price_unit, contract_limit_enabled)
      SELECT 'kerosene', s.id, 'abroad', 'supplier', b.name, b.id, n.id,
              ARRAY['{"price":42000}', '{"price":43000}'],
-             '2026-10-01', '2026-10-31',
+             CURRENT_DATE - 1, CURRENT_DATE + 1,
             'tonne', 'tonne', false
      FROM suppliers s, bases b, nomenclature n
      WHERE s.name = $1 AND b.name = $2 AND n.id = $3`,
@@ -613,7 +615,7 @@ async function seedUiFixtures() {
         volume_unit, price_unit, contract_limit_enabled)
      SELECT 'kerosene', c.id, 'abroad', 'buyer', b.name, b.id, n.id,
              ARRAY['{"price":44000}', '{"price":45000}'],
-             '2026-10-01', '2026-10-31',
+             CURRENT_DATE - 1, CURRENT_DATE + 1,
             'tonne', 'tonne', false
      FROM customers c, bases b, nomenclature n
      WHERE c.name = $1 AND b.name = $2 AND n.id = $3`,
@@ -631,7 +633,7 @@ async function seedUiFixtures() {
      SELECT 'kerosene', c.id, 'transportation', 'buyer', delivery.name,
             delivery.id, loading.id, n.id,
              ARRAY['{"price":46000}', '{"price":47000}'],
-             '2026-10-01', '2026-10-31',
+             CURRENT_DATE - 1, CURRENT_DATE + 1,
             'tonne', 'tonne', false
      FROM customers c, bases delivery, bases loading, nomenclature n
      WHERE c.name = $1 AND delivery.name = $2 AND loading.name = $3
@@ -1843,6 +1845,35 @@ test("authenticated browser can load the core business pages", async () => {
   assert.ok(baseUrl, "E2E_BASE_URL is required");
   assert.ok(process.env.E2E_ADMIN_EMAIL, "E2E_ADMIN_EMAIL is required");
   assert.ok(process.env.E2E_ADMIN_PASSWORD, "E2E_ADMIN_PASSWORD is required");
+
+  const credentials = {
+    email: process.env.E2E_ADMIN_EMAIL,
+    password: process.env.E2E_ADMIN_PASSWORD,
+  };
+  const login = await fetch(new URL("/api/auth/login", baseUrl), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(credentials),
+  });
+  if (login.status === 401) {
+    const registration = await fetch(new URL("/api/auth/register", baseUrl), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...credentials,
+        confirmPassword: credentials.password,
+        firstName: "Core UI",
+        lastName: "Test",
+      }),
+    });
+    assert.equal(
+      registration.status,
+      201,
+      `Could not create the isolated UI test account: ${await registration.text()}`,
+    );
+  } else {
+    assert.equal(login.status, 200, "Could not log in to the isolated UI test account");
+  }
 
   await seedUiFixtures();
   const { target, logs } = await launchChromium();
@@ -3322,7 +3353,7 @@ test("authenticated browser can load the core business pages", async () => {
        FROM prices
        WHERE product_type = 'kerosene'
          AND counterparty_type = 'wholesale'
-         AND date_from = '2026-10-01'
+         AND date_from = CURRENT_DATE - 1
          AND (
            (counterparty_role = 'supplier'
              AND basis_id = $1
