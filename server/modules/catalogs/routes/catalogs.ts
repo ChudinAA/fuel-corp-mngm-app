@@ -104,6 +104,7 @@ export function registerCatalogRoutes(app: Express) {
         if (!parent || parent.parentContractId || !(await contractPartiesMatch(parent, data))) {
           return res.status(400).json({ message: "Приложение должно быть связано с основным договором того же контрагента" });
         }
+        data.parent1cId = parent.id1c;
       }
       res.status(201).json(await storage.catalogs.createContract(data));
     } catch (error: any) {
@@ -120,6 +121,11 @@ export function registerCatalogRoutes(app: Express) {
       const data = counterpartyContractBaseSchema.partial().parse({ ...req.body, updatedById: req.session.userId });
       const current = await storage.catalogs.getContract(req.params.id);
       if (!current) return res.status(404).json({ message: "Договор не найден" });
+      if (current.parentContractId &&
+          Object.prototype.hasOwnProperty.call(req.body ?? {}, "parentContractId") &&
+          !req.body.parentContractId) {
+        return res.status(400).json({ message: "Нельзя отвязать приложение от основного договора" });
+      }
       const effective = { ...current, ...data };
       insertCounterpartyContractSchema.parse(effective);
       if (effective.parentContractId) {
@@ -127,6 +133,9 @@ export function registerCatalogRoutes(app: Express) {
         if (!parent || parent.id === req.params.id || parent.parentContractId || !(await contractPartiesMatch(parent, effective))) {
           return res.status(400).json({ message: "Приложение должно быть связано с основным договором того же контрагента" });
         }
+        data.parent1cId = parent.id1c;
+      } else if (Object.prototype.hasOwnProperty.call(data, "parentContractId")) {
+        data.parent1cId = null;
       }
       const item = await storage.catalogs.updateContract(req.params.id, data);
       if (!item) return res.status(404).json({ message: "Договор не найден" });

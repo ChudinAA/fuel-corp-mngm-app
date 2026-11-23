@@ -98,7 +98,7 @@ export const openApiSpec = {
   openapi: "3.0.3",
   info: {
     title: "Авиасервис - API интеграции с 1С",
-    version: "1.2.0",
+    version: "1.3.0",
     description: [
       "API предназначен для серверного обмена данными между 1С и приложением.",
       "Все `/v1` методы требуют `Authorization: Bearer <key>`.",
@@ -114,6 +114,7 @@ export const openApiSpec = {
     { name: "Номенклатура" },
     { name: "Валюты и курсы" },
     { name: "Базисы и Цены" },
+    { name: "Склады и СЗ" },
   ],
   components: {
     securitySchemes: {
@@ -140,7 +141,7 @@ export const openApiSpec = {
       IntegrationEntityType: {
         type: "string",
         description: "Тип сущности в результате обработки пакета.",
-        enum: ["supplier", "customer", "carrier", "counterparty_contracts", "nomenclature_types", "units_of_measure", "nomenclature", "currencies", "exchange_rates"],
+        enum: ["supplier", "customer", "carrier", "counterparty_contracts", "nomenclature_types", "units_of_measure", "nomenclature", "currencies", "exchange_rates", "warehouses", "equipment"],
       },
       CounterpartySyncItem: {
         type: "object",
@@ -224,6 +225,22 @@ export const openApiSpec = {
           status: schemaRef("Status"),
         },
       },
+      WarehouseSyncItem: {
+        type: "object",
+        required: ["id_1c", "warehouse_type", "name"],
+        properties: {
+          id_1c: schemaRef("Id1c"),
+          warehouse_type: {
+            type: "string",
+            enum: ["supplier_warehouse", "custodian_warehouse", "stationary_warehouse", "mobile_tank"],
+          },
+          name: { type: "string", maxLength: 255 },
+          counterparty_id_1c: nullableUuid,
+          responsible_person_name: { type: "string", nullable: true, maxLength: 255 },
+          responsible_person_position: { type: "string", nullable: true, maxLength: 255 },
+          status: schemaRef("Status"),
+        },
+      },
     },
   },
   paths: {
@@ -266,6 +283,20 @@ export const openApiSpec = {
         },
       },
     },
+    "/warehouses": {
+      get: {
+        tags: ["Склады и СЗ"],
+        summary: "Получить склады со связанными базисами",
+        description: "Возвращает не удалённые склады, включая локальный ID приложения, Id_1c (если он привязан), тип, ответственного и связанные базисы.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          "200": { description: "Склады и базисы получены" },
+          "401": errorResponse("Неверный API-ключ"),
+          "405": errorResponse("Метод не поддерживается для этого эндпоинта"),
+        },
+      },
+    },
+    "/warehouses/sync": syncOperation("Синхронизировать склады и СЗ", "Склады и СЗ", "WarehouseSyncItem"),
     "/prices": pagedReadOperation(
       "Получить цены приложения",
       "Базисы и Цены",

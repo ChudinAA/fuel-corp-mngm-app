@@ -20,8 +20,10 @@ import {
   nomenclatureSyncBatchSchema,
   nomenclatureTypeSyncBatchSchema,
   unitSyncBatchSchema,
+  warehouseSyncBatchSchema,
 } from "../catalog-sync-contract";
 import { syncCatalogBatch } from "../catalog-sync";
+import { syncWarehouseBatch } from "../warehouse-sync";
 import { describeIntegrationError, describeSyncResult } from "../response-descriptions";
 import { openApiSpec } from "../openapi";
 import swaggerUi from "swagger-ui-express";
@@ -42,6 +44,7 @@ import {
   prices,
   suppliers,
   unitsOfMeasure,
+  warehouses,
 } from "@shared/schema";
 import { SSEService } from "../../../services/sse-service";
 
@@ -585,6 +588,7 @@ export function registerIntegrationRoutes(app: Express) {
     const rows = await db.select().from(counterpartyContracts)
       .where(isNull(counterpartyContracts.deletedAt));
     req.integrationItemCount = rows.length;
+    const id1cByLocalId = new Map(rows.map((row) => [row.id, row.id1c]));
     res.json({
       count: rows.length,
       items: rows.map((row) => ({
@@ -594,7 +598,8 @@ export function registerIntegrationRoutes(app: Express) {
         contract_date: row.contractDate,
         counterparty_type: row.counterpartyType,
         counterparty_id_1c: row.counterparty1cId,
-        parent_contract_id_1c: row.parent1cId,
+        parent_contract_id_1c: row.parent1cId ??
+          (row.parentContractId ? id1cByLocalId.get(row.parentContractId) ?? null : null),
         status: row.integrationStatus,
         updated_at: row.updatedAt ?? row.createdAt,
       })),
@@ -714,6 +719,44 @@ export function registerIntegrationRoutes(app: Express) {
     })) });
   }));
 
+  app.get(`${apiPrefix}/warehouses`, authenticateIntegration, asyncRoute(async (req, res) => {
+    const rows = await db.query.warehouses.findMany({
+      where: isNull(warehouses.deletedAt),
+      orderBy: (table, { asc }) => [asc(table.name)],
+      with: {
+        warehouseBases: {
+          with: {
+            base: true,
+          },
+        },
+      },
+    });
+    req.integrationItemCount = rows.length;
+    res.json({
+      count: rows.length,
+      items: rows.map((row) => ({
+        id: row.id,
+        id_1c: row.id1c,
+        name: row.name,
+        warehouse_type: row.warehouseType,
+        responsible_person_name: row.responsiblePersonName,
+        responsible_person_position: row.responsiblePersonPosition,
+        is_active: row.isActive,
+        status: row.integrationStatus,
+        bases: row.warehouseBases
+          .filter((link) => !link.base.deletedAt)
+          .map(({ base }) => ({
+            id: base.id,
+            name: base.name,
+            base_type: base.baseType,
+            location: base.location,
+            iata_code: base.iataCode,
+          })),
+        updated_at: row.updatedAt ?? row.createdAt,
+      })),
+    });
+  }));
+
   app.get(`${apiPrefix}/prices`, authenticateIntegration, asyncRoute(async (req, res) => {
     const limitRaw = req.query.limit === undefined ? "100" : String(req.query.limit);
     const offsetRaw = req.query.offset === undefined ? "0" : String(req.query.offset);
@@ -800,6 +843,34 @@ export function registerIntegrationRoutes(app: Express) {
       return acc;
     }, {});
     res.json({ request_id: req.integrationRequestId, count: results.length, counts, results });
+  }));
+
+  app.post(`${apiPrefix}/warehouses/sync`, authenticateIntegration, asyncRoute(async (req, res) => {
+    req.integrationItemCount = Array.isArray(req.body?.items) ? req.body.items.length : null;
+    const parsed = warehouseSyncBatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        code: "invalid_payload",
+        message: parsed.error.issues[0]?.message ?? "Некорректный пакет данных",
+        description: describeIntegrationError("invalid_payload"),
+      });
+    }
+
+    req.integrationItemCount = parsed.data.items.length;
+    const response = await syncWarehouseBatch(parsed.data.items, req.integrationRequestId!);
+    if (response.results.some((item) => ["created", "updated", "deleted"].includes(item.outcome))) {
+      if (response.results.some((item) => item.type === "warehouses")) {
+        SSEService.notifyEntityChanged("warehouses-crud");
+        SSEService.notifyEntityChanged("directories");
+      }
+      if (response.results.some((item) => item.type === "equipment")) {
+        SSEService.notifyEntityChanged("warehouses-equipment-crud");
+      }
+    }
+    res.json({
+      ...response,
+      results: response.results.map((result) => describeSyncResult(result)),
+    });
   }));
 
   const catalogSyncEndpoints = [

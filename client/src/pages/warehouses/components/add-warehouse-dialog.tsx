@@ -16,7 +16,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useErrorModal } from "@/hooks/use-error-modal";
 import { useMinimizableDialog } from "@/hooks/use-minimizable-dialog";
 import type { Base, Supplier } from "@shared/schema";
-import { EQUIPMENT_TYPE } from "@shared/constants";
+import { EQUIPMENT_TYPE, WAREHOUSE_1C_TYPE, WAREHOUSE_1C_TYPE_LABEL } from "@shared/constants";
 import { newWarehouseFormSchema } from "../schemas";
 import type {
   NewWarehouseFormValues,
@@ -52,7 +52,7 @@ export function AddWarehouseDialog({
   onOpenChange: externalOnOpenChange 
 }: AddWarehouseDialogProps) {
 
-  const { hasPermission } = useAuth();
+  const { hasPermission, isAdmin } = useAuth();
   const { toast } = useToast();
   const { showError, ErrorModalComponent } = useErrorModal();
   const [internalOpen, setInternalOpen] = useState(false);
@@ -84,6 +84,10 @@ export function AddWarehouseDialog({
     resolver: zodResolver(newWarehouseFormSchema),
     defaultValues: {
       name: "",
+      id1c: "",
+      warehouseType: "",
+      responsiblePersonName: "",
+      responsiblePersonPosition: "",
       bases: [{ baseId: "" }],
       storageCost: "",
       supplierLinkMode: "none",
@@ -122,6 +126,10 @@ export function AddWarehouseDialog({
       const existingSupplierId = warehouseToEdit.supplierId;
       form.reset({
         name: warehouseToEdit.name,
+        id1c: warehouseToEdit.id1c || "",
+        warehouseType: warehouseToEdit.warehouseType || "",
+        responsiblePersonName: warehouseToEdit.responsiblePersonName || "",
+        responsiblePersonPosition: warehouseToEdit.responsiblePersonPosition || "",
         bases: basesList,
         storageCost: warehouseToEdit.storageCost || "",
         supplierLinkMode: existingSupplierId ? "existing" : "none",
@@ -140,6 +148,10 @@ export function AddWarehouseDialog({
     } else {
       form.reset({
         name: "",
+        id1c: "",
+        warehouseType: "",
+        responsiblePersonName: "",
+        responsiblePersonPosition: "",
         bases: [{ baseId: "" }],
         storageCost: "",
         supplierLinkMode: "none",
@@ -198,6 +210,14 @@ export function AddWarehouseDialog({
 
       const payload = {
         name: data.name,
+        warehouseType: data.warehouseType || null,
+        responsiblePersonName: data.warehouseType === WAREHOUSE_1C_TYPE.STATIONARY
+          ? data.responsiblePersonName?.trim() || null
+          : null,
+        responsiblePersonPosition: data.warehouseType === WAREHOUSE_1C_TYPE.STATIONARY
+          ? data.responsiblePersonPosition?.trim() || null
+          : null,
+        ...(isAdmin ? { id1c: data.id1c?.trim() || null } : {}),
         bases: data.bases,
         baseIds: data.bases.map(b => b.baseId),
         ...(data.storageCost && { storageCost: data.storageCost }),
@@ -265,6 +285,7 @@ export function AddWarehouseDialog({
                     <Input 
                       placeholder="Название склада" 
                       data-testid="input-warehouse-name" 
+                      disabled={!!warehouseToEdit?.id1c && !isAdmin}
                       {...field} 
                     />
                   </FormControl>
@@ -272,6 +293,105 @@ export function AddWarehouseDialog({
                 </FormItem>
               )}
             />
+            <FormField
+              control={form.control}
+              name="warehouseType"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Тип склада</FormLabel>
+                  <Select
+                    value={field.value || "none"}
+                    onValueChange={(value) => {
+                      const nextValue = value === "none" ? "" : value;
+                      field.onChange(nextValue);
+                      if (nextValue !== WAREHOUSE_1C_TYPE.STATIONARY) {
+                        form.setValue("responsiblePersonName", "");
+                        form.setValue("responsiblePersonPosition", "");
+                      }
+                    }}
+                    disabled={!!warehouseToEdit?.id1c && !isAdmin}
+                  >
+                    <FormControl>
+                      <SelectTrigger data-testid="select-warehouse-1c-type">
+                        <SelectValue placeholder="Не указан" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="none">Не указан</SelectItem>
+                      {Object.entries(WAREHOUSE_1C_TYPE_LABEL)
+                        .filter(([value]) => value !== WAREHOUSE_1C_TYPE.MOBILE_TANK)
+                        .map(([value, label]) => (
+                          <SelectItem key={value} value={value}>{label}</SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            {form.watch("warehouseType") === WAREHOUSE_1C_TYPE.STATIONARY && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <FormField
+                  control={form.control}
+                  name="responsiblePersonName"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>ФИО материально-ответственного лица</FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder="ФИО"
+                          disabled={!!warehouseToEdit?.id1c && !isAdmin}
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="responsiblePersonPosition"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Должность</FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder="Должность"
+                          disabled={!!warehouseToEdit?.id1c && !isAdmin}
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+            )}
+            {isAdmin && (
+              <FormField
+                control={form.control}
+                name="id1c"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>ID 1С</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder="UUID объекта в 1С"
+                        data-testid="input-warehouse-id-1c"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
+            {warehouseToEdit?.supplier1cConflictId && (
+              <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300">
+                В 1С указан другой связанный контрагент. Текущая привязка сохранена. ID контрагента 1С:{" "}
+                <code className="select-all">{warehouseToEdit.supplier1cConflictId}</code>
+              </p>
+            )}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <FormLabel>Базисы поставки</FormLabel>

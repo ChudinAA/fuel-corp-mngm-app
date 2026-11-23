@@ -14,6 +14,8 @@ const baseUrl = process.env.E2E_BASE_URL;
 const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
 const id1c = randomUUID();
 const contractId1c = randomUUID();
+const warehouseId1c = randomUUID();
+const equipmentId1c = randomUUID();
 const types = [
   { type: "supplier", table: "suppliers", inn: `1C-UI-${suffix}-S`, incomingName: `Входящий поставщик ${suffix}` },
   { type: "customer", table: "customers", inn: `1C-UI-${suffix}-C`, incomingName: `Входящий покупатель ${suffix}` },
@@ -31,6 +33,8 @@ after(async () => {
   try {
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [contractId1c]);
     await pool.query("DELETE FROM counterparty_contracts WHERE contract_number = $1", [`UI-LOCAL-${suffix}`]);
+  await pool.query("DELETE FROM warehouses WHERE id_1c = $1::uuid", [warehouseId1c]);
+  await pool.query("DELETE FROM equipments WHERE id_1c = $1::uuid", [equipmentId1c]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = $1", [id1c]);
     for (const { table, inn } of types) {
       await pool.query(`DELETE FROM ${table} WHERE inn = $1`, [inn]);
@@ -434,6 +438,54 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.dataset.testid)`,
     );
     assert.deepEqual(searchedRows, [`contract-row-${sharedContractId}`], "search by any local group name finds the single shared contract row");
+
+    const linkedWarehouseName = `UI warehouse ${suffix}`;
+    const linkedEquipmentName = `UI mobile tank ${suffix}`;
+    const warehouseCreate = await cdp.evaluate(`fetch("/api/warehouses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: ${JSON.stringify(JSON.stringify({
+        name: linkedWarehouseName,
+        id1c: warehouseId1c,
+        warehouseType: "stationary_warehouse",
+        responsiblePersonName: "UI Test",
+        responsiblePersonPosition: "Operator",
+        bases: [],
+      }))},
+    }).then(async (response) => ({ status: response.status, data: await response.json() }))`);
+    assert.equal(warehouseCreate.status, 201, JSON.stringify(warehouseCreate.data));
+    const equipmentCreate = await cdp.evaluate(`fetch("/api/warehouses-equipment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: ${JSON.stringify(JSON.stringify({ name: linkedEquipmentName, id1c: equipmentId1c }))},
+    }).then(async (response) => ({ status: response.status, data: await response.json() }))`);
+    assert.equal(equipmentCreate.status, 201, JSON.stringify(equipmentCreate.data));
+
+    await cdp.evaluate(`(() => {
+      window.history.pushState({}, "", "/warehouses");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    })()`);
+    await waitFor(
+      cdp,
+      `document.body.innerText.includes(${JSON.stringify(linkedWarehouseName)}) &&
+       document.body.innerText.includes("Стационарный склад")`,
+      "synced warehouse card with its type",
+    );
+    const warehouseBadgeLabel = await cdp.evaluate(
+      `document.querySelector('[aria-label=${JSON.stringify(`Синхронизировано с 1С. ID: ${warehouseId1c}`)}]')?.getAttribute("aria-label")`,
+    );
+    assert.equal(warehouseBadgeLabel, `Синхронизировано с 1С. ID: ${warehouseId1c}`);
+
+    await cdp.evaluate(`(() => {
+      window.history.pushState({}, "", "/lik/equipment");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    })()`);
+    await waitFor(
+      cdp,
+      `document.body.innerText.includes(${JSON.stringify(linkedEquipmentName)}) &&
+       Boolean(document.querySelector('[aria-label=${JSON.stringify(`Синхронизировано с 1С. ID: ${equipmentId1c}`)}]'))`,
+      "synced refueling equipment card with its 1C ID",
+    );
     assert.deepEqual(failures, []);
   } finally {
     stopListening();

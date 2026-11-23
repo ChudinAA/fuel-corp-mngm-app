@@ -7,6 +7,7 @@ import {
   uuid,
   index,
   integer,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -17,6 +18,8 @@ export const equipments = pgTable(
   "equipments",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+    id1c: uuid("id_1c"),
+    integrationStatus: text("integration_status"),
     name: text("name").notNull(),
     currentBalanceTonnes: decimal("current_balance_tonnes", {
       precision: 18,
@@ -44,6 +47,9 @@ export const equipments = pgTable(
   },
   (table) => ({
     nameIdx: index("equipments_name_idx").on(table.name),
+    id1cUnique: uniqueIndex("equipments_id_1c_unique")
+      .on(table.id1c)
+      .where(sql`${table.id1c} IS NOT NULL`),
   }),
 );
 
@@ -221,6 +227,9 @@ export const insertEquipmentSchema = createInsertSchema(equipments).omit({
   id: true,
   createdAt: true,
   updatedAt: true,
+  integrationStatus: true,
+  deletedAt: true,
+  deletedById: true,
 }).strict();
 export const insertEquipmentTransactionSchema = createInsertSchema(
   equipmentTransactions,

@@ -12,6 +12,7 @@ import {
   serial,
   uuid,
   index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -28,8 +29,14 @@ export const warehouses = pgTable(
   "warehouses",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+    id1c: uuid("id_1c"),
+    integrationStatus: text("integration_status"),
     name: text("name").notNull(),
     supplierId: uuid("supplier_id"), // Link to auto-created supplier
+    warehouseType: text("warehouse_type"),
+    responsiblePersonName: text("responsible_person_name"),
+    responsiblePersonPosition: text("responsible_person_position"),
+    supplier1cConflictId: uuid("supplier_1c_conflict_id"),
     currentBalanceTonnes: decimal("current_balance_tonnes", {
       precision: 18,
       scale: 5,
@@ -69,6 +76,9 @@ export const warehouses = pgTable(
     nameIdx: index("warehouses_name_idx").on(table.name),
     isActiveIdx: index("warehouses_is_active_idx").on(table.isActive),
     supplierIdx: index("warehouses_supplier_idx").on(table.supplierId),
+    id1cUnique: uniqueIndex("warehouses_id_1c_unique")
+      .on(table.id1c)
+      .where(sql`${table.id1c} IS NOT NULL`),
   }),
 );
 
@@ -262,6 +272,15 @@ export type InsertUserWarehouseAccess = z.infer<typeof insertUserWarehouseAccess
 
 export const insertWarehouseSchema = z.object({
   name: z.string().min(1),
+  id1c: z.string().uuid().nullable().optional(),
+  warehouseType: z.enum([
+    "supplier_warehouse",
+    "custodian_warehouse",
+    "stationary_warehouse",
+  ]).nullable().optional(),
+  responsiblePersonName: z.string().nullable().optional(),
+  responsiblePersonPosition: z.string().nullable().optional(),
+  supplier1cConflictId: z.string().uuid().nullable().optional(),
   supplierId: z.string().uuid().optional().nullable(),
   currentBalanceTonnes: z.string().optional(),
   averageCostPerTonne: z.string().optional().nullable(),

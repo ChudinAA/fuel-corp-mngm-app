@@ -85,6 +85,20 @@ export const EQUIPMENT_TYPE = {
   LIK: "lik",
 } as const;
 
+export const WAREHOUSE_1C_TYPE = {
+  SUPPLIER: "supplier_warehouse",
+  CUSTODIAN: "custodian_warehouse",
+  STATIONARY: "stationary_warehouse",
+  MOBILE_TANK: "mobile_tank",
+} as const;
+
+export const WAREHOUSE_1C_TYPE_LABEL: Record<string, string> = {
+  [WAREHOUSE_1C_TYPE.SUPPLIER]: "Склад поставщика",
+  [WAREHOUSE_1C_TYPE.CUSTODIAN]: "Склад хранителя",
+  [WAREHOUSE_1C_TYPE.STATIONARY]: "Стационарный склад",
+  [WAREHOUSE_1C_TYPE.MOBILE_TANK]: "Передвижная емкость",
+};
+
 // Customer modules
 export const CUSTOMER_MODULE = {
   WHOLESALE: "wholesale",

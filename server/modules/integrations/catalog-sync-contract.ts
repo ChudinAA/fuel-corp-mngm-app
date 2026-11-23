@@ -8,6 +8,12 @@ const positiveDecimal = z.union([
   z.number().finite().positive().transform(String),
   z.string().trim().refine((value) => Number.isFinite(Number(value)) && Number(value) > 0, "Значение должно быть положительным числом"),
 ]);
+const warehouse1cType = z.enum([
+  "supplier_warehouse",
+  "custodian_warehouse",
+  "stationary_warehouse",
+  "mobile_tank",
+]);
 
 export const contractSyncItemSchema = z.object({
   id_1c: externalId,
@@ -66,6 +72,17 @@ export const exchangeRateSyncItemSchema = z.object({
   status,
 }).strict();
 export const exchangeRateSyncBatchSchema = batch(exchangeRateSyncItemSchema);
+
+export const warehouseSyncItemSchema = z.object({
+  id_1c: externalId,
+  warehouse_type: warehouse1cType,
+  name: z.string().trim().min(1).max(255),
+  counterparty_id_1c: externalId.nullable().optional(),
+  responsible_person_name: z.string().trim().max(255).nullable().optional(),
+  responsible_person_position: z.string().trim().max(255).nullable().optional(),
+  status,
+}).strict();
+export const warehouseSyncBatchSchema = batch(warehouseSyncItemSchema);
 
 export function getCatalogStatusKind(value: string | null | undefined) {
   if (value == null || value === "") return "unchanged" as const;

@@ -10,6 +10,7 @@ import { auditLog, auditView } from "../../audit/middleware/audit-middleware";
 import { ENTITY_TYPES, AUDIT_OPERATIONS } from "../../audit/entities/audit";
 import { SSEService } from "../../../services/sse-service";
 import { EquipmentRecalculationQueueService } from "../services/equipment-recalculation-queue-service";
+import { protectEquipmentIntegrationFields } from "../../integrations/linked-record-guards";
 
 export function registerEquipmentRoutes(app: Router) {
   const router = Router();
@@ -80,6 +81,7 @@ export function registerEquipmentRoutes(app: Router) {
     "/",
     requireAuth,
     requirePermission("equipment", "create"),
+    protectEquipmentIntegrationFields,
     auditLog({
       entityType: ENTITY_TYPES.EQUIPMENT,
       operation: AUDIT_OPERATIONS.CREATE,
@@ -108,6 +110,7 @@ export function registerEquipmentRoutes(app: Router) {
     "/:id",
     requireAuth,
     requirePermission("equipment", "edit"),
+    protectEquipmentIntegrationFields,
     auditLog({
       entityType: ENTITY_TYPES.EQUIPMENT,
       operation: AUDIT_OPERATIONS.UPDATE,
@@ -133,6 +136,7 @@ export function registerEquipmentRoutes(app: Router) {
     "/:id",
     requireAuth,
     requirePermission("equipment", "delete"),
+    protectEquipmentIntegrationFields,
     auditLog({
       entityType: ENTITY_TYPES.EQUIPMENT,
       operation: AUDIT_OPERATIONS.DELETE,

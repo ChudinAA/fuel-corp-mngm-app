@@ -15,9 +15,11 @@ import { useMinimizableDialog } from "@/hooks/use-minimizable-dialog";
 import type { Equipment } from "@shared/schema";
 import type { WarehouseWithTonnes } from "../../warehouses/types";
 import { z } from "zod";
+import { useAuth } from "@/hooks/use-auth";
 
 const formSchema = z.object({
   name: z.string().min(1, "Название обязательно"),
+  id1c: z.union([z.string().uuid("Укажите корректный UUID"), z.literal("")]).optional(),
   // warehouseId: z.string().uuid("Выберите материнский склад"),
 });
 
@@ -38,12 +40,14 @@ export function AddEquipmentDialog({
 }: AddEquipmentDialogProps) {
   const { toast } = useToast();
   const { showError, ErrorModalComponent } = useErrorModal();
+  const { isAdmin } = useAuth();
   const isEditing = !!equipmentToEdit;
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       name: "",
+      id1c: "",
       // warehouseId: undefined,
     },
   });
@@ -52,11 +56,13 @@ export function AddEquipmentDialog({
     if (equipmentToEdit) {
       form.reset({
         name: equipmentToEdit.name,
+        id1c: equipmentToEdit.id1c || "",
         // warehouseId: undefined,
       });
     } else {
       form.reset({
         name: "",
+        id1c: "",
         // warehouseId: undefined,
       });
     }
@@ -69,7 +75,11 @@ export function AddEquipmentDialog({
         ? `/api/warehouses-equipment/${equipmentToEdit?.id}` 
         : "/api/warehouses-equipment";
       
-      const res = await apiRequest(method, url, data);
+      const payload = {
+        name: data.name,
+        ...(isAdmin ? { id1c: data.id1c?.trim() || null } : {}),
+      };
+      const res = await apiRequest(method, url, payload);
       return res.json();
     },
     onSuccess: () => {
@@ -113,12 +123,35 @@ export function AddEquipmentDialog({
                 <FormItem>
                   <FormLabel>Название / Номер СЗ</FormLabel>
                   <FormControl>
-                    <Input placeholder="Например, СЗ-01" {...field} />
+                    <Input
+                      placeholder="Например, СЗ-01"
+                      disabled={!!equipmentToEdit?.id1c && !isAdmin}
+                      {...field}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
               )}
             />
+            {isAdmin && (
+              <FormField
+                control={form.control}
+                name="id1c"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>ID 1С</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder="UUID объекта в 1С"
+                        data-testid="input-equipment-id-1c"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
 
             {/* <FormField
               control={form.control}

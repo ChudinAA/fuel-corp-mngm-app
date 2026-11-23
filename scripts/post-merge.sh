@@ -9,6 +9,9 @@ npm install --legacy-peer-deps
 echo "Applying guarded 1C catalog migration..."
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0111_1c_catalog_integration.sql
 
+echo "Applying 1C warehouse and equipment migration..."
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0118_1c_warehouses_equipment.sql
+
 echo "Applying DB schema changes..."
 # --force skips interactive confirmation prompts (stdin is closed in post-merge context).
 # Drizzle push is additive-safe: uses IF NOT EXISTS for new columns/tables.

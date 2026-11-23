@@ -38,6 +38,7 @@ import {
   Pin,
   ClipboardList,
   Gauge,
+  AlertTriangle,
 } from "lucide-react";
 import {
   EntityActionsMenu,
@@ -59,6 +60,8 @@ import { useAuth } from "@/hooks/use-auth";
 import { ProductTypeBadge } from "@/components/product-type-badge";
 import { InventoryDialog } from "./inventory-dialog";
 import { SetLimitDialog } from "./set-limit-dialog";
+import { Integration1CSourceBadge } from "@/components/integration-1c/source-badge";
+import { WAREHOUSE_1C_TYPE_LABEL } from "@shared/constants";
 
 interface WarehouseCardProps {
   warehouse: WarehouseWithTonnes;
@@ -112,7 +115,7 @@ export function WarehouseCard({
   const pvkjBalanceTonnes = Number(warehouse.pvkjBalanceTonnes ?? 0);
   const pvkjCostPerTonne = Number(warehouse.pvkjAverageCostPerTonne ?? 0);
   const isInactive = !warehouse.isActive;
-  const { hasPermission } = useAuth();
+  const { hasPermission, isAdmin } = useAuth();
 
   const storageCostValue = warehouse.storageCost
     ? parseFloat(warehouse.storageCost)
@@ -219,6 +222,30 @@ export function WarehouseCard({
                 <WarehouseIcon className="h-4 w-4 text-sky-400 shrink-0" />
                 {isBase && <Plane className="h-4 w-4 text-green-400 shrink-0" />}
                 <span className="truncate">{warehouse.name}</span>
+                {warehouse.warehouseType && (
+                  <Badge variant="secondary" className="text-[10px]">
+                    {WAREHOUSE_1C_TYPE_LABEL[warehouse.warehouseType] ?? warehouse.warehouseType}
+                  </Badge>
+                )}
+                <Integration1CSourceBadge id1c={warehouse.id1c} />
+                {warehouse.supplier1cConflictId && (
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="inline-flex">
+                          <Badge variant="destructive" className="gap-1 text-[10px]">
+                            <AlertTriangle className="h-3 w-3" />
+                            Проверьте связь 1С
+                          </Badge>
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="select-text pointer-events-auto">
+                        <p>В 1С указан другой контрагент. Текущая связь не изменена.</p>
+                        <code className="mt-1 block select-all">{warehouse.supplier1cConflictId}</code>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )}
                 {warehouse.isRecalculating && (
                   <Badge
                     variant="outline"
@@ -383,7 +410,7 @@ export function WarehouseCard({
                       permission: { module: "warehouses", action: "delete" },
                       separatorAfter: true,
                     },
-                  ]}
+                  ].filter((action) => action.id !== "delete" || !warehouse.id1c || isAdmin)}
                   audit={{
                     entityType: "warehouses",
                     entityId: warehouse.id,

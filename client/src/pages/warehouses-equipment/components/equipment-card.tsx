@@ -17,6 +17,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { ProductTypeBadge } from "@/components/product-type-badge";
 import { PRODUCT_TYPE } from "@shared/constants";
+import { Integration1CSourceBadge } from "@/components/integration-1c/source-badge";
 
 interface EquipmentCardProps {
   equipment: EquipmentApi;
@@ -41,7 +42,7 @@ export function EquipmentCard({
   const pvkjBalanceTonnes = Number(equipment.pvkjBalanceTonnes);
   const pvkjCostPerTonne = Number(equipment.pvkjAverageCostPerTonne ?? 0);
   const isInactive = equipment.isActive === "false";
-  const { hasPermission } = useAuth();
+  const { hasPermission, isAdmin } = useAuth();
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -85,6 +86,7 @@ export function EquipmentCard({
                 className={`h-4 w-4 ${isLinked ? "text-orange-400" : "text-sky-400"}`}
               />
               {equipment.name}
+              <Integration1CSourceBadge id1c={equipment.id1c} />
               {isInactive && <Badge variant="destructive">Неактивен</Badge>}
               {isLinked && (
                 <Badge variant="outline" className="text-[10px]">
@@ -112,7 +114,7 @@ export function EquipmentCard({
                     variant: "destructive" as const,
                     permission: { module: "refueling", action: "delete" },
                   },
-                ]}
+                ].filter((action) => action.id !== "delete" || !equipment.id1c || isAdmin)}
                 audit={{
                   entityType: "equipment",
                   entityId: equipment.id,

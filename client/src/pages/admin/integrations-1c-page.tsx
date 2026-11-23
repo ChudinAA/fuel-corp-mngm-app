@@ -45,6 +45,8 @@ const typeNames: Record<string, string> = {
   nomenclature: "Номенклатура",
   nomenclature_types: "Вид номенклатуры",
   units_of_measure: "Единица измерения",
+  warehouses: "Склад",
+  equipment: "Средство заправки",
 };
 
 const typePluralNames: Record<string, string> = {
@@ -57,6 +59,8 @@ const typePluralNames: Record<string, string> = {
   units_of_measure: "Единицы измерения",
   currencies: "Валюты",
   exchange_rates: "Курсы валют",
+  warehouses: "Склады",
+  equipment: "Средства заправки",
 };
 
 const outcomeNames: Record<string, string> = {

@@ -17,6 +17,7 @@ import { eq, sql } from "drizzle-orm";
 import { RecalculationQueueService } from "../services/recalculation-queue-service";
 import { format } from "date-fns";
 import { insertWarehouseSchema } from "../entities/warehouses";
+import { protectWarehouseIntegrationFields } from "../../integrations/linked-record-guards";
 
 export function registerWarehousesOperationsRoutes(app: Express) {
   app.get(
@@ -100,6 +101,7 @@ export function registerWarehousesOperationsRoutes(app: Express) {
     "/api/warehouses",
     requireAuth,
     requirePermission("warehouses", "create"),
+    protectWarehouseIntegrationFields,
     auditLog({
       entityType: ENTITY_TYPES.WAREHOUSE,
       operation: AUDIT_OPERATIONS.CREATE,
@@ -143,7 +145,10 @@ export function registerWarehousesOperationsRoutes(app: Express) {
           services,
           ...warehouseData
         } = req.body;
-        const parsedWarehouse = insertWarehouseSchema.safeParse(warehouseData);
+        const parsedWarehouse = insertWarehouseSchema.safeParse({
+          ...warehouseData,
+          createdById: req.session.userId,
+        });
         if (!parsedWarehouse.success) {
           return res.status(400).json(parsedWarehouse.error);
         }
@@ -252,6 +257,7 @@ export function registerWarehousesOperationsRoutes(app: Express) {
     "/api/warehouses/:id",
     requireAuth,
     requirePermission("warehouses", "edit"),
+    protectWarehouseIntegrationFields,
     auditLog({
       entityType: ENTITY_TYPES.WAREHOUSE,
       operation: AUDIT_OPERATIONS.UPDATE,
@@ -363,6 +369,7 @@ export function registerWarehousesOperationsRoutes(app: Express) {
             });
           }
           updateData.supplierId = null;
+          updateData.supplier1cConflictId = null;
         } else if (supplierLinkMode === "create" && newSupplierData) {
           // Unlink old supplier first
           const current = await storage.warehouses.getWarehouse(id);
@@ -384,11 +391,15 @@ export function registerWarehousesOperationsRoutes(app: Express) {
             createdById: req.session.userId,
           } as any);
           updateData.supplierId = supplier.id;
+          updateData.supplier1cConflictId = null;
         }
 
         const item = await storage.warehouses.updateWarehouse(id, updateData);
         if (!item) {
           return res.status(404).json({ message: "Склад не найден" });
+        }
+        if (supplierLinkMode === "link" && linkedSupplierId) {
+          await storage.warehouses.updateWarehouse(id, { supplier1cConflictId: null } as any);
         }
         SSEService.notifyEntityChanged("warehouses-crud", SSEService.extractClientId(req.headers["x-client-id"]));
         res.json(item);
@@ -403,6 +414,7 @@ export function registerWarehousesOperationsRoutes(app: Express) {
     "/api/warehouses/:id",
     requireAuth,
     requirePermission("warehouses", "delete"),
+    protectWarehouseIntegrationFields,
     auditLog({
       entityType: ENTITY_TYPES.WAREHOUSE,
       operation: AUDIT_OPERATIONS.DELETE,

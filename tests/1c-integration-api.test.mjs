@@ -29,6 +29,12 @@ const ids = {
   currencyNew: randomUUID(),
   existingRate: randomUUID(),
   newRate: randomUUID(),
+  supplierWarehouse: randomUUID(),
+  stationaryWarehouse: randomUUID(),
+  warehouseCounterparty: randomUUID(),
+  mobileTank: randomUUID(),
+  manualWarehouse: randomUUID(),
+  manualEquipment: randomUUID(),
 };
 const currencyCodes = {
   existing: `T${suffix}`,
@@ -48,6 +54,7 @@ const trackedRequestIds = new Set();
 const apiKeyIds = new Set();
 const paginationLogIds = [];
 let editorContractId;
+let editorAppendixId;
 let editorNomenclatureId;
 let adminCookie;
 let testEditorRoleId;
@@ -181,6 +188,20 @@ after(async () => {
     if (paginationLogIds.length) {
       await pool.query("DELETE FROM integration_request_logs WHERE id = ANY($1::int[])", [paginationLogIds]);
     }
+    const testWarehouseIds = [
+      ids.supplierWarehouse,
+      ids.stationaryWarehouse,
+      ids.manualWarehouse,
+    ];
+    await pool.query(
+      `UPDATE suppliers SET warehouse_id = NULL, is_warehouse = false
+       WHERE warehouse_id IN (SELECT id FROM warehouses WHERE id_1c = ANY($1::uuid[]))`,
+      [testWarehouseIds],
+    );
+    await pool.query("DELETE FROM warehouses WHERE id_1c = ANY($1::uuid[])", [testWarehouseIds]);
+    await pool.query("DELETE FROM suppliers WHERE id_1c = ANY($1::text[])", [[ids.warehouseCounterparty]]);
+    await pool.query("DELETE FROM equipments WHERE id_1c = ANY($1::uuid[])", [[ids.mobileTank, ids.manualEquipment]]);
+    if (editorAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [editorAppendixId]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = ANY($1::text[])", [[
       ids.supplier, ids.customer, ids.carrier, ids.matchedSupplier, ids.longInnSupplier, ids.unknownDeletion, ids.ambiguous,
       ids.contract, ids.sharedContract, ids.sharedAppendix, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.nomenclature,
@@ -675,6 +696,160 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     [`Local base ${suffix}`, `Local location ${suffix}`],
   );
   localBaseId = localBase.rows[0].id;
+
+  const syncedWarehouses = await fetchJson(`${apiRoot}/warehouses/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [
+      {
+        id_1c: ids.supplierWarehouse,
+        warehouse_type: "supplier_warehouse",
+        name: `1C supplier warehouse ${suffix}`,
+        counterparty_id_1c: ids.warehouseCounterparty,
+        status: "active",
+      },
+      {
+        id_1c: ids.stationaryWarehouse,
+        warehouse_type: "stationary_warehouse",
+        name: `1C stationary warehouse ${suffix}`,
+        responsible_person_name: "Иванов Иван Иванович",
+        responsible_person_position: "Заведующий складом",
+        status: "active",
+      },
+      {
+        id_1c: ids.mobileTank,
+        warehouse_type: "mobile_tank",
+        name: `1C mobile tank ${suffix}`,
+        status: "active",
+      },
+    ] },
+  });
+  assert.equal(syncedWarehouses.response.status, 200, JSON.stringify(syncedWarehouses.data));
+  assert.deepEqual(syncedWarehouses.data.results.map((item) => item.outcome), ["created", "created", "created"]);
+  assert.deepEqual(syncedWarehouses.data.results.map((item) => item.type), ["warehouses", "warehouses", "equipment"]);
+
+  const [supplierWarehouseRow, stationaryWarehouseRow, mobileTankRow, generatedSupplier] = await Promise.all([
+    pool.query("SELECT id, id_1c, warehouse_type, supplier_id, supplier_1c_conflict_id FROM warehouses WHERE id_1c = $1::uuid", [ids.supplierWarehouse]),
+    pool.query("SELECT warehouse_type, responsible_person_name, responsible_person_position FROM warehouses WHERE id_1c = $1::uuid", [ids.stationaryWarehouse]),
+    pool.query("SELECT id, name, id_1c FROM equipments WHERE id_1c = $1::uuid", [ids.mobileTank]),
+    pool.query("SELECT id, name, id_1c, warehouse_id FROM suppliers WHERE id_1c = $1", [ids.warehouseCounterparty]),
+  ]);
+  assert.equal(supplierWarehouseRow.rows[0].warehouse_type, "supplier_warehouse");
+  assert.ok(supplierWarehouseRow.rows[0].supplier_id);
+  assert.equal(generatedSupplier.rows[0].name, `1C supplier warehouse ${suffix}`);
+  assert.equal(generatedSupplier.rows[0].warehouse_id, supplierWarehouseRow.rows[0].id);
+  assert.equal(stationaryWarehouseRow.rows[0].responsible_person_name, "Иванов Иван Иванович");
+  assert.equal(stationaryWarehouseRow.rows[0].responsible_person_position, "Заведующий складом");
+  assert.equal(mobileTankRow.rows.length, 1, "mobile tank is stored as a refueling equipment record");
+
+  const repeatedWarehouseSync = await fetchJson(`${apiRoot}/warehouses/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.supplierWarehouse,
+      warehouse_type: "supplier_warehouse",
+      name: `1C supplier warehouse updated ${suffix}`,
+      counterparty_id_1c: ids.warehouseCounterparty,
+      status: "active",
+    }] },
+  });
+  assert.equal(repeatedWarehouseSync.data.results[0].outcome, "updated", "repeating Id_1c updates the existing warehouse");
+  assert.ok(repeatedWarehouseSync.data.results[0].entity_id);
+  assert.equal(Object.hasOwn(repeatedWarehouseSync.data.results[0], "entityId"), false);
+  const warehouseDeletion = await fetchJson(`${apiRoot}/warehouses/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.stationaryWarehouse,
+      warehouse_type: "stationary_warehouse",
+      name: `1C stationary warehouse ${suffix}`,
+      status: "deleted",
+    }] },
+  });
+  assert.equal(warehouseDeletion.data.results[0].outcome, "deleted");
+  assert.ok((await pool.query(
+    "SELECT deleted_at FROM warehouses WHERE id_1c = $1::uuid",
+    [ids.stationaryWarehouse],
+  )).rows[0].deleted_at, "1C deletions are represented as soft deletes");
+  const warehouseRestore = await fetchJson(`${apiRoot}/warehouses/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.stationaryWarehouse,
+      warehouse_type: "stationary_warehouse",
+      name: `1C stationary warehouse ${suffix}`,
+      responsible_person_name: "Иванов Иван Иванович",
+      responsible_person_position: "Заведующий складом",
+      status: "active",
+    }] },
+  });
+  assert.equal(warehouseRestore.data.results[0].outcome, "updated");
+  assert.equal((await pool.query(
+    "SELECT deleted_at FROM warehouses WHERE id_1c = $1::uuid",
+    [ids.stationaryWarehouse],
+  )).rows[0].deleted_at, null, "active status restores the existing warehouse");
+  const mismatchedCounterpartyId = randomUUID();
+  const mismatchSync = await fetchJson(`${apiRoot}/warehouses/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.supplierWarehouse,
+      warehouse_type: "supplier_warehouse",
+      name: `1C supplier warehouse updated ${suffix}`,
+      counterparty_id_1c: mismatchedCounterpartyId,
+      status: "active",
+    }] },
+  });
+  assert.equal(mismatchSync.data.results[0].outcome, "conflict");
+  assert.equal(mismatchSync.data.results[0].code, "warehouse_counterparty_mismatch");
+  const mismatchState = await pool.query(
+    "SELECT supplier_id, supplier_1c_conflict_id FROM warehouses WHERE id_1c = $1::uuid",
+    [ids.supplierWarehouse],
+  );
+  assert.equal(mismatchState.rows[0].supplier_id, supplierWarehouseRow.rows[0].supplier_id);
+  assert.equal(mismatchState.rows[0].supplier_1c_conflict_id, mismatchedCounterpartyId);
+  const warehouseUiState = await fetchJson("/api/warehouses");
+  assert.equal(
+    warehouseUiState.data.find((item) => item.id === supplierWarehouseRow.rows[0].id)?.supplier1cConflictId,
+    mismatchedCounterpartyId,
+    "the mismatch is exposed to the warehouse UI without replacing the linked supplier",
+  );
+  await pool.query(
+    "INSERT INTO warehouse_bases (warehouse_id, base_id) VALUES ($1, $2)",
+    [supplierWarehouseRow.rows[0].id, localBaseId],
+  );
+  const exportedWarehouses = await fetchJson(`${apiRoot}/warehouses`, { token: firstKey, cookie: null });
+  assert.equal(exportedWarehouses.response.status, 200);
+  assert.equal(exportedWarehouses.data.count, exportedWarehouses.data.items.length);
+  const exportedWarehouse = exportedWarehouses.data.items.find((item) => item.id_1c === ids.supplierWarehouse);
+  assert.ok(exportedWarehouse);
+  assert.ok(exportedWarehouse.bases.some((base) => base.id === localBaseId));
+  assert.equal((await fetchJson(`${apiRoot}/warehouses`, { cookie: null })).response.status, 401);
+  const invalidWarehousePayload = await fetchJson(`${apiRoot}/warehouses/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{ id_1c: randomUUID(), warehouse_type: "unknown", name: "Invalid" }] },
+  });
+  assert.equal(invalidWarehousePayload.response.status, 400);
+  const crossTypeIdConflict = await fetchJson(`${apiRoot}/warehouses/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.mobileTank,
+      warehouse_type: "stationary_warehouse",
+      name: `Wrong warehouse type ${suffix}`,
+      status: "active",
+    }] },
+  });
+  assert.equal(crossTypeIdConflict.data.results[0].code, "warehouse_id_used_by_other_type");
+
   const localPrice = await pool.query(
     `INSERT INTO prices
        (product_type, counterparty_type, basis, date_from, date_to, counterparty_id,
@@ -723,10 +898,16 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(exportedPrices.data.limit, 1);
   assert.ok(Array.isArray(exportedPrices.data.items));
   assert.ok(exportedPrices.data.items.some((item) => item.basis === `Local base ${suffix}`));
-  assert.equal(exportedPrices.data.total_count, 1);
+  assert.ok(exportedPrices.data.total_count >= 1, "the API reports the fixture price among all existing prices");
   assert.equal(Object.hasOwn(exportedNomenclature.data.items.find((item) => item.id_1c === ids.nomenclature), "is_default"), false);
   const publicOpenApi = await fetchJson("/api/integrations/1c/openapi.json", { cookie: null });
   assert.equal(publicOpenApi.response.status, 200);
+  assert.ok(publicOpenApi.data.paths["/warehouses"]);
+  assert.ok(publicOpenApi.data.paths["/warehouses/sync"]);
+  assert.deepEqual(
+    publicOpenApi.data.components.schemas.WarehouseSyncItem.properties.warehouse_type.enum,
+    ["supplier_warehouse", "custodian_warehouse", "stationary_warehouse", "mobile_tank"],
+  );
   assert.ok(publicOpenApi.data.paths["/contracts/sync"]);
   assert.ok(publicOpenApi.data.paths["/currencies/sync"]);
   assert.ok(publicOpenApi.data.paths["/exchange-rates"]);
@@ -797,7 +978,10 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     `INSERT INTO roles (name, description, permissions, is_default, is_system)
      VALUES ($1, 'Temporary integration-test editor',
        ARRAY['counterparties.edit', 'directories.edit', 'counterparties.create',
-             'directories.create', 'counterparties.delete', 'directories.delete'],
+             'directories.create', 'counterparties.delete', 'directories.delete',
+             'warehouses.view', 'warehouses.create', 'warehouses.edit', 'warehouses.delete',
+             'equipment.view', 'equipment.create', 'equipment.edit', 'equipment.delete',
+             'refueling.edit', 'refueling.delete'],
        false, false)
      RETURNING id`,
     [`1C editor ${suffix}`],
@@ -828,6 +1012,72 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   const linkedRateId = matchedRate.rows[0].id;
   const linkedUnitId = (await pool.query("SELECT id FROM units_of_measure WHERE id_1c = $1::uuid", [ids.unit])).rows[0].id;
   const linkedTypeId = (await pool.query("SELECT id FROM nomenclature_types WHERE id_1c = $1::uuid", [ids.nomenclatureType])).rows[0].id;
+  const linkedWarehouseId = supplierWarehouseRow.rows[0].id;
+  const linkedEquipmentId = mobileTankRow.rows[0].id;
+  for (const [path, body] of [
+    [`/api/warehouses/${linkedWarehouseId}`, { name: "Изменённое название склада 1С" }],
+    [`/api/warehouses/${linkedWarehouseId}`, { warehouseType: "stationary_warehouse" }],
+    [`/api/warehouses/${linkedWarehouseId}`, { responsiblePersonName: "Изменённое ФИО" }],
+  ]) {
+    const forbiddenEdit = await fetchJson(path, { method: "PATCH", cookie: editorCookie, body });
+    assert.equal(forbiddenEdit.response.status, 403, "ordinary users cannot change 1C-managed warehouse fields");
+  }
+  const forbiddenWarehouseDelete = await fetchJson(`/api/warehouses/${linkedWarehouseId}`, {
+    method: "DELETE",
+    cookie: editorCookie,
+  });
+  assert.equal(forbiddenWarehouseDelete.response.status, 403, "ordinary users cannot delete a warehouse synchronized with 1C");
+  const localWarehouseFieldEdit = await fetchJson(`/api/warehouses/${linkedWarehouseId}`, {
+    method: "PATCH",
+    cookie: editorCookie,
+    body: { storageCost: "12.500000" },
+  });
+  assert.equal(localWarehouseFieldEdit.response.status, 200, "ordinary users can still edit local warehouse settings");
+  const forbiddenEquipmentEdit = await fetchJson(`/api/warehouses-equipment/${linkedEquipmentId}`, {
+    method: "PATCH",
+    cookie: editorCookie,
+    body: { name: "Изменённое название СЗ 1С" },
+  });
+  assert.equal(forbiddenEquipmentEdit.response.status, 403);
+  const forbiddenEquipmentDelete = await fetchJson(`/api/warehouses-equipment/${linkedEquipmentId}`, {
+    method: "DELETE",
+    cookie: editorCookie,
+  });
+  assert.equal(forbiddenEquipmentDelete.response.status, 403);
+  const forbiddenManualWarehouseId = await fetchJson("/api/warehouses", {
+    method: "POST",
+    cookie: editorCookie,
+    body: { name: `Forbidden warehouse ${suffix}`, id1c: randomUUID() },
+  });
+  assert.equal(forbiddenManualWarehouseId.response.status, 403, "only administrators can manually bind warehouse IDs");
+  const forbiddenManualEquipmentId = await fetchJson("/api/warehouses-equipment", {
+    method: "POST",
+    cookie: editorCookie,
+    body: { name: `Forbidden equipment ${suffix}`, id1c: randomUUID() },
+  });
+  assert.equal(forbiddenManualEquipmentId.response.status, 403, "only administrators can manually bind refueling-equipment IDs");
+
+  const manualWarehouseResponse = await fetchJson("/api/warehouses", {
+    method: "POST",
+    body: { name: `Manual linked warehouse ${suffix}`, warehouseType: "stationary_warehouse" },
+  });
+  assert.equal(manualWarehouseResponse.response.status, 201);
+  const manualWarehouseBind = await fetchJson(`/api/warehouses/${manualWarehouseResponse.data.id}`, {
+    method: "PATCH",
+    body: { id1c: ids.manualWarehouse },
+  });
+  assert.equal(manualWarehouseBind.response.status, 200, "administrators can link an existing warehouse manually");
+  const manualEquipmentResponse = await fetchJson("/api/warehouses-equipment", {
+    method: "POST",
+    body: { name: `Manual linked equipment ${suffix}` },
+  });
+  assert.equal(manualEquipmentResponse.response.status, 201);
+  const manualEquipmentBind = await fetchJson(`/api/warehouses-equipment/${manualEquipmentResponse.data.id}`, {
+    method: "PATCH",
+    body: { id1c: ids.manualEquipment },
+  });
+  assert.equal(manualEquipmentBind.response.status, 200, "administrators can link existing refueling equipment manually");
+
   for (const [path, body] of [
     [`/api/contracts/${linkedContractId}`, { contractName: "Не менять договор 1С" }],
     [`/api/nomenclature/${linkedNomenclatureId}`, { name: "Не менять номенклатуру 1С" }],
@@ -851,6 +1101,31 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   });
   assert.equal(manualContract.response.status, 201, "ordinary users can create an unlinked contract");
   editorContractId = manualContract.data.id;
+  const editorAppendix = await fetchJson("/api/contracts", {
+    method: "POST",
+    cookie: editorCookie,
+    body: {
+      contractName: `Editor appendix ${suffix}`,
+      contractNumber: `EA-${suffix}`,
+      contractDate: "2026-11-05",
+      supplierId: supplier.rows[0].id,
+      parentContractId: linkedContractId,
+    },
+  });
+  assert.equal(editorAppendix.response.status, 201, "a user with directory-create access can append to a synced contract");
+  editorAppendixId = editorAppendix.data.id;
+  assert.equal(editorAppendix.data.id1c, null, "the application appendix remains a local record");
+  assert.equal(editorAppendix.data.parent1cId, ids.contract, "the appendix retains its 1C parent contract ID");
+  const unparentAppendix = await fetchJson(`/api/contracts/${editorAppendixId}`, {
+    method: "PATCH",
+    cookie: editorCookie,
+    body: { parentContractId: null },
+  });
+  assert.equal(unparentAppendix.response.status, 400, "an application cannot be detached from its main contract");
+  const exportedAppendix = await fetchJson(`${apiRoot}/contracts`, { token: firstKey, cookie: null });
+  const exportedLocalAppendix = exportedAppendix.data.items.find((item) => item.contract_number === `EA-${suffix}`);
+  assert.equal(exportedLocalAppendix?.id_1c, null);
+  assert.equal(exportedLocalAppendix?.parent_contract_id_1c, ids.contract, "1C can resolve the main contract ID from a local appendix");
   const updateManualContract = await fetchJson(`/api/contracts/${editorContractId}`, {
     method: "PATCH",
     cookie: editorCookie,

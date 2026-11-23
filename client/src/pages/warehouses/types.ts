@@ -40,6 +40,10 @@ export interface WarehouseServiceEntry {
 
 export interface NewWarehouseFormValues {
   name: string;
+  id1c?: string;
+  warehouseType?: string;
+  responsiblePersonName?: string;
+  responsiblePersonPosition?: string;
   bases: { baseId: string }[];
   storageCost: string;
   supplierLinkMode: "none" | "existing" | "create";
