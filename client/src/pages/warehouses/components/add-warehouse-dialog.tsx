@@ -336,7 +336,7 @@ export function AddWarehouseDialog({
                   name="responsiblePersonName"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>ФИО материально-ответственного лица</FormLabel>
+                      <FormLabel>ФИО материально-ответств. лица</FormLabel>
                       <FormControl>
                         <Input
                           placeholder="ФИО"
