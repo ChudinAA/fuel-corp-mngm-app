@@ -164,7 +164,10 @@ export const openApiSpec = {
           contract_number: { type: "string", nullable: true, maxLength: 120, description: "Optional; null or blank values are stored as null." },
           contract_date: { type: "string", format: "date", nullable: true, description: "Optional; null or blank values are stored as null." },
           counterparty_type: schemaRef("CounterpartyType"),
-          counterparty_id_1c: schemaRef("Id1c"),
+          counterparty_id_1c: {
+            ...schemaRef("Id1c"),
+            description: "Должен ссылаться на уже синхронизированного активного контрагента нужного типа; иначе элемент получает counterparty_not_linked и не сохраняется.",
+          },
           parent_contract_id_1c: nullableUuid,
           status: schemaRef("Status"),
         },

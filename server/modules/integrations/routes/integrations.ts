@@ -34,6 +34,7 @@ import {
   currencies,
   exchangeRates,
   bases,
+  deliveryCost,
   integrationApiKeys,
   integrationChangeLogs,
   integrationRequestLogs,
@@ -593,6 +594,168 @@ async function reviewPendingChanges(options: {
   return reviewed.count;
 }
 
+const pendingContractResetBatch = [
+  { requestId: "2407f205-f293-4e22-ae4a-2e34b345dd76", expectedCount: 100 },
+  { requestId: "9d8b3bd7-52f6-4674-a2c0-6d40dbad991c", expectedCount: 55 },
+] as const;
+const pendingContractResetTotal = 155;
+const pendingContractResetConfirmation = "СБРОСИТЬ 155 ДОГОВОРОВ";
+const pendingContractResetAuditCode = "pending_contract_batch_reset";
+
+async function inspectPendingContractReset(executor: any, lock = false) {
+  const requestIds = pendingContractResetBatch.map((batch) => batch.requestId);
+  let requestLogQuery = executor.select().from(integrationChangeLogs)
+    .where(and(
+      eq(integrationChangeLogs.integration, "1c"),
+      inArray(integrationChangeLogs.requestId, requestIds),
+    ))
+    .orderBy(asc(integrationChangeLogs.id));
+  const requestChanges = lock
+    ? await requestLogQuery.for("update")
+    : await requestLogQuery;
+  const originalChanges = requestChanges.filter((change: any) =>
+    change.operation !== "admin_reset" || change.errorCode !== pendingContractResetAuditCode,
+  );
+  const resetChanges = requestChanges.filter((change: any) =>
+    change.operation === "admin_reset" && change.errorCode === pendingContractResetAuditCode,
+  );
+  const pendingChanges = originalChanges.filter((change: any) =>
+    change.entityType === "counterparty_contracts" &&
+    change.outcome === "created" &&
+    change.reviewedAt == null,
+  );
+  const entityIds: string[] = [...new Set<string>(
+    pendingChanges.map((change: any) => change.entityId).filter((id: unknown): id is string => typeof id === "string"),
+  )];
+  const allEntityIds: string[] = [...new Set<string>(
+    originalChanges.map((change: any) => change.entityId).filter((id: unknown): id is string => typeof id === "string"),
+  )];
+  let entityQuery = allEntityIds.length
+    ? executor.select().from(counterpartyContracts).where(inArray(counterpartyContracts.id, allEntityIds))
+    : null;
+  const contractRows: any[] = entityQuery
+    ? lock ? await entityQuery.for("update") : await entityQuery
+    : [];
+  const contractsById = new Map<string, any>(contractRows.map((contract: any) => [contract.id, contract] as [string, any]));
+  const expectedByRequestId = new Map(pendingContractResetBatch.map((batch) => [batch.requestId, batch.expectedCount]));
+  const originalCountsByRequestId = new Map<string, number>();
+  for (const change of originalChanges) {
+    originalCountsByRequestId.set(change.requestId, (originalCountsByRequestId.get(change.requestId) ?? 0) + 1);
+  }
+  const pendingCountsByRequestId = new Map<string, number>();
+  for (const change of pendingChanges) {
+    pendingCountsByRequestId.set(change.requestId, (pendingCountsByRequestId.get(change.requestId) ?? 0) + 1);
+  }
+
+  const dependencies = { appendices: 0, prices: 0, delivery: 0 };
+  if (entityIds.length) {
+    const target1cIds = contractRows
+      .filter((contract: any) => entityIds.includes(contract.id))
+      .map((contract: any) => contract.id1c);
+    const appendixRefs = await executor.select({ count: sql<number>`count(*)::int` })
+      .from(counterpartyContracts)
+      .where(or(
+        inArray(counterpartyContracts.parentContractId, entityIds),
+        inArray(counterpartyContracts.parent1cId, target1cIds),
+      ));
+    const priceRefs = await executor.select({ count: sql<number>`count(*)::int` })
+      .from(prices)
+      .where(inArray(prices.contractId, entityIds));
+    const deliveryRefs = await executor.select({ count: sql<number>`count(*)::int` })
+      .from(deliveryCost)
+      .where(inArray(deliveryCost.contractId, entityIds));
+    dependencies.appendices = appendixRefs[0]?.count ?? 0;
+    dependencies.prices = priceRefs[0]?.count ?? 0;
+    dependencies.delivery = deliveryRefs[0]?.count ?? 0;
+  }
+
+  const supplierIds = contractRows.flatMap((contract: any) => contract.supplierId ? [contract.supplierId] : []);
+  const customerIds = contractRows.flatMap((contract: any) => contract.buyerId ? [contract.buyerId] : []);
+  const carrierIds = contractRows.flatMap((contract: any) => contract.carrierId ? [contract.carrierId] : []);
+  const activeSuppliers = supplierIds.length
+    ? await executor.select({ id: suppliers.id }).from(suppliers)
+      .where(and(inArray(suppliers.id, supplierIds), isNull(suppliers.deletedAt)))
+    : [];
+  const activeCustomers = customerIds.length
+    ? await executor.select({ id: customers.id }).from(customers)
+      .where(and(inArray(customers.id, customerIds), isNull(customers.deletedAt)))
+    : [];
+  const activeCarriers = carrierIds.length
+    ? await executor.select({ id: logisticsCarriers.id }).from(logisticsCarriers)
+      .where(and(inArray(logisticsCarriers.id, carrierIds), isNull(logisticsCarriers.deletedAt)))
+    : [];
+  const activeSupplierIds = new Set(activeSuppliers.map((row: any) => row.id));
+  const activeCustomerIds = new Set(activeCustomers.map((row: any) => row.id));
+  const activeCarrierIds = new Set(activeCarriers.map((row: any) => row.id));
+  const linkedCounterpartyCount = contractRows.filter((contract: any) =>
+    (contract.supplierId && activeSupplierIds.has(contract.supplierId)) ||
+    (contract.buyerId && activeCustomerIds.has(contract.buyerId)) ||
+    (contract.carrierId && activeCarrierIds.has(contract.carrierId)),
+  ).length;
+  const missingCounterpartyCount = Math.max(0, pendingChanges.length - linkedCounterpartyCount);
+  const alreadyReset =
+    originalChanges.length === pendingContractResetTotal &&
+    originalChanges.every((change: any) => change.reviewedAt != null) &&
+    resetChanges.length === pendingContractResetTotal &&
+    contractRows.length === 0;
+  const issues: string[] = [];
+  if (!alreadyReset) {
+    if (originalChanges.length !== pendingContractResetTotal) {
+      issues.push(`Ожидалось ${pendingContractResetTotal} исходных записей, найдено ${originalChanges.length}.`);
+    }
+    for (const [requestId, expectedCount] of expectedByRequestId) {
+      const originalCount = originalCountsByRequestId.get(requestId) ?? 0;
+      const pendingCount = pendingCountsByRequestId.get(requestId) ?? 0;
+      if (originalCount !== expectedCount || pendingCount !== expectedCount) {
+        issues.push(`Пакет ${requestId}: ожидалось ${expectedCount} ожидающих записей; найдено ${pendingCount}.`);
+      }
+    }
+    if (originalChanges.some((change: any) =>
+      change.integration !== "1c" ||
+      change.entityType !== "counterparty_contracts" ||
+      change.operation !== "create" ||
+      change.outcome !== "created" ||
+      change.reviewedAt != null ||
+      !change.entityId,
+    )) {
+      issues.push("В исходных пакетах есть записи другого типа или уже обработанные записи.");
+    }
+    if (pendingChanges.length !== pendingContractResetTotal || entityIds.length !== pendingContractResetTotal) {
+      issues.push("Не удалось однозначно сопоставить все ожидающие записи с договорами.");
+    }
+    if (contractRows.length !== pendingContractResetTotal ||
+        pendingChanges.some((change: any) => {
+          const contract = contractsById.get(change.entityId);
+          return !contract || contract.id1c !== change.external1cId || contract.deletedAt != null;
+        })) {
+      issues.push("Состав договоров в базе не совпадает с журналом пакета.");
+    }
+    if (dependencies.appendices || dependencies.prices || dependencies.delivery) {
+      issues.push("У договоров найдены приложения, цены или затраты доставки; сброс остановлен.");
+    }
+  }
+
+  return {
+    available: originalChanges.length > 0 || resetChanges.length > 0,
+    ready: !alreadyReset && issues.length === 0,
+    alreadyReset,
+    expectedCount: pendingContractResetTotal,
+    pendingCount: pendingChanges.length,
+    linkedCounterpartyCount,
+    missingCounterpartyCount,
+    requestCounts: pendingContractResetBatch.map((batch) => ({
+      requestId: batch.requestId,
+      expectedCount: batch.expectedCount,
+      pendingCount: pendingCountsByRequestId.get(batch.requestId) ?? 0,
+    })),
+    dependencies,
+    issues,
+    originalChanges,
+    pendingChanges,
+    contractRows,
+  };
+}
+
 export function registerIntegrationRoutes(app: Express) {
   app.get("/api/integrations/1c/mode", requireAuth, asyncRoute(async (_req, res) => {
     res.json({ counterpartyMasterDataEnabled: await getMasterDataMode() });
@@ -991,6 +1154,70 @@ export function registerIntegrationRoutes(app: Express) {
       activeKey: activeKey ?? null,
       pendingReviewCount: pending?.count ?? 0,
       pendingByType,
+    });
+  }));
+
+  app.get(`${adminBase}/pending-contract-reset/preview`, requireAdministrator, asyncRoute(async (_req, res) => {
+    const preview = await inspectPendingContractReset(db);
+    const { originalChanges: _originalChanges, pendingChanges: _pendingChanges, contractRows: _contractRows, ...summary } = preview;
+    res.json(summary);
+  }));
+
+  app.post(`${adminBase}/pending-contract-reset`, requireAdministrator, asyncRoute(async (req, res) => {
+    if (req.body?.confirmation !== pendingContractResetConfirmation) {
+      return res.status(400).json({ message: "Для сброса введите точную фразу подтверждения." });
+    }
+
+    const result = await db.transaction(async (tx) => {
+      const inspection = await inspectPendingContractReset(tx, true);
+      if (inspection.alreadyReset) return { kind: "already_reset" as const };
+      if (!inspection.ready) return { kind: "blocked" as const, inspection };
+
+      const entityIdByChangeId = new Map(
+        inspection.pendingChanges.map((change: any) => [change.id, change.entityId]),
+      );
+      await tx.insert(integrationChangeLogs).values(inspection.pendingChanges.map((change: any) => ({
+        requestId: change.requestId,
+        entityType: "counterparty_contracts",
+        entityId: entityIdByChangeId.get(change.id) ?? null,
+        external1cId: change.external1cId,
+        operation: "admin_reset",
+        outcome: "deleted",
+        incomingData: change.incomingData,
+        oldData: inspection.contractRows.find((contract: any) => contract.id === change.entityId) ?? null,
+        newData: null,
+        errorCode: pendingContractResetAuditCode,
+        errorMessage: "Администратор сбросил неподтверждённый пакет для повторной синхронизации.",
+        reviewedAt: sql`NOW()`,
+        reviewedById: req.session.userId!,
+      })));
+
+      const deletedRows = await tx.delete(counterpartyContracts)
+        .where(inArray(counterpartyContracts.id, inspection.contractRows.map((contract: any) => contract.id)))
+        .returning({ id: counterpartyContracts.id });
+      if (deletedRows.length !== pendingContractResetTotal) {
+        throw new Error(`Ожидалось удалить ${pendingContractResetTotal} договоров, удалено ${deletedRows.length}`);
+      }
+
+      await tx.update(integrationChangeLogs)
+        .set({ reviewedAt: sql`NOW()`, reviewedById: req.session.userId! })
+        .where(inArray(integrationChangeLogs.id, inspection.pendingChanges.map((change: any) => change.id)));
+      return { kind: "reset" as const, deletedCount: deletedRows.length };
+    });
+
+    if (result.kind === "blocked") {
+      const { originalChanges: _originalChanges, pendingChanges: _pendingChanges, contractRows: _contractRows, ...preview } = result.inspection;
+      return res.status(409).json({
+        message: "Состав пакета изменился или проверка зависимостей не пройдена. Ничего не удалено.",
+        preview,
+      });
+    }
+    SSEService.notifyEntityChanged("directories");
+    SSEService.notifyEntityChanged("prices");
+    res.json({
+      reset: result.kind === "reset",
+      alreadyReset: result.kind === "already_reset",
+      deletedCount: result.kind === "reset" ? result.deletedCount : 0,
     });
   }));
 

@@ -37,6 +37,21 @@ type ChangeLogPage = {
   nextCursor: number | null;
 };
 
+type PendingContractResetPreview = {
+  available: boolean;
+  ready: boolean;
+  alreadyReset: boolean;
+  expectedCount: number;
+  pendingCount: number;
+  linkedCounterpartyCount: number;
+  missingCounterpartyCount: number;
+  requestCounts: Array<{ requestId: string; expectedCount: number; pendingCount: number }>;
+  dependencies: { appendices: number; prices: number; delivery: number };
+  issues: string[];
+};
+
+const contractResetConfirmation = "СБРОСИТЬ 155 ДОГОВОРОВ";
+
 const typeNames: Record<string, string> = {
   supplier: "Поставщик",
   customer: "Покупатель",
@@ -163,6 +178,8 @@ export default function Integration1CPage() {
   const [pendingDialogOpen, setPendingDialogOpen] = useState(false);
   const [changesDialogOpen, setChangesDialogOpen] = useState(false);
   const [requestLogsDialogOpen, setRequestLogsDialogOpen] = useState(false);
+  const [contractResetDialogOpen, setContractResetDialogOpen] = useState(false);
+  const [contractResetConfirmationInput, setContractResetConfirmationInput] = useState("");
   const [changesSearchInput, setChangesSearchInput] = useState("");
   const [requestLogsSearchInput, setRequestLogsSearchInput] = useState("");
   const [pendingSearchInput, setPendingSearchInput] = useState("");
@@ -185,6 +202,11 @@ export default function Integration1CPage() {
   const { data: status, isLoading } = useQuery<IntegrationStatus>({
     queryKey: ["/api/admin/integrations/1c/status"],
     queryFn: async () => checkResponse(await apiRequest("GET", "/api/admin/integrations/1c/status")),
+    enabled: isAdmin,
+  });
+  const { data: contractResetPreview } = useQuery<PendingContractResetPreview>({
+    queryKey: ["/api/admin/integrations/1c/pending-contract-reset/preview"],
+    queryFn: async () => checkResponse(await apiRequest("GET", "/api/admin/integrations/1c/pending-contract-reset/preview")),
     enabled: isAdmin,
   });
   const { data: pendingPreview } = useQuery<PendingPage>({
@@ -270,6 +292,7 @@ export default function Integration1CPage() {
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/admin/integrations/1c/status"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/integrations/1c/pending-contract-reset/preview"] });
     queryClient.invalidateQueries({ queryKey: ["/api/admin/integrations/1c/pending"] });
     queryClient.invalidateQueries({ queryKey: ["/api/admin/integrations/1c/logs"] });
     queryClient.invalidateQueries({ queryKey: ["/api/admin/integrations/1c/changes"] });
@@ -315,6 +338,26 @@ export default function Integration1CPage() {
       });
     },
     onError: (error: Error) => toast({ title: "Не удалось обработать записи", description: error.message, variant: "destructive" }),
+  });
+  const contractResetMutation = useMutation({
+    mutationFn: async () => checkResponse(await apiRequest(
+      "POST",
+      "/api/admin/integrations/1c/pending-contract-reset",
+      { confirmation: contractResetConfirmationInput },
+    )),
+    onSuccess: (data) => {
+      setContractResetDialogOpen(false);
+      setContractResetConfirmationInput("");
+      refresh();
+      toast({
+        title: data.alreadyReset ? "Пакет уже сброшен" : "Пакет договоров сброшен",
+        description: data.alreadyReset ? "Повторное действие ничего не удалило." : `Удалено договоров: ${data.deletedCount}. Журналы обмена сохранены.`,
+      });
+    },
+    onError: (error: Error) => {
+      refresh();
+      toast({ title: "Не удалось сбросить пакет договоров", description: error.message, variant: "destructive" });
+    },
   });
   const linkConflictMutation = useMutation({
     mutationFn: async ({ type, id1c, entityId, entityIds }: {
@@ -560,6 +603,62 @@ export default function Integration1CPage() {
           )}
         </CardContent>
       </Card>
+
+      {contractResetPreview?.available && (
+        <Card className="min-w-0 border-destructive/40">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
+              Сброс неподтверждённого пакета договоров
+              <Badge variant={contractResetPreview.alreadyReset ? "outline" : "destructive"}>
+                {contractResetPreview.alreadyReset ? "Уже сброшен" : `${contractResetPreview.pendingCount} ожидают`}
+              </Badge>
+            </CardTitle>
+            <CardDescription>
+              Предварительная проверка двух выбранных пакетов: {contractResetPreview.linkedCounterpartyCount} договоров связаны с контрагентами, {contractResetPreview.missingCounterpartyCount} — нет.
+              Связей с приложениями: {contractResetPreview.dependencies.appendices}; ценами: {contractResetPreview.dependencies.prices}; доставкой: {contractResetPreview.dependencies.delivery}.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {contractResetPreview.alreadyReset ? (
+              <p className="text-sm text-muted-foreground">Пакет очищен. История запросов и действий сохранена.</p>
+            ) : (
+              <>
+                {contractResetPreview.issues.length > 0 && (
+                  <Alert variant="destructive">
+                    <AlertTriangle className="h-4 w-4" />
+                    <AlertTitle>Сброс недоступен</AlertTitle>
+                    <AlertDescription>
+                      <ul className="list-disc space-y-1 pl-4">
+                        {contractResetPreview.issues.map((issue) => <li key={issue}>{issue}</li>)}
+                      </ul>
+                    </AlertDescription>
+                  </Alert>
+                )}
+                <Alert>
+                  <AlertTriangle className="h-4 w-4" />
+                  <AlertDescription>
+                    Сброс физически удалит ровно {contractResetPreview.expectedCount} неподтверждённых договоров, в том числе договоры с активными контрагентами, чтобы повторная синхронизация создала их заново. История запросов сохранится. Перед продолжением проверьте, что 1С не отправляет эти пакеты.
+                  </AlertDescription>
+                </Alert>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs text-muted-foreground">
+                    Проверено: {contractResetPreview.requestCounts.map((batch) => `${batch.pendingCount}/${batch.expectedCount}`).join(" и ")} записей по пакетам.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => setContractResetDialogOpen(true)}
+                    disabled={!contractResetPreview.ready || contractResetMutation.isPending}
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" />Сбросить пакеты
+                  </Button>
+                </div>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="min-w-0">
         <CardHeader className="pb-3">
@@ -954,6 +1053,52 @@ export default function Integration1CPage() {
                 Подтвердить
               </Button>
             </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={contractResetDialogOpen} onOpenChange={(open) => {
+        setContractResetDialogOpen(open);
+        if (!open) setContractResetConfirmationInput("");
+      }}>
+        <DialogContent>
+          <DialogHeader className="text-left">
+            <DialogTitle>Сбросить весь пакет договоров?</DialogTitle>
+            <DialogDescription>
+              Будут физически удалены {contractResetPreview?.expectedCount ?? 155} неподтверждённых договоров из двух проверенных запросов 1С, в том числе записи с действующим контрагентом. Журналы запросов и история сброса останутся. После публикации исправления 1С сможет отправить эти договоры повторно.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <label htmlFor="contract-reset-confirmation" className="text-sm font-medium">
+              Для подтверждения введите: {contractResetConfirmation}
+            </label>
+            <Input
+              id="contract-reset-confirmation"
+              value={contractResetConfirmationInput}
+              onChange={(event) => setContractResetConfirmationInput(event.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => {
+              setContractResetDialogOpen(false);
+              setContractResetConfirmationInput("");
+            }}>
+              Отмена
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => contractResetMutation.mutate()}
+              disabled={
+                contractResetConfirmationInput !== contractResetConfirmation ||
+                !contractResetPreview?.ready ||
+                contractResetMutation.isPending
+              }
+            >
+              {contractResetMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Удалить 155 договоров
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
