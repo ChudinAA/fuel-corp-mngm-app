@@ -65,7 +65,6 @@ async function syncRecord(options: {
   table: any;
   item: SyncInput;
   buildFields: (tx: any, item: SyncInput, current: any) => Promise<BuiltFields>;
-  validate?: (tx: any, item: SyncInput, current: any) => Promise<{ error: string; message: string } | null>;
   findExisting?: (tx: any, item: SyncInput) => Promise<any>;
   beforeDelete?: (tx: any, current: any) => Promise<string | null>;
   onDeleted?: (tx: any, current: any) => Promise<void>;
@@ -82,16 +81,6 @@ async function syncRecord(options: {
           outcome: "error", incoming: item, code: "unsupported_status", message: "Неподдерживаемое значение status",
         });
         return { outcome: "error", code: "unsupported_status", entityId: current?.id ?? null };
-      }
-      const validationError = await options.validate?.(tx, item, current);
-      if (validationError) {
-        await recordChange(tx, {
-          requestId, type, entityId: current?.id, externalId: item.id_1c,
-          operation: current ? "update" : "create",
-          outcome: "error", incoming: item, oldData: current ? { ...current } : null,
-          code: validationError.error, message: validationError.message,
-        });
-        return { outcome: "error", code: validationError.error, entityId: current?.id ?? null };
       }
       if (!current && statusKind === "deleted") {
         await recordChange(tx, {
@@ -208,13 +197,29 @@ async function resolveCounterparty(
 export async function syncContract(item: SyncInput, requestId: string): Promise<SyncResult> {
   return syncRecord({
     requestId, type: "counterparty_contracts", table: counterpartyContracts, item,
-    validate: async (tx, incoming) => {
-      const resolved = await resolveCounterparty(tx, incoming);
-      return "error" in resolved ? resolved : null;
-    },
     buildFields: async (tx, incoming, current) => {
       const resolved = await resolveCounterparty(tx, incoming);
-      if ("error" in resolved) return resolved;
+      if ("error" in resolved && resolved.error !== "counterparty_not_linked") return resolved;
+      if ("error" in resolved) {
+        return {
+          code: "counterparty_not_linked",
+          message: resolved.message,
+          fields: {
+            contractName: incoming.contract_name,
+            contractNumber: incoming.contract_number,
+            contractDate: incoming.contract_date,
+            supplierId: null,
+            buyerId: null,
+            carrierId: null,
+            counterparty1cId: incoming.counterparty_id_1c,
+            counterpartyType: incoming.counterparty_type,
+            parent1cId: incoming.parent_contract_id_1c !== undefined
+              ? incoming.parent_contract_id_1c
+              : current?.parent1cId ?? null,
+            parentContractId: null,
+          },
+        };
+      }
       let parentContractId = current?.parentContractId ?? null;
       if (incoming.parent_contract_id_1c !== undefined) {
         parentContractId = null;

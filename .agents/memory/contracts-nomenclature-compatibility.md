@@ -15,12 +15,6 @@ For 1C-linked contracts, resolve the external owner by `(counterparty_type, coun
 
 **How to apply:** keep linked-record checks server-side across every create/update/delete path, and do not replace existing owner FKs with a polymorphic external reference.
 
-New 1C contract imports must fail with `counterparty_not_linked` and must not create, update, or delete a contract when the referenced counterparty is missing or deleted. Keep automatic late-linking only for legacy orphan contracts already stored before this validation.
-
-**Why:** 1C uses per-item errors to decide synchronization status; silently accepting an unresolved contract marks the source record as synchronized incorrectly.
-
-**How to apply:** validate the active party before any contract mutation, while retaining the existing backfill when a matching counterparty is later synchronized.
-
 For a shared 1C counterparty group, keep one contract row with one concrete owner FK. Resolve access and presentation through the shared mapping, and allow a different local member only when it belongs to the same group and entity type.
 
 **Why:** one external contract belongs to one 1C counterparty; cloning it for each local alias creates duplicate choices, while dropping the concrete FK weakens referential integrity.

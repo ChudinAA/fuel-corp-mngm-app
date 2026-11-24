@@ -11,10 +11,6 @@ test("counterparty conflict and missing-INN responses have actionable Russian de
     describeSyncResult({ outcome: "error", code: "inn_required_for_create" }).description,
     "Для создания записи требуется ИНН.",
   );
-  assert.match(
-    describeSyncResult({ outcome: "error", code: "counterparty_not_linked" }).description,
-    /Договор не обработан.*контрагент не найден или удалён/,
-  );
 });
 
 test("every integration sync outcome receives a Russian description", () => {

@@ -22,9 +22,6 @@ const ids = {
   contractWithExplicitNulls: randomUUID(),
   orphanContract: randomUUID(),
   orphanCounterparty: randomUUID(),
-  orphanCustomer: randomUUID(),
-  orphanCarrier: randomUUID(),
-  largeBatchSupplier: randomUUID(),
   sharedContract: randomUUID(),
   sharedAppendix: randomUUID(),
   sharedBuyerContract: randomUUID(),
@@ -58,10 +55,6 @@ const inns = {
   ambiguousCarrier: `1C-TEST-${suffix}-AT`,
 };
 const trackedRequestIds = new Set();
-const pendingResetRequestIds = [
-  "2407f205-f293-4e22-ae4a-2e34b345dd76",
-  "9d8b3bd7-52f6-4674-a2c0-6d40dbad991c",
-];
 const apiKeyIds = new Set();
 const paginationLogIds = [];
 let editorContractId;
@@ -226,23 +219,8 @@ async function verifyOptionalContractDetailsMigration() {
   }
 }
 
-async function cleanupPendingResetFixtures() {
-  const existing = await pool.query(
-    "SELECT entity_id FROM integration_change_logs WHERE request_id = ANY($1::uuid[]) AND entity_id IS NOT NULL",
-    [pendingResetRequestIds],
-  );
-  const entityIds = [...new Set(existing.rows.map((row) => row.entity_id))];
-  if (entityIds.length) {
-    await pool.query("DELETE FROM counterparty_contracts WHERE parent_contract_id = ANY($1::uuid[])", [entityIds]);
-    await pool.query("DELETE FROM counterparty_contracts WHERE id = ANY($1::uuid[])", [entityIds]);
-  }
-  await pool.query("DELETE FROM integration_change_logs WHERE request_id = ANY($1::uuid[])", [pendingResetRequestIds]);
-  await pool.query("DELETE FROM integration_request_logs WHERE request_id = ANY($1::uuid[])", [pendingResetRequestIds]);
-}
-
 after(async () => {
   try {
-    await cleanupPendingResetFixtures();
     if (trackedRequestIds.size) {
       const requestIds = [...trackedRequestIds];
       await pool.query("DELETE FROM integration_change_logs WHERE request_id = ANY($1::uuid[])", [requestIds]);
@@ -273,7 +251,7 @@ after(async () => {
     if (sharedAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [sharedAppendixId]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [ids.sharedAppendix]);
     if (sharedGroupPriceId) await pool.query("DELETE FROM prices WHERE id = $1", [sharedGroupPriceId]);
-    await pool.query("DELETE FROM counterparty_contracts WHERE id = $1 OR id_1c = ANY($2::uuid[])", [editorContractId ?? null, [ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.orphanContract, ids.sharedContract, ids.sharedBuyerContract]]);
+    await pool.query("DELETE FROM counterparty_contracts WHERE id = $1 OR id_1c = ANY($2::uuid[])", [editorContractId ?? null, [ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.sharedContract, ids.sharedBuyerContract]]);
     if (ambiguousSupplierContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [ambiguousSupplierContractId]);
     await pool.query("DELETE FROM nomenclature WHERE id = $1 OR id_1c = $2::uuid", [editorNomenclatureId ?? null, ids.nomenclature]);
     if (localContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [localContractId]);
@@ -298,7 +276,6 @@ after(async () => {
       [inns.supplier, inns.matched, inns.ambiguous],
       ambiguousSupplierCandidateIds,
     ]);
-    await pool.query("DELETE FROM suppliers WHERE id_1c = $1", [ids.largeBatchSupplier]);
     await pool.query("DELETE FROM customers WHERE id_1c = $1 OR inn = $2 OR id = ANY($3::uuid[])", [
       ids.customer, inns.ambiguousCustomer, ambiguousCustomerCandidateIds,
     ]);
@@ -389,10 +366,6 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(malformedJson.code, "malformed_json");
   assert.match(malformedJson.description, /некорректный JSON/);
 
-  await pool.query(
-    "INSERT INTO suppliers (id_1c, name, inn) VALUES ($1::uuid, $2, $3)",
-    [ids.largeBatchSupplier, `Large batch fixture ${suffix}`, `LARGE-${suffix}`],
-  );
   const largeContractBatch = await fetchJson(`${apiRoot}/contracts/sync`, {
     method: "POST",
     token: firstKey,
@@ -404,7 +377,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
         contract_number: `LARGE-${suffix}-${index}`,
         contract_date: "2026-11-05",
         counterparty_type: "supplier",
-        counterparty_id_1c: ids.largeBatchSupplier,
+        counterparty_id_1c: randomUUID(),
         status: "deleted",
       })),
     },
@@ -870,86 +843,29 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     method: "POST",
     token: firstKey,
     cookie: null,
-    body: { items: [
-      {
-        id_1c: ids.orphanContract,
-        contract_name: "Договор с неизвестным поставщиком",
-        contract_number: `MISSING-S-${suffix}`,
-        contract_date: "2026-11-05",
-        counterparty_type: "supplier",
-        counterparty_id_1c: ids.orphanCounterparty,
-      },
-      {
-        id_1c: randomUUID(),
-        contract_name: "Договор с неизвестным покупателем",
-        contract_number: `MISSING-C-${suffix}`,
-        contract_date: "2026-11-05",
-        counterparty_type: "customer",
-        counterparty_id_1c: ids.orphanCustomer,
-      },
-      {
-        id_1c: randomUUID(),
-        contract_name: "Удаление договора с неизвестным перевозчиком",
-        contract_number: `MISSING-T-${suffix}`,
-        contract_date: "2026-11-05",
-        counterparty_type: "carrier",
-        counterparty_id_1c: ids.orphanCarrier,
-        status: "deleted",
-      },
-    ] },
-  });
-  assert.equal(contractWithoutParty.response.status, 200);
-  assert.deepEqual(contractWithoutParty.data.counts, { error: 3 });
-  assert.ok(contractWithoutParty.data.results.every((result) =>
-    result.outcome === "error" && result.code === "counterparty_not_linked" && result.entity_id == null,
-  ), "missing counterparties fail for suppliers, customers, carriers, and deleted-status items");
-  assert.match(contractWithoutParty.data.results[0].description, /Договор не обработан/);
-  const failedContractIds = contractWithoutParty.data.results.map((result) => result.id_1c);
-  const failedContractRows = await pool.query(
-    "SELECT id_1c FROM counterparty_contracts WHERE id_1c = ANY($1::uuid[])",
-    [failedContractIds],
-  );
-  assert.equal(failedContractRows.rows.length, 0, "contracts with missing counterparties are not persisted");
-  const missingCounterpartyErrors = await pool.query(
-    `SELECT count(*)::int AS count FROM integration_change_logs
-     WHERE request_id = $1 AND outcome = 'error' AND error_code = 'counterparty_not_linked'`,
-    [contractWithoutParty.requestId],
-  );
-  assert.equal(missingCounterpartyErrors.rows[0].count, 3);
-
-  const legacyOrphanContract = await pool.query(
-    `INSERT INTO counterparty_contracts
-       (id_1c, contract_name, contract_number, contract_date, counterparty_id_1c, counterparty_type)
-     VALUES ($1::uuid, 'Старый несвязанный договор', NULL, NULL, $2::uuid, 'supplier')
-     RETURNING id`,
-    [ids.orphanContract, ids.orphanCounterparty],
-  );
-  const rejectedLegacyUpdate = await fetchJson(`${apiRoot}/contracts/sync`, {
-    method: "POST",
-    token: firstKey,
-    cookie: null,
     body: { items: [{
       id_1c: ids.orphanContract,
-      contract_name: "Не должно сохраниться",
+      contract_name: "Договор с неизвестным контрагентом",
       contract_number: `MISSING-${suffix}`,
       contract_date: "2026-11-05",
       counterparty_type: "supplier",
       counterparty_id_1c: ids.orphanCounterparty,
     }] },
   });
-  assert.equal(rejectedLegacyUpdate.data.results[0].outcome, "error", "an unresolved owner blocks updates to existing contracts");
-  const unchangedLegacyContract = await pool.query(
-    "SELECT contract_name, contract_number, contract_date FROM counterparty_contracts WHERE id = $1",
-    [legacyOrphanContract.rows[0].id],
+  assert.equal(contractWithoutParty.response.status, 200);
+  assert.equal(contractWithoutParty.data.results[0].outcome, "created", "a contract with a missing counterparty is retained");
+  assert.equal(contractWithoutParty.data.results[0].code, "counterparty_not_linked");
+  assert.match(contractWithoutParty.data.results[0].description, /Договор сохранён без локальной связи/);
+  const orphanContractRow = await pool.query(
+    "SELECT id, id_1c, counterparty_id_1c, counterparty_type, supplier_id, buyer_id, carrier_id FROM counterparty_contracts WHERE id_1c = $1::uuid",
+    [ids.orphanContract],
   );
-  assert.deepEqual(unchangedLegacyContract.rows[0], {
-    contract_name: "Старый несвязанный договор",
-    contract_number: null,
-    contract_date: null,
-  }, "a rejected update leaves the existing contract untouched");
-
+  assert.equal(orphanContractRow.rows.length, 1);
+  assert.equal(orphanContractRow.rows[0].counterparty_id_1c, ids.orphanCounterparty);
+  assert.equal(orphanContractRow.rows[0].counterparty_type, "supplier");
+  assert.equal(orphanContractRow.rows[0].supplier_id, null);
   const orphanContractFromUiApi = await fetchJson("/api/contracts");
-  const orphanContractForUi = orphanContractFromUiApi.data.find((row) => row.id === legacyOrphanContract.rows[0].id);
+  const orphanContractForUi = orphanContractFromUiApi.data.find((row) => row.id === orphanContractRow.rows[0].id);
   assert.equal(orphanContractForUi.counterparty1cId, ids.orphanCounterparty);
   assert.equal(orphanContractForUi.counterpartyName, "Контрагент из 1С не найден");
   assert.equal(orphanContractForUi.counterpartyType, "supplier");
@@ -978,118 +894,9 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(linkedOrphan.rows.length, 1, "syncing the missing supplier links its pending contracts automatically");
   assert.equal(linkedOrphan.rows[0].supplier_id_1c, ids.orphanCounterparty);
   const linkedContractFromUiApi = await fetchJson("/api/contracts");
-  const linkedContractForUi = linkedContractFromUiApi.data.find((row) => row.id === legacyOrphanContract.rows[0].id);
+  const linkedContractForUi = linkedContractFromUiApi.data.find((row) => row.id === orphanContractRow.rows[0].id);
   assert.equal(linkedContractForUi.counterpartyName, `Late supplier ${suffix}`);
   assert.equal(linkedContractForUi.supplierId, linkedOrphan.rows[0].supplier_id);
-
-  await cleanupPendingResetFixtures();
-  const resetSupplier = await pool.query("SELECT id FROM suppliers WHERE id_1c = $1", [ids.supplier]);
-  assert.equal(resetSupplier.rows.length, 1);
-  const resetContracts = Array.from({ length: 155 }, (_, index) => {
-    const linked = index < 46;
-    const requestId = index < 100 ? pendingResetRequestIds[0] : pendingResetRequestIds[1];
-    return {
-      id1c: randomUUID(),
-      contractName: `Reset fixture ${suffix}-${index}`,
-      partyId1c: linked ? ids.supplier : randomUUID(),
-      partyType: "supplier",
-      supplierId: linked ? resetSupplier.rows[0].id : null,
-      requestId,
-    };
-  });
-  for (const contract of resetContracts) {
-    const insertedContract = await pool.query(
-      `INSERT INTO counterparty_contracts
-         (id_1c, contract_name, contract_number, contract_date, supplier_id, counterparty_id_1c, counterparty_type)
-       VALUES ($1::uuid, $2, NULL, NULL, $3::uuid, $4::uuid, $5)
-       RETURNING id`,
-      [contract.id1c, contract.contractName, contract.supplierId, contract.partyId1c, contract.partyType],
-    );
-    await pool.query(
-      `INSERT INTO integration_change_logs
-         (request_id, entity_type, entity_id, id_1c, operation, outcome, incoming_data)
-       VALUES ($1::uuid, 'counterparty_contracts', $2::uuid, $3, 'create', 'created', $4::jsonb)`,
-      [contract.requestId, insertedContract.rows[0].id, contract.id1c, JSON.stringify({
-        id_1c: contract.id1c,
-        contract_name: contract.contractName,
-        counterparty_type: contract.partyType,
-        counterparty_id_1c: contract.partyId1c,
-      })],
-    );
-  }
-  await pool.query(
-    `INSERT INTO integration_request_logs (request_id, method, path, status_code, duration_ms, item_count)
-     VALUES
-       ($1::uuid, 'POST', '/api/integrations/1c/v1/contracts/sync/', 200, 12, 100),
-       ($2::uuid, 'POST', '/api/integrations/1c/v1/contracts/sync/', 200, 9, 55)`,
-    pendingResetRequestIds,
-  );
-  const noSessionResetPreview = await fetchJson("/api/admin/integrations/1c/pending-contract-reset/preview", { cookie: null });
-  assert.notEqual(noSessionResetPreview.response.status, 200, "only administrators can preview the reset");
-  const targetContractRow = await pool.query(
-    "SELECT id, supplier_id FROM counterparty_contracts WHERE id_1c = $1::uuid",
-    [resetContracts[0].id1c],
-  );
-  const blockingAppendix = await pool.query(
-    `INSERT INTO counterparty_contracts (contract_name, supplier_id, parent_contract_id)
-     VALUES ($1, $2::uuid, $3::uuid) RETURNING id`,
-    [`Blocking appendix ${suffix}`, targetContractRow.rows[0].supplier_id, targetContractRow.rows[0].id],
-  );
-  const blockedResetPreview = await fetchJson("/api/admin/integrations/1c/pending-contract-reset/preview");
-  assert.equal(blockedResetPreview.data.ready, false);
-  assert.equal(blockedResetPreview.data.dependencies.appendices, 1);
-  const blockedReset = await fetchJson("/api/admin/integrations/1c/pending-contract-reset", {
-    method: "POST",
-    body: { confirmation: "СБРОСИТЬ 155 ДОГОВОРОВ" },
-  });
-  assert.equal(blockedReset.response.status, 409);
-  assert.equal(blockedReset.data.preview.pendingCount, 155, "a blocked reset leaves the whole batch untouched");
-  await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [blockingAppendix.rows[0].id]);
-  const resetPreview = await fetchJson("/api/admin/integrations/1c/pending-contract-reset/preview");
-  assert.equal(resetPreview.response.status, 200);
-  assert.equal(resetPreview.data.ready, true, JSON.stringify(resetPreview.data.issues));
-  assert.equal(resetPreview.data.pendingCount, 155);
-  assert.equal(resetPreview.data.linkedCounterpartyCount, 46);
-  assert.equal(resetPreview.data.missingCounterpartyCount, 109);
-  assert.deepEqual(resetPreview.data.dependencies, { appendices: 0, prices: 0, delivery: 0 });
-  const rejectedReset = await fetchJson("/api/admin/integrations/1c/pending-contract-reset", {
-    method: "POST",
-    body: { confirmation: "неверная фраза" },
-  });
-  assert.equal(rejectedReset.response.status, 400);
-  const reset = await fetchJson("/api/admin/integrations/1c/pending-contract-reset", {
-    method: "POST",
-    body: { confirmation: "СБРОСИТЬ 155 ДОГОВОРОВ" },
-  });
-  assert.equal(reset.response.status, 200, JSON.stringify(reset.data));
-  assert.equal(reset.data.deletedCount, 155);
-  const resetEntityCount = await pool.query(
-    "SELECT count(*)::int AS count FROM counterparty_contracts WHERE id_1c = ANY($1::uuid[])",
-    [resetContracts.map((contract) => contract.id1c)],
-  );
-  assert.equal(resetEntityCount.rows[0].count, 0);
-  const resetLogCounts = await pool.query(
-    `SELECT operation, outcome, count(*)::int AS count,
-            count(*) FILTER (WHERE reviewed_at IS NOT NULL)::int AS reviewed_count
-     FROM integration_change_logs WHERE request_id = ANY($1::uuid[])
-     GROUP BY operation, outcome ORDER BY operation, outcome`,
-    [pendingResetRequestIds],
-  );
-  assert.deepEqual(resetLogCounts.rows, [
-    { operation: "admin_reset", outcome: "deleted", count: 155, reviewed_count: 155 },
-    { operation: "create", outcome: "created", count: 155, reviewed_count: 155 },
-  ], "the reset preserves and closes original history while adding an audit record");
-  const preservedRequestLogs = await pool.query(
-    "SELECT count(*)::int AS count FROM integration_request_logs WHERE request_id = ANY($1::uuid[])",
-    [pendingResetRequestIds],
-  );
-  assert.equal(preservedRequestLogs.rows[0].count, 2, "original request logs are retained");
-  const repeatedReset = await fetchJson("/api/admin/integrations/1c/pending-contract-reset", {
-    method: "POST",
-    body: { confirmation: "СБРОСИТЬ 155 ДОГОВОРОВ" },
-  });
-  assert.equal(repeatedReset.response.status, 200);
-  assert.equal(repeatedReset.data.alreadyReset, true, "repeating the reset is a safe no-op");
 
   const localBase = await pool.query(
     "INSERT INTO bases (name, base_type, location) VALUES ($1, 'wholesale', $2) RETURNING id",

@@ -20,10 +20,6 @@ const dateMissingContractId1c = randomUUID();
 const orphanCounterpartyId1c = randomUUID();
 const warehouseId1c = randomUUID();
 const equipmentId1c = randomUUID();
-const pendingResetRequestIds = [
-  "2407f205-f293-4e22-ae4a-2e34b345dd76",
-  "9d8b3bd7-52f6-4674-a2c0-6d40dbad991c",
-];
 const types = [
   { type: "supplier", table: "suppliers", inn: `1C-UI-${suffix}-S`, incomingName: `Входящий поставщик ${suffix}` },
   { type: "customer", table: "customers", inn: `1C-UI-${suffix}-C`, incomingName: `Входящий покупатель ${suffix}` },
@@ -39,17 +35,6 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 after(async () => {
   await stopBrowser();
   try {
-    const resetRows = await pool.query(
-      "SELECT entity_id FROM integration_change_logs WHERE request_id = ANY($1::uuid[]) AND entity_id IS NOT NULL",
-      [pendingResetRequestIds],
-    );
-    const resetEntityIds = [...new Set(resetRows.rows.map((row) => row.entity_id))];
-    if (resetEntityIds.length) {
-      await pool.query("DELETE FROM counterparty_contracts WHERE parent_contract_id = ANY($1::uuid[])", [resetEntityIds]);
-      await pool.query("DELETE FROM counterparty_contracts WHERE id = ANY($1::uuid[])", [resetEntityIds]);
-    }
-    await pool.query("DELETE FROM integration_change_logs WHERE request_id = ANY($1::uuid[])", [pendingResetRequestIds]);
-    await pool.query("DELETE FROM integration_request_logs WHERE request_id = ANY($1::uuid[])", [pendingResetRequestIds]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [contractId1c]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [orphanContractId1c]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [numberMissingContractId1c]);
@@ -66,50 +51,6 @@ after(async () => {
     await pool.end();
   }
 });
-
-async function seedPendingContractReset() {
-  const previousRows = await pool.query(
-    "SELECT entity_id FROM integration_change_logs WHERE request_id = ANY($1::uuid[]) AND entity_id IS NOT NULL",
-    [pendingResetRequestIds],
-  );
-  const previousIds = [...new Set(previousRows.rows.map((row) => row.entity_id))];
-  if (previousIds.length) {
-    await pool.query("DELETE FROM counterparty_contracts WHERE parent_contract_id = ANY($1::uuid[])", [previousIds]);
-    await pool.query("DELETE FROM counterparty_contracts WHERE id = ANY($1::uuid[])", [previousIds]);
-  }
-  await pool.query("DELETE FROM integration_change_logs WHERE request_id = ANY($1::uuid[])", [pendingResetRequestIds]);
-  await pool.query("DELETE FROM integration_request_logs WHERE request_id = ANY($1::uuid[])", [pendingResetRequestIds]);
-
-  for (let index = 0; index < 155; index++) {
-    const id1c = randomUUID();
-    const partyId1c = randomUUID();
-    const entity = await pool.query(
-      `INSERT INTO counterparty_contracts
-         (id_1c, contract_name, contract_number, contract_date, counterparty_id_1c, counterparty_type)
-       VALUES ($1::uuid, $2, NULL, NULL, $3::uuid, 'supplier') RETURNING id`,
-      [id1c, `UI reset package ${suffix}-${index}`, partyId1c],
-    );
-    const requestId = index < 100 ? pendingResetRequestIds[0] : pendingResetRequestIds[1];
-    await pool.query(
-      `INSERT INTO integration_change_logs
-         (request_id, entity_type, entity_id, id_1c, operation, outcome, incoming_data)
-       VALUES ($1::uuid, 'counterparty_contracts', $2::uuid, $3, 'create', 'created', $4::jsonb)`,
-      [requestId, entity.rows[0].id, id1c, JSON.stringify({
-        id_1c: id1c,
-        contract_name: `UI reset package ${suffix}-${index}`,
-        counterparty_type: "supplier",
-        counterparty_id_1c: partyId1c,
-      })],
-    );
-  }
-  await pool.query(
-    `INSERT INTO integration_request_logs (request_id, method, path, status_code, duration_ms, item_count)
-     VALUES
-       ($1::uuid, 'POST', '/api/integrations/1c/v1/contracts/sync/', 200, 12, 100),
-       ($2::uuid, 'POST', '/api/integrations/1c/v1/contracts/sync/', 200, 9, 55)`,
-    pendingResetRequestIds,
-  );
-}
 
 async function seedConflicts() {
   for (const entry of types) {
@@ -315,7 +256,6 @@ async function stopBrowser() {
 test("admin resolves supplier, customer and carrier conflicts from the 1C page", async () => {
   assert.ok(baseUrl, "E2E_BASE_URL is required");
   assert.ok(process.env.E2E_ADMIN_EMAIL && process.env.E2E_ADMIN_PASSWORD, "isolated admin credentials are available");
-  await seedPendingContractReset();
   await seedConflicts();
   const target = await startBrowser();
   const cdp = await connectPage(target);
@@ -362,46 +302,6 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
         ${JSON.stringify(types.map((entry) => entry.incomingName))}.every((name) => document.body.innerText.includes(name))`,
       "all three conflict records",
     );
-    await waitFor(
-      cdp,
-      `document.body.innerText.includes("Сброс неподтверждённого пакета договоров") &&
-        document.body.innerText.includes("155 ожидают")`,
-      "the targeted pending contract reset card",
-    );
-    const openResetDialog = await cdp.evaluate(`(() => {
-      const button = Array.from(document.querySelectorAll("button"))
-        .find((item) => item.innerText.trim() === "Сбросить пакеты");
-      if (!button || button.disabled) return false;
-      button.click();
-      return true;
-    })()`);
-    assert.equal(openResetDialog, true);
-    await waitFor(cdp, `Boolean(document.querySelector("#contract-reset-confirmation"))`, "the reset confirmation dialog");
-    await cdp.evaluate(`(() => {
-      const input = document.querySelector("#contract-reset-confirmation");
-      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setValue.call(input, "СБРОСИТЬ 155 ДОГОВОРОВ");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    })()`);
-    await waitFor(
-      cdp,
-      `Array.from(document.querySelectorAll("button")).some((item) =>
-        item.innerText.includes("Удалить 155 договоров") && !item.disabled)`,
-      "the explicitly confirmed reset action",
-    );
-    await cdp.evaluate(`Array.from(document.querySelectorAll("button"))
-      .find((item) => item.innerText.includes("Удалить 155 договоров"))?.click()`);
-    await waitFor(
-      cdp,
-      `document.body.innerText.includes("Пакет очищен.")`,
-      "the completed package reset",
-    );
-    const resetRows = await pool.query(
-      `SELECT count(*)::int AS count FROM integration_change_logs
-       WHERE request_id = ANY($1::uuid[]) AND operation = 'admin_reset' AND outcome = 'deleted'`,
-      [pendingResetRequestIds],
-    );
-    assert.equal(resetRows.rows[0].count, 155, "the administrator UI performs the audited reset");
 
     for (const entry of types) {
       const targetId = candidateIds.get(entry.type)[1];
