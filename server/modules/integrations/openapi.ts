@@ -47,11 +47,16 @@ const syncRequest = (schemaName: string) => ({
   type: "object",
   properties: { items: { type: "array", minItems: 1, maxItems: 500, items: schemaRef(schemaName) } },
 });
-const syncOperation = (summary: string, tag: string, schemaName: string) => ({
+const syncOperation = (
+  summary: string,
+  tag: string,
+  schemaName: string,
+  description = "Пакет до 500 элементов и 2 МБ. Результат и аудит возвращаются отдельно по каждому Id_1c; повторный Id_1c в одном пакете считается ошибкой.",
+) => ({
   post: {
     tags: [tag],
     summary,
-    description: "Пакет до 500 элементов и 2 МБ. Результат и аудит возвращаются отдельно по каждому Id_1c; повторный Id_1c в одном пакете считается ошибкой.",
+    description,
     security: [{ bearerAuth: [] }],
     requestBody: { required: true, content: { "application/json": { schema: syncRequest(schemaName) } } },
     responses: {
@@ -164,7 +169,10 @@ export const openApiSpec = {
           contract_number: { type: "string", nullable: true, maxLength: 120, description: "Optional; null or blank values are stored as null." },
           contract_date: { type: "string", format: "date", nullable: true, description: "Optional; null or blank values are stored as null." },
           counterparty_type: schemaRef("CounterpartyType"),
-          counterparty_id_1c: schemaRef("Id1c"),
+          counterparty_id_1c: {
+            ...schemaRef("Id1c"),
+            description: "Id_1c активного контрагента, который уже синхронизирован в приложение. Если он не найден или удалён, договор не сохраняется и получает outcome=error, code=counterparty_not_linked.",
+          },
           parent_contract_id_1c: nullableUuid,
           status: schemaRef("Status"),
         },
@@ -259,7 +267,12 @@ export const openApiSpec = {
     "/counterparties": readOperation("Получить контрагентов", "Контрагенты"),
     "/counterparties/sync": syncOperation("Синхронизировать контрагентов", "Контрагенты", "CounterpartySyncItem"),
     "/contracts": readOperation("Получить договоры контрагентов", "Договоры"),
-    "/contracts/sync": syncOperation("Синхронизировать договоры", "Договоры", "ContractSyncItem"),
+    "/contracts/sync": syncOperation(
+      "Синхронизировать договоры",
+      "Договоры",
+      "ContractSyncItem",
+      "Сначала синхронизируйте активного контрагента. Если контрагент по паре counterparty_type + counterparty_id_1c не найден или удалён, договор не создаётся и не обновляется; результат элемента содержит outcome=error и code=counterparty_not_linked. Пакет до 500 элементов и 2 МБ; остальные элементы обрабатываются независимо.",
+    ),
     "/nomenclature-types": readOperation("Получить виды номенклатуры", "Номенклатура"),
     "/nomenclature-types/sync": syncOperation("Синхронизировать виды номенклатуры", "Номенклатура", "NomenclatureTypeSyncItem"),
     "/units-of-measure": readOperation("Получить единицы измерения", "Номенклатура"),

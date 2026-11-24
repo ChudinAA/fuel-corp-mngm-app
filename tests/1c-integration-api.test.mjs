@@ -22,6 +22,12 @@ const ids = {
   contractWithExplicitNulls: randomUUID(),
   orphanContract: randomUUID(),
   orphanCounterparty: randomUUID(),
+  orphanCustomerContract: randomUUID(),
+  orphanCarrierContract: randomUUID(),
+  legacyOrphanContract: randomUUID(),
+  validContractBesideErrors: randomUUID(),
+  deletedCounterparty: randomUUID(),
+  contractForDeletedCounterparty: randomUUID(),
   sharedContract: randomUUID(),
   sharedAppendix: randomUUID(),
   sharedBuyerContract: randomUUID(),
@@ -244,14 +250,14 @@ after(async () => {
     await pool.query("DELETE FROM equipments WHERE id_1c = ANY($1::uuid[])", [[ids.mobileTank, ids.manualEquipment]]);
     if (editorAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [editorAppendixId]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = ANY($1::text[])", [[
-      ids.supplier, ids.customer, ids.carrier, ids.matchedSupplier, ids.longInnSupplier, ids.unknownDeletion, ids.ambiguous, ids.orphanCounterparty,
-      ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.orphanContract, ids.sharedContract, ids.sharedAppendix, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.nomenclature,
+      ids.supplier, ids.customer, ids.carrier, ids.matchedSupplier, ids.longInnSupplier, ids.unknownDeletion, ids.ambiguous, ids.orphanCounterparty, ids.deletedCounterparty,
+      ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.orphanContract, ids.orphanCustomerContract, ids.orphanCarrierContract, ids.legacyOrphanContract, ids.validContractBesideErrors, ids.contractForDeletedCounterparty, ids.sharedContract, ids.sharedAppendix, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.nomenclature,
       ids.existingCurrency, ids.targetCurrency, ids.currencyNew, ids.existingRate, ids.newRate,
     ]]);
     if (sharedAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [sharedAppendixId]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [ids.sharedAppendix]);
     if (sharedGroupPriceId) await pool.query("DELETE FROM prices WHERE id = $1", [sharedGroupPriceId]);
-    await pool.query("DELETE FROM counterparty_contracts WHERE id = $1 OR id_1c = ANY($2::uuid[])", [editorContractId ?? null, [ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.sharedContract, ids.sharedBuyerContract]]);
+    await pool.query("DELETE FROM counterparty_contracts WHERE id = $1 OR id_1c = ANY($2::uuid[])", [editorContractId ?? null, [ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.orphanContract, ids.orphanCustomerContract, ids.orphanCarrierContract, ids.legacyOrphanContract, ids.validContractBesideErrors, ids.contractForDeletedCounterparty, ids.sharedContract, ids.sharedBuyerContract]]);
     if (ambiguousSupplierContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [ambiguousSupplierContractId]);
     await pool.query("DELETE FROM nomenclature WHERE id = $1 OR id_1c = $2::uuid", [editorNomenclatureId ?? null, ids.nomenclature]);
     if (localContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [localContractId]);
@@ -272,7 +278,7 @@ after(async () => {
     await pool.query("DELETE FROM nomenclature_types WHERE id_1c = $1::uuid", [ids.nomenclatureType]);
     await pool.query("DELETE FROM units_of_measure WHERE id_1c = $1::uuid", [ids.unit]);
     await pool.query("DELETE FROM suppliers WHERE id_1c = ANY($1::text[]) OR inn = ANY($2::text[]) OR id = ANY($3::uuid[])", [
-      [ids.supplier, ids.matchedSupplier, ids.longInnSupplier, ids.ambiguous],
+      [ids.supplier, ids.matchedSupplier, ids.longInnSupplier, ids.ambiguous, ids.deletedCounterparty],
       [inns.supplier, inns.matched, inns.ambiguous],
       ambiguousSupplierCandidateIds,
     ]);
@@ -384,7 +390,9 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   });
   assert.equal(largeContractBatch.response.status, 200, "a 400-item contract batch larger than 100 KB is accepted");
   assert.equal(largeContractBatch.data.count, 400);
-  assert.equal(largeContractBatch.data.counts.skipped, 400);
+  assert.equal(largeContractBatch.data.counts.error, 400, "a missing counterparty is still rejected in a large batch");
+  assert.ok(largeContractBatch.data.results.every((result) =>
+    result.outcome === "error" && result.code === "counterparty_not_linked"));
   await pool.query("DELETE FROM integration_change_logs WHERE request_id = $1", [largeContractBatch.requestId]);
 
   const beyondIntegrationLimitResponse = await fetch(new URL(`${apiRoot}/contracts/sync`, baseUrl), {
@@ -597,6 +605,31 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     }] },
   });
   assert.equal(updatedContractSync.data.results[0].outcome, "updated", "repeated Id_1c updates the existing contract");
+  const contractBeforeInvalidUpdate = await pool.query(
+    "SELECT contract_name, contract_number, contract_date::text AS contract_date, supplier_id FROM counterparty_contracts WHERE id_1c = $1::uuid",
+    [ids.contract],
+  );
+  const invalidCounterpartyUpdate = await fetchJson(`${apiRoot}/contracts/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.contract,
+      contract_name: `Must not be saved ${suffix}`,
+      contract_number: `BROKEN-${suffix}`,
+      contract_date: "2026-11-06",
+      counterparty_type: "supplier",
+      counterparty_id_1c: ids.orphanCounterparty,
+    }] },
+  });
+  assert.equal(invalidCounterpartyUpdate.response.status, 200);
+  assert.equal(invalidCounterpartyUpdate.data.results[0].outcome, "error");
+  assert.equal(invalidCounterpartyUpdate.data.results[0].code, "counterparty_not_linked");
+  const contractAfterInvalidUpdate = await pool.query(
+    "SELECT contract_name, contract_number, contract_date::text AS contract_date, supplier_id FROM counterparty_contracts WHERE id_1c = $1::uuid",
+    [ids.contract],
+  );
+  assert.deepEqual(contractAfterInvalidUpdate.rows[0], contractBeforeInvalidUpdate.rows[0], "an unresolved counterparty must not mutate an existing contract");
   const omittedContractDetails = await fetchJson(`${apiRoot}/contracts/sync`, {
     method: "POST",
     token: firstKey,
@@ -843,29 +876,129 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     method: "POST",
     token: firstKey,
     cookie: null,
-    body: { items: [{
-      id_1c: ids.orphanContract,
-      contract_name: "Договор с неизвестным контрагентом",
-      contract_number: `MISSING-${suffix}`,
-      contract_date: "2026-11-05",
-      counterparty_type: "supplier",
-      counterparty_id_1c: ids.orphanCounterparty,
-    }] },
+    body: { items: [
+      {
+        id_1c: ids.orphanContract,
+        contract_name: "Договор с неизвестным поставщиком",
+        contract_number: `MISSING-S-${suffix}`,
+        contract_date: "2026-11-05",
+        counterparty_type: "supplier",
+        counterparty_id_1c: ids.orphanCounterparty,
+      },
+      {
+        id_1c: ids.orphanCustomerContract,
+        contract_name: "Договор с неизвестным покупателем",
+        counterparty_type: "customer",
+        counterparty_id_1c: ids.orphanCounterparty,
+      },
+      {
+        id_1c: ids.orphanCarrierContract,
+        contract_name: "Договор с неизвестным перевозчиком",
+        counterparty_type: "carrier",
+        counterparty_id_1c: ids.orphanCounterparty,
+      },
+      {
+        id_1c: ids.validContractBesideErrors,
+        contract_name: `Valid beside errors ${suffix}`,
+        counterparty_type: "supplier",
+        counterparty_id_1c: ids.supplier,
+      },
+    ] },
   });
   assert.equal(contractWithoutParty.response.status, 200);
-  assert.equal(contractWithoutParty.data.results[0].outcome, "created", "a contract with a missing counterparty is retained");
-  assert.equal(contractWithoutParty.data.results[0].code, "counterparty_not_linked");
-  assert.match(contractWithoutParty.data.results[0].description, /Договор сохранён без локальной связи/);
+  assert.deepEqual(contractWithoutParty.data.counts, { error: 3, created: 1 });
+  assert.ok(contractWithoutParty.data.results.slice(0, 3).every((result) =>
+    result.outcome === "error" && result.code === "counterparty_not_linked"));
+  assert.equal(contractWithoutParty.data.results[3].outcome, "created", "a valid element in the same batch still succeeds");
+  assert.match(contractWithoutParty.data.results[0].description, /не найден или удалён/);
   const orphanContractRow = await pool.query(
-    "SELECT id, id_1c, counterparty_id_1c, counterparty_type, supplier_id, buyer_id, carrier_id FROM counterparty_contracts WHERE id_1c = $1::uuid",
-    [ids.orphanContract],
+    "SELECT id FROM counterparty_contracts WHERE id_1c = ANY($1::uuid[])",
+    [[ids.orphanContract, ids.orphanCustomerContract, ids.orphanCarrierContract]],
   );
-  assert.equal(orphanContractRow.rows.length, 1);
-  assert.equal(orphanContractRow.rows[0].counterparty_id_1c, ids.orphanCounterparty);
-  assert.equal(orphanContractRow.rows[0].counterparty_type, "supplier");
-  assert.equal(orphanContractRow.rows[0].supplier_id, null);
+  assert.equal(orphanContractRow.rows.length, 0, "contracts with an unresolved counterparty are not inserted");
+  const validBesideErrors = await pool.query(
+    "SELECT id FROM counterparty_contracts WHERE id_1c = $1::uuid",
+    [ids.validContractBesideErrors],
+  );
+  assert.equal(validBesideErrors.rows.length, 1);
+
+  const deletedCounterpartyCreate = await fetchJson(`${apiRoot}/counterparties/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      type: "supplier",
+      id_1c: ids.deletedCounterparty,
+      inn: `1C-TEST-${suffix}-DEL`,
+      name: `Deleted supplier ${suffix}`,
+      full_name: `Deleted supplier ${suffix}`,
+    }] },
+  });
+  assert.equal(deletedCounterpartyCreate.data.results[0].outcome, "created");
+  const deletedCounterpartySync = await fetchJson(`${apiRoot}/counterparties/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      type: "supplier",
+      id_1c: ids.deletedCounterparty,
+      inn: `1C-TEST-${suffix}-DEL`,
+      name: `Deleted supplier ${suffix}`,
+      full_name: `Deleted supplier ${suffix}`,
+      status: "deleted",
+    }] },
+  });
+  assert.equal(deletedCounterpartySync.data.results[0].outcome, "deleted");
+  const deletedPartyContract = await fetchJson(`${apiRoot}/contracts/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.contractForDeletedCounterparty,
+      contract_name: "Договор с удалённым контрагентом",
+      counterparty_type: "supplier",
+      counterparty_id_1c: ids.deletedCounterparty,
+    }] },
+  });
+  assert.equal(deletedPartyContract.data.results[0].outcome, "error");
+  assert.equal(deletedPartyContract.data.results[0].code, "counterparty_not_linked");
+  const deletedPartyContractRow = await pool.query(
+    "SELECT id FROM counterparty_contracts WHERE id_1c = $1::uuid",
+    [ids.contractForDeletedCounterparty],
+  );
+  assert.equal(deletedPartyContractRow.rows.length, 0, "contracts for a soft-deleted counterparty are not inserted");
+  const deleteWithDeletedCounterparty = await fetchJson(`${apiRoot}/contracts/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.contract,
+      contract_name: `1C contract updated ${suffix}`,
+      counterparty_type: "supplier",
+      counterparty_id_1c: ids.deletedCounterparty,
+      status: "deleted",
+    }] },
+  });
+  assert.equal(deleteWithDeletedCounterparty.data.results[0].outcome, "error");
+  assert.equal(deleteWithDeletedCounterparty.data.results[0].code, "counterparty_not_linked");
+  const contractAfterInvalidDelete = await pool.query(
+    "SELECT contract_name, contract_number, contract_date::text AS contract_date, supplier_id FROM counterparty_contracts WHERE id_1c = $1::uuid",
+    [ids.contract],
+  );
+  assert.deepEqual(contractAfterInvalidDelete.rows[0], contractBeforeInvalidUpdate.rows[0], "an unresolved counterparty must not delete an existing contract");
+
+  // Keep coverage for historical unlinked records: new imports are rejected,
+  // but an existing legacy row may still be linked when its counterparty arrives.
+  const legacyOrphanContract = await pool.query(
+    `INSERT INTO counterparty_contracts
+       (id_1c, counterparty_id_1c, counterparty_type, contract_name, contract_number, contract_date)
+     VALUES ($1::uuid, $2::uuid, 'supplier', 'Legacy pending contract', $3, '2026-11-05')
+     RETURNING id, id_1c, counterparty_id_1c, counterparty_type, supplier_id, buyer_id, carrier_id`,
+    [ids.legacyOrphanContract, ids.orphanCounterparty, `LEGACY-${suffix}`],
+  );
+  assert.equal(legacyOrphanContract.rows.length, 1);
   const orphanContractFromUiApi = await fetchJson("/api/contracts");
-  const orphanContractForUi = orphanContractFromUiApi.data.find((row) => row.id === orphanContractRow.rows[0].id);
+  const orphanContractForUi = orphanContractFromUiApi.data.find((row) => row.id === legacyOrphanContract.rows[0].id);
   assert.equal(orphanContractForUi.counterparty1cId, ids.orphanCounterparty);
   assert.equal(orphanContractForUi.counterpartyName, "Контрагент из 1С не найден");
   assert.equal(orphanContractForUi.counterpartyType, "supplier");
@@ -889,14 +1022,31 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
      FROM counterparty_contracts c
      JOIN suppliers s ON s.id = c.supplier_id
      WHERE c.id_1c = $1::uuid`,
-    [ids.orphanContract],
+    [ids.legacyOrphanContract],
   );
-  assert.equal(linkedOrphan.rows.length, 1, "syncing the missing supplier links its pending contracts automatically");
+  assert.equal(linkedOrphan.rows.length, 1, "syncing the missing supplier links a pre-existing legacy contract");
   assert.equal(linkedOrphan.rows[0].supplier_id_1c, ids.orphanCounterparty);
   const linkedContractFromUiApi = await fetchJson("/api/contracts");
-  const linkedContractForUi = linkedContractFromUiApi.data.find((row) => row.id === orphanContractRow.rows[0].id);
+  const linkedContractForUi = linkedContractFromUiApi.data.find((row) => row.id === legacyOrphanContract.rows[0].id);
   assert.equal(linkedContractForUi.counterpartyName, `Late supplier ${suffix}`);
   assert.equal(linkedContractForUi.supplierId, linkedOrphan.rows[0].supplier_id);
+  const retriedRejectedContract = await fetchJson(`${apiRoot}/contracts/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.orphanContract,
+      contract_name: "Повторно переданный договор",
+      counterparty_type: "supplier",
+      counterparty_id_1c: ids.orphanCounterparty,
+    }] },
+  });
+  assert.equal(retriedRejectedContract.data.results[0].outcome, "created");
+  const retriedContractRow = await pool.query(
+    "SELECT supplier_id FROM counterparty_contracts WHERE id_1c = $1::uuid",
+    [ids.orphanContract],
+  );
+  assert.equal(retriedContractRow.rows[0].supplier_id, linkedOrphan.rows[0].supplier_id);
 
   const localBase = await pool.query(
     "INSERT INTO bases (name, base_type, location) VALUES ($1, 'wholesale', $2) RETURNING id",
