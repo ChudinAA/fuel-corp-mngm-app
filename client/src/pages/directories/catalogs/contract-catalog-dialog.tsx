@@ -13,7 +13,7 @@ import {
 import { Loader2 } from "lucide-react";
 
 type Contract = {
-  id: string; contractName: string; contractNumber: string; contractDate: string;
+  id: string; contractName: string; contractNumber: string | null; contractDate: string | null;
   supplierId: string | null; buyerId: string | null; carrierId: string | null;
   parentContractId: string | null; counterpartyName: string;
   counterpartyType: "supplier" | "buyer" | "carrier";
@@ -59,7 +59,7 @@ export function ContractCatalogDialog({ open, editItem, initialParent, contracts
     if (!open) return;
     setForm(editItem ? {
       contractName: editItem.contractName,
-      contractNumber: editItem.contractNumber,
+      contractNumber: editItem.contractNumber || "",
       contractDate: editItem.contractDate?.slice(0, 10) || "",
       partyType: editItem.counterpartyType,
       partyId: editItem.supplierId || editItem.buyerId || editItem.carrierId || "",
@@ -128,7 +128,7 @@ export function ContractCatalogDialog({ open, editItem, initialParent, contracts
               <div className="space-y-1.5"><Label htmlFor="contract-party-type">Сторона договора</Label><select id="contract-party-type" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.partyType} onChange={(event) => setForm({ ...form, partyType: event.target.value as ContractForm["partyType"], partyId: "", parentContractId: "" })}><option value="supplier">Поставщик</option><option value="buyer">Покупатель</option><option value="carrier">Перевозчик</option></select></div>
               <div className="space-y-1.5"><Label htmlFor="contract-party">Контрагент</Label><select id="contract-party" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.partyId} onChange={(event) => setForm({ ...form, partyId: event.target.value, parentContractId: "" })} required><option value="">Выберите</option>{parties.map((party) => <option key={party.id} value={party.id}>{party.name}</option>)}</select></div>
             </div>
-            <div className="space-y-1.5"><Label htmlFor="contract-parent">Связь с договором</Label><select id="contract-parent" required={!!(initialParent || editItem?.parentContractId)} disabled={!!initialParent} className="h-10 w-full rounded-md border bg-background px-3 text-sm disabled:opacity-70" value={form.parentContractId} onChange={(event) => setForm({ ...form, parentContractId: event.target.value })}>{!initialParent && !editItem?.parentContractId && <option value="">Основной договор</option>}{parentOptions.map((item) => <option key={item.id} value={item.id}>№ {item.contractNumber} · {item.contractName}{item.counterpartyGroupNames?.length ? ` · общая группа 1С: ${item.counterpartyGroupNames.join(", ")}` : ""}</option>)}</select><p className="text-xs text-muted-foreground">Для приложения обязательно укажите основной договор.</p></div>
+              <div className="space-y-1.5"><Label htmlFor="contract-parent">Связь с договором</Label><select id="contract-parent" required={!!(initialParent || editItem?.parentContractId)} disabled={!!initialParent} className="h-10 w-full rounded-md border bg-background px-3 text-sm disabled:opacity-70" value={form.parentContractId} onChange={(event) => setForm({ ...form, parentContractId: event.target.value })}>{!initialParent && !editItem?.parentContractId && <option value="">Основной договор</option>}{parentOptions.map((item) => <option key={item.id} value={item.id}>№ {item.contractNumber || "не указан"} · {item.contractName}{item.counterpartyGroupNames?.length ? ` · общая группа 1С: ${item.counterpartyGroupNames.join(", ")}` : ""}</option>)}</select><p className="text-xs text-muted-foreground">Для приложения обязательно укажите основной договор.</p></div>
             <div className="flex justify-end gap-2 pt-1"><Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>Отмена</Button><Button type="submit" disabled={save.isPending}>{save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{save.isPending ? "Сохранение…" : editItem ? "Сохранить" : "Создать"}</Button></div>
           </form>
         </MinimizableDialogContent>

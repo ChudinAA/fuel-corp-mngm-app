@@ -4,7 +4,7 @@ export interface PriceContractCandidate {
   id: string;
   contractDate?: string | Date | null;
   createdAt?: string | Date | null;
-  contractNumber: string;
+  contractNumber?: string | null;
   parentContractId?: string | null;
 }
 
@@ -20,7 +20,7 @@ export function getLatestPriceContract<T extends PriceContractCandidate>(contrac
   };
   const sorted = [...contracts].sort((a, b) =>
     dateKey(b).localeCompare(dateKey(a)) ||
-    numberOrder.compare(b.contractNumber, a.contractNumber) ||
+    numberOrder.compare(b.contractNumber ?? "", a.contractNumber ?? "") ||
     Number(Boolean(b.parentContractId)) - Number(Boolean(a.parentContractId)) ||
     a.id.localeCompare(b.id),
   );

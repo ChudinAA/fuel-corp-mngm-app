@@ -75,14 +75,14 @@ export class AuditService {
         try {
           const [row] = await db.select({ number: counterpartyContracts.contractNumber, name: counterpartyContracts.contractName })
             .from(counterpartyContracts).where(eq(counterpartyContracts.id, id)).limit(1);
-          return row ? `${row.number} · ${row.name}` : null;
+          return row ? `${row.number || "Без номера"} · ${row.name}` : null;
         } catch { return null; }
       },
       parentContractId: async (id) => {
         try {
           const [row] = await db.select({ number: counterpartyContracts.contractNumber, name: counterpartyContracts.contractName })
             .from(counterpartyContracts).where(eq(counterpartyContracts.id, id)).limit(1);
-          return row ? `${row.number} · ${row.name}` : null;
+          return row ? `${row.number || "Без номера"} · ${row.name}` : null;
         } catch { return null; }
       },
       nomenclatureId: async (id) => {

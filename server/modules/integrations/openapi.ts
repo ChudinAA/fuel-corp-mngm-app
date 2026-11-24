@@ -157,12 +157,12 @@ export const openApiSpec = {
       },
       ContractSyncItem: {
         type: "object",
-        required: ["id_1c", "contract_name", "contract_number", "contract_date", "counterparty_type", "counterparty_id_1c"],
+        required: ["id_1c", "contract_name", "counterparty_type", "counterparty_id_1c"],
         properties: {
           id_1c: schemaRef("Id1c"),
           contract_name: { type: "string", maxLength: 500 },
-          contract_number: { type: "string", maxLength: 120 },
-          contract_date: { type: "string", format: "date" },
+          contract_number: { type: "string", nullable: true, maxLength: 120, description: "Optional; null or blank values are stored as null." },
+          contract_date: { type: "string", format: "date", nullable: true, description: "Optional; null or blank values are stored as null." },
           counterparty_type: schemaRef("CounterpartyType"),
           counterparty_id_1c: schemaRef("Id1c"),
           parent_contract_id_1c: nullableUuid,

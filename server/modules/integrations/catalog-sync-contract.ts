@@ -2,6 +2,14 @@ import { z } from "zod";
 
 const externalId = z.string().trim().uuid();
 const status = z.string().trim().max(64).nullable().optional();
+const nullableTrimmedString = (maxLength: number) => z.preprocess(
+  (value) => value == null || (typeof value === "string" && value.trim() === "") ? null : value,
+  z.string().trim().max(maxLength).nullable(),
+);
+const nullableDate = z.preprocess(
+  (value) => value == null || (typeof value === "string" && value.trim() === "") ? null : value,
+  z.string().date().nullable(),
+);
 const batch = <T extends z.ZodTypeAny>(item: T) =>
   z.object({ items: z.array(item).min(1).max(500) }).strict();
 const positiveDecimal = z.union([
@@ -18,8 +26,8 @@ const warehouse1cType = z.enum([
 export const contractSyncItemSchema = z.object({
   id_1c: externalId,
   contract_name: z.string().trim().min(1).max(500),
-  contract_number: z.string().trim().min(1).max(120),
-  contract_date: z.string().date(),
+  contract_number: nullableTrimmedString(120),
+  contract_date: nullableDate,
   counterparty_type: z.enum(["supplier", "customer", "carrier"]),
   counterparty_id_1c: externalId,
   parent_contract_id_1c: externalId.nullable().optional(),

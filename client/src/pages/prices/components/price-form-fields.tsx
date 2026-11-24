@@ -659,7 +659,7 @@ export function PriceFormFields({
               <SelectContent>
                 {!isPriceContractRequired(counterpartyType) && <SelectItem value="__none__">Без договора</SelectItem>}
                 {contractsForParty.map((item) => <SelectItem key={item.id} value={item.id}>
-                  {item.contractNumber} — {item.contractName}{item.parentContractId ? " (приложение)" : ""}{item.counterpartyGroupNames?.length ? " · общая группа 1С" : ""}
+                  {item.contractNumber || "Без номера"} — {item.contractName}{item.parentContractId ? " (приложение)" : ""}{item.counterpartyGroupNames?.length ? " · общая группа 1С" : ""}
                 </SelectItem>)}
               </SelectContent>
             </Select>

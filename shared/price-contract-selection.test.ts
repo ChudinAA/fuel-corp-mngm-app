@@ -39,6 +39,17 @@ test("empty directory and creation date fallback", () => {
   ])?.id, "new");
 });
 
+test("missing date and number are safe and preserve date-first selection", () => {
+  assert.equal(getLatestPriceContract([
+    { id: "dated", contractNumber: "1", contractDate: "2026-01-01", createdAt: "2026-01-01" },
+    { id: "undated", contractNumber: null, contractDate: null, createdAt: "2026-02-01" },
+  ])?.id, "undated");
+  assert.equal(getLatestPriceContract([
+    { id: "parent", contractNumber: null, contractDate: "2026-02-01" },
+    { id: "appendix", contractNumber: null, contractDate: "2026-02-01", parentContractId: "parent" },
+  ])?.id, "appendix");
+});
+
 test("only refueling abroad allows a new price without a contract", () => {
   assert.equal(isPriceContractRequired(COUNTERPARTY_TYPE.REFUELING_ABROAD), false);
   for (const type of [COUNTERPARTY_TYPE.WHOLESALE, COUNTERPARTY_TYPE.REFUELING, COUNTERPARTY_TYPE.TRANSPORTATION]) {

@@ -405,9 +405,9 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       `INSERT INTO counterparty_contracts
          (id_1c, counterparty_id_1c, counterparty_type, integration_status,
           contract_name, contract_number, contract_date)
-       VALUES ($1, $2, 'supplier', 'active', $3, $4, '2026-11-19')
+        VALUES ($1, $2, 'supplier', 'active', $3, NULL, NULL)
        RETURNING id`,
-      [orphanContractId1c, orphanCounterpartyId1c, `UI contract with missing party ${suffix}`, `UI-MISSING-${suffix}`],
+      [orphanContractId1c, orphanCounterpartyId1c, `UI contract with missing party ${suffix}`],
     );
     const sharedContractId = insertedContract.rows[0].id;
     const contractResponse = await cdp.evaluate(
@@ -437,6 +437,8 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     const visibleOrphanContract = await cdp.evaluate(`document.querySelector('[data-testid="contract-row-${orphanContract.rows[0].id}"]')?.innerText ?? ""`);
     assert.ok(visibleOrphanContract.includes("Не найден в приложении"));
     assert.ok(visibleOrphanContract.includes(`Id_1c: ${orphanCounterpartyId1c}`));
+    assert.ok(visibleOrphanContract.includes("№ не указан"), "the directory identifies a missing contract number");
+    assert.ok(visibleOrphanContract.includes("—"), "the directory shows a placeholder for the missing date");
     const secondGroupName = supplierNames.rows.find((row) => row.id !== primarySupplier.id).name;
     await cdp.evaluate(`(() => {
       const input = document.querySelector('[aria-label="Поиск договоров"]');

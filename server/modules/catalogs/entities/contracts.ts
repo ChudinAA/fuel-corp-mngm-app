@@ -17,8 +17,8 @@ export const counterpartyContracts = pgTable(
     parent1cId: uuid("parent_id_1c"),
     integrationStatus: text("integration_status"),
     contractName: text("contract_name").notNull(),
-    contractNumber: text("contract_number").notNull(),
-    contractDate: date("contract_date").notNull(),
+    contractNumber: text("contract_number"),
+    contractDate: date("contract_date"),
     supplierId: uuid("supplier_id").references(() => suppliers.id),
     buyerId: uuid("buyer_id").references(() => customers.id),
     carrierId: uuid("carrier_id").references(() => logisticsCarriers.id),
@@ -86,6 +86,7 @@ export const counterpartyContractBaseSchema = createInsertSchema(counterpartyCon
     parent1cId: z.string().uuid().nullable().optional(),
     integrationStatus: z.string().nullable().optional(),
     parentContractId: z.string().uuid().nullable().optional(),
+    contractNumber: z.string().trim().min(1, "Укажите номер договора").max(120),
     contractDate: z.string().min(1, "Укажите дату договора"),
   });
 

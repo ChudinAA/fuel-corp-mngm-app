@@ -20,8 +20,8 @@ type Contract = {
   id: string;
   id1c?: string | null;
   contractName: string;
-  contractNumber: string;
-  contractDate: string;
+  contractNumber: string | null;
+  contractDate: string | null;
   supplierId: string | null;
   buyerId: string | null;
   carrierId: string | null;
@@ -67,7 +67,7 @@ export function ContractsTab() {
   });
 
   const matching = useMemo(() => contracts.filter((item) => {
-    const haystack = `${item.contractName} ${item.contractNumber} ${item.counterpartyName} ${item.counterparty1cId || ""} ${item.counterpartyGroupNames?.join(" ") || ""} ${partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || ""}`.toLocaleLowerCase("ru");
+    const haystack = `${item.contractName} ${item.contractNumber || ""} ${item.counterpartyName} ${item.counterparty1cId || ""} ${item.counterpartyGroupNames?.join(" ") || ""} ${partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || ""}`.toLocaleLowerCase("ru");
     return haystack.includes(search.trim().toLocaleLowerCase("ru"))
       && (recordType === "all" || (recordType === "appendix" ? !!item.parentContractId : !item.parentContractId))
       && (partyType === "all" || item.counterpartyType === partyType);
@@ -135,7 +135,7 @@ export function ContractsTab() {
                       {item.parentContractId && <Badge variant="secondary" className="hidden shrink-0 sm:inline-flex">Приложение</Badge>}
                       <Integration1CSourceBadge id1c={item.id1c} />
                     </div>
-                    <p className="truncate text-sm text-muted-foreground">№ {item.contractNumber} <span className="sm:hidden">· {item.contractDate?.slice(0, 10) || "—"}</span></p>
+                    <p className="truncate text-sm text-muted-foreground">№ {item.contractNumber || "не указан"} <span className="sm:hidden">· {item.contractDate?.slice(0, 10) || "—"}</span></p>
                     {item.counterpartyGroupNames?.length ? (
                       <div className="mt-1 min-w-0 space-y-1 sm:hidden">
                         <span className="flex items-center gap-1.5">

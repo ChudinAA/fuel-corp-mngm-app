@@ -18,6 +18,8 @@ const ids = {
   unknownDeletion: randomUUID(),
   ambiguous: randomUUID(),
   contract: randomUUID(),
+  contractWithoutFields: randomUUID(),
+  contractWithExplicitNulls: randomUUID(),
   orphanContract: randomUUID(),
   orphanCounterparty: randomUUID(),
   sharedContract: randomUUID(),
@@ -180,6 +182,43 @@ async function verifyCatalogMigration() {
   }
 }
 
+async function verifyOptionalContractDetailsMigration() {
+  const client = await pool.connect();
+  const migrationSql = await readFile(
+    new URL("../migrations/0120_optional_1c_contract_number_date.sql", import.meta.url),
+    "utf8",
+  );
+  try {
+    await client.query(`
+      CREATE TEMP TABLE counterparty_contracts (
+        contract_number text NOT NULL,
+        contract_date date NOT NULL
+      )
+    `);
+    await client.query(
+      "INSERT INTO counterparty_contracts (contract_number, contract_date) VALUES ('OLD-1', '2026-01-15')",
+    );
+    await client.query(migrationSql);
+
+    const nullability = await client.query(
+      `SELECT attname, attnotnull
+       FROM pg_attribute
+       WHERE attrelid = 'counterparty_contracts'::regclass
+         AND attname IN ('contract_number', 'contract_date')`,
+    );
+    assert.equal(nullability.rows.length, 2);
+    assert.ok(nullability.rows.every((column) => !column.attnotnull), "the migration makes both contract details nullable");
+    const existing = await client.query("SELECT contract_number, contract_date::text AS contract_date FROM counterparty_contracts");
+    assert.equal(existing.rows[0].contract_number, "OLD-1");
+    assert.equal(existing.rows[0].contract_date, "2026-01-15", "existing contract details are preserved");
+    await client.query(
+      "INSERT INTO counterparty_contracts (contract_number, contract_date) VALUES (NULL, NULL)",
+    );
+  } finally {
+    client.release(true);
+  }
+}
+
 after(async () => {
   try {
     if (trackedRequestIds.size) {
@@ -206,13 +245,13 @@ after(async () => {
     if (editorAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [editorAppendixId]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = ANY($1::text[])", [[
       ids.supplier, ids.customer, ids.carrier, ids.matchedSupplier, ids.longInnSupplier, ids.unknownDeletion, ids.ambiguous, ids.orphanCounterparty,
-      ids.contract, ids.orphanContract, ids.sharedContract, ids.sharedAppendix, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.nomenclature,
+      ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.orphanContract, ids.sharedContract, ids.sharedAppendix, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.nomenclature,
       ids.existingCurrency, ids.targetCurrency, ids.currencyNew, ids.existingRate, ids.newRate,
     ]]);
     if (sharedAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [sharedAppendixId]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [ids.sharedAppendix]);
     if (sharedGroupPriceId) await pool.query("DELETE FROM prices WHERE id = $1", [sharedGroupPriceId]);
-    await pool.query("DELETE FROM counterparty_contracts WHERE id = $1 OR id_1c = ANY($2::uuid[])", [editorContractId ?? null, [ids.contract, ids.sharedContract, ids.sharedBuyerContract]]);
+    await pool.query("DELETE FROM counterparty_contracts WHERE id = $1 OR id_1c = ANY($2::uuid[])", [editorContractId ?? null, [ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.sharedContract, ids.sharedBuyerContract]]);
     if (ambiguousSupplierContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [ambiguousSupplierContractId]);
     await pool.query("DELETE FROM nomenclature WHERE id = $1 OR id_1c = $2::uuid", [editorNomenclatureId ?? null, ids.nomenclature]);
     if (localContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [localContractId]);
@@ -264,6 +303,7 @@ after(async () => {
 test("1C API authenticates and syncs counterparties, contracts and catalogs with audit and access control", async () => {
   assert.ok(baseUrl, "E2E_BASE_URL is required");
   await verifyCatalogMigration();
+  await verifyOptionalContractDetailsMigration();
   await loginAdmin();
 
   const initialStatus = await fetchJson("/api/admin/integrations/1c/status");
@@ -557,6 +597,90 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     }] },
   });
   assert.equal(updatedContractSync.data.results[0].outcome, "updated", "repeated Id_1c updates the existing contract");
+  const omittedContractDetails = await fetchJson(`${apiRoot}/contracts/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.contractWithoutFields,
+      contract_name: `1C contract without details ${suffix}`,
+      counterparty_type: "supplier",
+      counterparty_id_1c: ids.supplier,
+    }] },
+  });
+  assert.equal(omittedContractDetails.response.status, 200, "1C may omit contract number and date");
+  assert.equal(omittedContractDetails.data.results[0].outcome, "created");
+  const omittedContractRow = await pool.query(
+    "SELECT contract_number, contract_date FROM counterparty_contracts WHERE id_1c = $1::uuid",
+    [ids.contractWithoutFields],
+  );
+  assert.deepEqual(omittedContractRow.rows[0], { contract_number: null, contract_date: null });
+
+  const explicitEmptyContractDetails = await fetchJson(`${apiRoot}/contracts/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.contractWithExplicitNulls,
+      contract_name: `1C contract with empty details ${suffix}`,
+      contract_number: null,
+      contract_date: "",
+      counterparty_type: "supplier",
+      counterparty_id_1c: ids.supplier,
+    }] },
+  });
+  assert.equal(explicitEmptyContractDetails.response.status, 200, "1C may send null or empty details");
+  assert.equal(explicitEmptyContractDetails.data.results[0].outcome, "created");
+  const explicitEmptyContractRow = await pool.query(
+    "SELECT contract_number, contract_date FROM counterparty_contracts WHERE id_1c = $1::uuid",
+    [ids.contractWithExplicitNulls],
+  );
+  assert.deepEqual(explicitEmptyContractRow.rows[0], { contract_number: null, contract_date: null });
+
+  const updateContractDetails = async (details) => fetchJson(`${apiRoot}/contracts/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.contractWithExplicitNulls,
+      contract_name: `1C contract with empty details ${suffix}`,
+      counterparty_type: "supplier",
+      counterparty_id_1c: ids.supplier,
+      ...details,
+    }] },
+  });
+  const fillContractDetails = await updateContractDetails({
+    contract_number: `OPT-${suffix}`,
+    contract_date: "2026-11-05",
+  });
+  assert.equal(fillContractDetails.data.results[0].outcome, "updated");
+  const clearWithExplicitEmpty = await updateContractDetails({
+    contract_number: "",
+    contract_date: null,
+  });
+  assert.equal(clearWithExplicitEmpty.data.results[0].outcome, "updated", "blank strings and null clear synced values");
+  const clearContractDetails = await updateContractDetails({});
+  assert.equal(clearContractDetails.data.results[0].outcome, "updated", "a resync without details clears previous values");
+  const clearedContractRow = await pool.query(
+    "SELECT contract_number, contract_date FROM counterparty_contracts WHERE id_1c = $1::uuid",
+    [ids.contractWithExplicitNulls],
+  );
+  assert.deepEqual(clearedContractRow.rows[0], { contract_number: null, contract_date: null });
+
+  const invalidContractDate = await fetchJson(`${apiRoot}/contracts/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: randomUUID(),
+      contract_name: "Договор с некорректной датой",
+      contract_number: "INVALID-DATE",
+      contract_date: "2026-02-30",
+      counterparty_type: "supplier",
+      counterparty_id_1c: ids.supplier,
+    }] },
+  });
+  assert.equal(invalidContractDate.response.status, 400, "non-empty invalid dates remain rejected");
   const localCurrencies = await pool.query(
     `INSERT INTO currencies (code, name, symbol, is_active)
      VALUES ($1, 'Local base name', '¤', true), ($2, 'Local target name', '¤¤', true)
@@ -707,6 +831,13 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   );
   assert.equal(contractLinkColumns.rows.length, 2);
   assert.ok(contractLinkColumns.rows.every((column) => column.data_type === "uuid"));
+  const optionalContractColumns = await pool.query(
+    `SELECT column_name, is_nullable FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = 'counterparty_contracts'
+       AND column_name IN ('contract_number', 'contract_date')`,
+  );
+  assert.equal(optionalContractColumns.rows.length, 2);
+  assert.ok(optionalContractColumns.rows.every((column) => column.is_nullable === "YES"));
 
   const contractWithoutParty = await fetchJson(`${apiRoot}/contracts/sync`, {
     method: "POST",
@@ -939,6 +1070,13 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   const exportedCatalog = await fetchJson(`${apiRoot}/contracts`, { token: firstKey, cookie: null });
   assert.ok(exportedCatalog.data.items.some((item) => item.id_1c === ids.contract));
   assert.ok(exportedCatalog.data.items.some((item) => item.contract_number === `LOCAL-${suffix}` && item.id_1c === null));
+  const exportedWithoutDetails = exportedCatalog.data.items.find((item) => item.id_1c === ids.contractWithoutFields);
+  assert.ok(exportedWithoutDetails, "the integration export includes contracts without details");
+  assert.equal(exportedWithoutDetails.contract_number, null);
+  assert.equal(exportedWithoutDetails.contract_date, null);
+  const exportedAfterClearingDetails = exportedCatalog.data.items.find((item) => item.id_1c === ids.contractWithExplicitNulls);
+  assert.equal(exportedAfterClearingDetails?.contract_number, null);
+  assert.equal(exportedAfterClearingDetails?.contract_date, null);
   assert.equal(exportedCatalog.data.count, exportedCatalog.data.items.length);
   const [exportedTypes, exportedUnits, exportedNomenclature] = await Promise.all([
     fetchJson(`${apiRoot}/nomenclature-types`, { token: firstKey, cookie: null }),
@@ -985,6 +1123,10 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     ["supplier_warehouse", "custodian_warehouse", "stationary_warehouse", "mobile_tank"],
   );
   assert.ok(publicOpenApi.data.paths["/contracts/sync"]);
+  const contractSyncSchema = publicOpenApi.data.components.schemas.ContractSyncItem;
+  assert.deepEqual(contractSyncSchema.required, ["id_1c", "contract_name", "counterparty_type", "counterparty_id_1c"]);
+  assert.equal(contractSyncSchema.properties.contract_number.nullable, true);
+  assert.equal(contractSyncSchema.properties.contract_date.nullable, true);
   assert.ok(publicOpenApi.data.paths["/currencies/sync"]);
   assert.ok(publicOpenApi.data.paths["/exchange-rates"]);
   assert.ok(publicOpenApi.data.paths["/bases"]);
@@ -1177,6 +1319,27 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   });
   assert.equal(manualContract.response.status, 201, "ordinary users can create an unlinked contract");
   editorContractId = manualContract.data.id;
+  const manualContractWithoutDetails = await fetchJson("/api/contracts", {
+    method: "POST",
+    cookie: editorCookie,
+    body: {
+      contractName: `Manual without details ${suffix}`,
+      supplierId: supplier.rows[0].id,
+    },
+  });
+  assert.equal(manualContractWithoutDetails.response.status, 400, "manual contract creation still requires a number and date");
+  const manualContractClearedNumber = await fetchJson(`/api/contracts/${editorContractId}`, {
+    method: "PATCH",
+    cookie: editorCookie,
+    body: { contractNumber: null },
+  });
+  assert.equal(manualContractClearedNumber.response.status, 400, "manual contract edits cannot clear a required number");
+  const manualContractClearedDate = await fetchJson(`/api/contracts/${editorContractId}`, {
+    method: "PATCH",
+    cookie: editorCookie,
+    body: { contractDate: null },
+  });
+  assert.equal(manualContractClearedDate.response.status, 400, "manual contract edits cannot clear a required date");
   const editorAppendix = await fetchJson("/api/contracts", {
     method: "POST",
     cookie: editorCookie,
