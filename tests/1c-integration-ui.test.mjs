@@ -15,6 +15,8 @@ const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
 const id1c = randomUUID();
 const contractId1c = randomUUID();
 const orphanContractId1c = randomUUID();
+const numberMissingContractId1c = randomUUID();
+const dateMissingContractId1c = randomUUID();
 const orphanCounterpartyId1c = randomUUID();
 const warehouseId1c = randomUUID();
 const equipmentId1c = randomUUID();
@@ -35,6 +37,8 @@ after(async () => {
   try {
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [contractId1c]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [orphanContractId1c]);
+    await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [numberMissingContractId1c]);
+    await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [dateMissingContractId1c]);
     await pool.query("DELETE FROM counterparty_contracts WHERE contract_number = $1", [`UI-LOCAL-${suffix}`]);
   await pool.query("DELETE FROM warehouses WHERE id_1c = $1::uuid", [warehouseId1c]);
   await pool.query("DELETE FROM equipments WHERE id_1c = $1::uuid", [equipmentId1c]);
@@ -202,6 +206,30 @@ async function waitFor(cdp, expression, label, timeoutMs = 15_000) {
     await delay(150);
   }
   throw new Error(`Timed out waiting for ${label}; last state: ${JSON.stringify(last)}`);
+}
+
+async function selectContractOption(cdp, testId, label) {
+  await cdp.evaluate(`document.querySelector('[data-testid="${testId}"]')?.click()`);
+  const labelJson = JSON.stringify(label);
+  await waitFor(
+    cdp,
+    `Array.from(document.querySelectorAll('[role="option"]'))
+      .some((option) => option.innerText.trim() === ${labelJson})`,
+    `contract filter option ${label}`,
+  );
+  const selected = await cdp.evaluate(`(() => {
+    const option = Array.from(document.querySelectorAll('[role="option"]'))
+      .find((item) => item.innerText.trim() === ${labelJson});
+    if (!option) return false;
+    option.click();
+    return true;
+  })()`);
+  assert.equal(selected, true, `Expected contract filter option "${label}"`);
+  await waitFor(
+    cdp,
+    `document.querySelector('[data-testid="${testId}"]')?.innerText.includes(${labelJson})`,
+    `contract filter ${testId} to show ${label}`,
+  );
 }
 
 async function stopBrowser() {
@@ -455,6 +483,74 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.dataset.testid)`,
     );
     assert.deepEqual(searchedRows, [`contract-row-${sharedContractId}`], "search by any local group name finds the single shared contract row");
+    const numberMissingContract = await pool.query(
+      `INSERT INTO counterparty_contracts
+         (id_1c, counterparty_id_1c, counterparty_type, integration_status,
+          contract_name, contract_number, contract_date, supplier_id)
+        VALUES ($1, $2, 'supplier', 'active', $3, NULL, '2026-11-20', $4)
+       RETURNING id`,
+      [numberMissingContractId1c, id1c, `UI missing-number contract ${suffix}`, primarySupplier.id],
+    );
+    const dateMissingContract = await pool.query(
+      `INSERT INTO counterparty_contracts
+         (id_1c, counterparty_id_1c, counterparty_type, integration_status,
+          contract_name, contract_number, contract_date, supplier_id)
+        VALUES ($1, $2, 'supplier', 'active', $3, $4, NULL, $5)
+       RETURNING id`,
+      [dateMissingContractId1c, id1c, `UI missing-date contract ${suffix}`, `UI-DATE-${suffix}`, primarySupplier.id],
+    );
+    await cdp.send("Page.reload");
+    await waitFor(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="contract-row-${numberMissingContract.rows[0].id}"]')) &&
+       Boolean(document.querySelector('[data-testid="contract-row-${dateMissingContract.rows[0].id}"]'))`,
+      "new contracts to load in the directory",
+    );
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('[aria-label="Поиск договоров"]');
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setValue.call(input, "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await selectContractOption(cdp, "select-contract-details-filter", "Без номера");
+    let filteredContractRows = await cdp.evaluate(
+      `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.dataset.testid).sort()`,
+    );
+    assert.deepEqual(filteredContractRows, [
+      `contract-row-${numberMissingContract.rows[0].id}`,
+      `contract-row-${orphanContract.rows[0].id}`,
+    ].sort(), "the missing-number filter includes records with a numberless contract");
+    await selectContractOption(cdp, "select-contract-details-filter", "Без даты");
+    filteredContractRows = await cdp.evaluate(
+      `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.dataset.testid).sort()`,
+    );
+    assert.deepEqual(filteredContractRows, [
+      `contract-row-${dateMissingContract.rows[0].id}`,
+      `contract-row-${orphanContract.rows[0].id}`,
+    ].sort(), "the missing-date filter includes records with a dateless contract");
+    await selectContractOption(cdp, "select-contract-details-filter", "Без номера и даты");
+    filteredContractRows = await cdp.evaluate(
+      `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.dataset.testid)`,
+    );
+    assert.deepEqual(filteredContractRows, [`contract-row-${orphanContract.rows[0].id}`], "the both-missing filter requires both contract details to be absent");
+    await selectContractOption(cdp, "select-contract-details-filter", "Без номера или даты");
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('[aria-label="Поиск договоров"]');
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setValue.call(input, ${JSON.stringify(`UI contract with missing party ${suffix}`)});
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await selectContractOption(cdp, "select-contract-record-type", "Основные договоры");
+    await selectContractOption(cdp, "select-contract-party-type", "Поставщики");
+    await waitFor(
+      cdp,
+      `document.querySelectorAll('[data-testid^="contract-row-"]').length === 1`,
+      "the missing-details filter to work with search, record type, and counterparty type",
+    );
+    filteredContractRows = await cdp.evaluate(
+      `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.dataset.testid)`,
+    );
+    assert.deepEqual(filteredContractRows, [`contract-row-${orphanContract.rows[0].id}`], "all contract filters apply together");
 
     const linkedWarehouseName = `UI warehouse ${suffix}`;
     const linkedEquipmentName = `UI mobile tank ${suffix}`;

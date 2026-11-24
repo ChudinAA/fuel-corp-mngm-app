@@ -43,6 +43,7 @@ export function ContractsTab() {
   const [search, setSearch] = useState("");
   const [recordType, setRecordType] = useState("all");
   const [partyType, setPartyType] = useState("all");
+  const [detailsFilter, setDetailsFilter] = useState("all");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Contract | null>(null);
   const [appendixParent, setAppendixParent] = useState<Contract | null>(null);
@@ -68,10 +69,18 @@ export function ContractsTab() {
 
   const matching = useMemo(() => contracts.filter((item) => {
     const haystack = `${item.contractName} ${item.contractNumber || ""} ${item.counterpartyName} ${item.counterparty1cId || ""} ${item.counterpartyGroupNames?.join(" ") || ""} ${partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || ""}`.toLocaleLowerCase("ru");
+    const missingNumber = !item.contractNumber?.trim();
+    const missingDate = !item.contractDate?.trim();
+    const detailsMatch = detailsFilter === "all"
+      || (detailsFilter === "missing-number" && missingNumber)
+      || (detailsFilter === "missing-date" && missingDate)
+      || (detailsFilter === "missing-either" && (missingNumber || missingDate))
+      || (detailsFilter === "missing-both" && missingNumber && missingDate);
     return haystack.includes(search.trim().toLocaleLowerCase("ru"))
       && (recordType === "all" || (recordType === "appendix" ? !!item.parentContractId : !item.parentContractId))
-      && (partyType === "all" || item.counterpartyType === partyType);
-  }), [contracts, search, recordType, partyType, partyNames]);
+      && (partyType === "all" || item.counterpartyType === partyType)
+      && detailsMatch;
+  }), [contracts, search, recordType, partyType, detailsFilter, partyNames]);
   const visibleRows = useMemo(() => {
     const matches = new Map(matching.map((item) => [item.id, item]));
     const byId = new Map(contracts.map((item) => [item.id, item]));
@@ -104,18 +113,28 @@ export function ContractsTab() {
         {hasPermission("directories", "create") && <Button size="sm" onClick={openCreate}><Plus className="mr-2 h-4 w-4" />Новый договор</Button>}
       </header>
 
-      <div className="flex flex-col gap-2 sm:flex-row">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         <div className="relative min-w-0 flex-1 sm:max-w-sm">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск по договору или контрагенту" className="pl-9" aria-label="Поиск договоров" />
         </div>
         <Select value={recordType} onValueChange={setRecordType}>
-          <SelectTrigger className="sm:w-44"><SelectValue placeholder="Тип записи" /></SelectTrigger>
+          <SelectTrigger className="sm:w-44" data-testid="select-contract-record-type"><SelectValue placeholder="Тип записи" /></SelectTrigger>
           <SelectContent><SelectItem value="all">Договоры и приложения</SelectItem><SelectItem value="contract">Основные договоры</SelectItem><SelectItem value="appendix">Приложения</SelectItem></SelectContent>
         </Select>
         <Select value={partyType} onValueChange={setPartyType}>
-          <SelectTrigger className="sm:w-40"><SelectValue placeholder="Контрагент" /></SelectTrigger>
+          <SelectTrigger className="sm:w-40" data-testid="select-contract-party-type"><SelectValue placeholder="Контрагент" /></SelectTrigger>
           <SelectContent><SelectItem value="all">Все контрагенты</SelectItem><SelectItem value="supplier">Поставщики</SelectItem><SelectItem value="buyer">Покупатели</SelectItem><SelectItem value="carrier">Перевозчики</SelectItem></SelectContent>
+        </Select>
+        <Select value={detailsFilter} onValueChange={setDetailsFilter}>
+          <SelectTrigger className="sm:w-52" data-testid="select-contract-details-filter"><SelectValue placeholder="Реквизиты" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Все реквизиты</SelectItem>
+            <SelectItem value="missing-number">Без номера</SelectItem>
+            <SelectItem value="missing-date">Без даты</SelectItem>
+            <SelectItem value="missing-either">Без номера или даты</SelectItem>
+            <SelectItem value="missing-both">Без номера и даты</SelectItem>
+          </SelectContent>
         </Select>
       </div>
 

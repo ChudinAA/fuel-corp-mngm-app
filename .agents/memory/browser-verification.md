@@ -35,9 +35,9 @@ For forms that save a parent record and related chain rows through several HTTP 
 
 When a browser test changes fixture data directly in PostgreSQL, an already-open React Query session may continue showing its cached result.
 
-**Why:** toggling a nomenclature default in the database during an active UI test did not reliably refresh the client query; reloading also introduced a transient route state.
+**Why:** toggling a nomenclature default in the database during an active UI test did not reliably refresh the client query; a full reload can briefly leave the browser on a transient route state.
 
-**How to apply:** prepare missing-default fixtures before the browser session starts, or use a separate clean session. Do not assume a direct database update invalidates client query caches.
+**How to apply:** prepare fixtures before the browser session starts, or use a separate clean session. If direct database inserts are unavoidable after the session starts, reload and wait for the exact target rows before asserting; do not assume the write invalidates client query caches.
 
 Radix popovers and dialogs render through portals outside the page's `main` element, and some dialogs reset inputs when their related query finishes.
 
