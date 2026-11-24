@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getLatestPriceContract, isPriceContractRequired } from "./price-contract-selection";
+import {
+  getLatestPriceContract,
+  getMissingPriceContractDetails,
+  isPriceContractRequired,
+} from "./price-contract-selection";
 import { COUNTERPARTY_TYPE } from "./constants";
 
 test("latest contract date wins over number and database insertion time", () => {
@@ -55,4 +59,11 @@ test("only refueling abroad allows a new price without a contract", () => {
   for (const type of [COUNTERPARTY_TYPE.WHOLESALE, COUNTERPARTY_TYPE.REFUELING, COUNTERPARTY_TYPE.TRANSPORTATION]) {
     assert.equal(isPriceContractRequired(type), true);
   }
+});
+
+test("detects missing contract number and date without rejecting the contract", () => {
+  assert.deepEqual(getMissingPriceContractDetails({ contractNumber: null, contractDate: null }), ["номер", "дата"]);
+  assert.deepEqual(getMissingPriceContractDetails({ contractNumber: "  ", contractDate: "2026-01-01" }), ["номер"]);
+  assert.deepEqual(getMissingPriceContractDetails({ contractNumber: "A-1", contractDate: "" }), ["дата"]);
+  assert.deepEqual(getMissingPriceContractDetails({ contractNumber: "A-1", contractDate: new Date("2026-01-01") }), []);
 });

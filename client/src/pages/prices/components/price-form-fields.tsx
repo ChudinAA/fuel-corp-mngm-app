@@ -1,5 +1,5 @@
 import { Combobox } from "@/components/ui/combobox";
-import { isPriceContractRequired } from "@shared/price-contract-selection";
+import { getMissingPriceContractDetails, isPriceContractRequired } from "@shared/price-contract-selection";
 import {
   FormField,
   FormItem,
@@ -19,7 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { X, Plus } from "lucide-react";
+import { AlertTriangle, X, Plus } from "lucide-react";
 import type {
   Control,
   FieldArrayWithId,
@@ -74,6 +74,7 @@ export function PriceFormFields({
   const productType = useWatch({ control, name: "productType" });
   const limitType = useWatch({ control, name: "limitType" });
   const contractLimitEnabled = useWatch({ control, name: "contractLimitEnabled" });
+  const selectedContractId = useWatch({ control, name: "contractId" });
   const isLimitEnabled = contractLimitEnabled !== false;
   const { data: contractList = [] } = useQuery<any[]>({ queryKey: ["/api/contracts"] });
   const { data: nomenclatureList = [], isSuccess: nomenclatureLoaded } = useQuery<any[]>({ queryKey: ["/api/nomenclature"] });
@@ -82,6 +83,10 @@ export function PriceFormFields({
       ? item.supplierId === counterpartyId || item.counterpartyGroupMemberIds?.includes(counterpartyId)
       : item.buyerId === counterpartyId || item.counterpartyGroupMemberIds?.includes(counterpartyId),
   );
+  const selectedContract = contractsForParty.find((item) => item.id === selectedContractId);
+  const missingContractDetails = selectedContract
+    ? getMissingPriceContractDetails(selectedContract)
+    : [];
   const nomenclatureForProduct = nomenclatureList.filter((item) => item.productType === productType);
   const selectedNomenclatureId = useWatch({ control, name: "nomenclatureId" });
 
@@ -663,6 +668,16 @@ export function PriceFormFields({
                 </SelectItem>)}
               </SelectContent>
             </Select>
+            {missingContractDetails.length > 0 && (
+              <p
+                className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400"
+                role="status"
+                data-testid="warning-price-contract-details"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                У выбранного договора отсутствуют: {missingContractDetails.join(" и ")}.
+              </p>
+            )}
             {contractsForParty.length === 0 && <p className="text-xs text-muted-foreground">Для выбранного контрагента договоры не заведены в справочнике.</p>}
             <FormMessage />
           </FormItem>

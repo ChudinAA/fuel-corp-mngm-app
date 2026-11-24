@@ -8,6 +8,19 @@ export interface PriceContractCandidate {
   parentContractId?: string | null;
 }
 
+export function getMissingPriceContractDetails(
+  contract: Pick<PriceContractCandidate, "contractDate" | "contractNumber">,
+): Array<"номер" | "дата"> {
+  const missing: Array<"номер" | "дата"> = [];
+  if (!contract.contractNumber?.trim()) missing.push("номер");
+  const hasDate =
+    contract.contractDate instanceof Date
+      ? !Number.isNaN(contract.contractDate.getTime())
+      : Boolean(contract.contractDate?.trim());
+  if (!hasDate) missing.push("дата");
+  return missing;
+}
+
 const numberOrder = new Intl.Collator("ru", { numeric: true, sensitivity: "base" });
 
 /** Contract date is authoritative; creation time is only a fallback for undated records. */
