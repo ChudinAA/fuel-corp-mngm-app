@@ -603,7 +603,7 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     await waitFor(
       cdp,
       `document.querySelector('[data-testid="contract-count"]')?.innerText.toLocaleLowerCase().includes("из 2") &&
-       document.querySelector('[data-testid="contract-row-${dateMissingContract.rows[0].id}"]')`,
+       Boolean(document.querySelector('[data-testid="contract-row-${dateMissingContract.rows[0].id}"]'))`,
       "the missing-date filter results",
     );
     filteredContractRows = await cdp.evaluate(
@@ -617,7 +617,7 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     await waitFor(
       cdp,
       `document.querySelector('[data-testid="contract-count"]')?.innerText.toLocaleLowerCase().includes("из 1") &&
-       document.querySelector('[data-testid="contract-row-${orphanContract.rows[0].id}"]')`,
+       Boolean(document.querySelector('[data-testid="contract-row-${orphanContract.rows[0].id}"]'))`,
       "the both-details-missing result",
     );
     filteredContractRows = await cdp.evaluate(
