@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { format, isValid } from "date-fns";
 import { ru } from "date-fns/locale";
 import { History, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 type CounterpartyType = "supplier" | "customer" | "carrier";
 
@@ -36,7 +37,7 @@ export function CounterpartyLinkHistory({
   entityId,
   enabled,
 }: CounterpartyLinkHistoryProps) {
-  const { data, isLoading, isError } = useQuery<{ history: LinkHistoryEntry[] }>({
+  const { data, isLoading, isError, error, refetch } = useQuery<{ history: LinkHistoryEntry[] }>({
     queryKey: [`/api/admin/integrations/1c/counterparty-links/${type}/${entityId}/history`],
     enabled: Boolean(enabled && entityId),
     staleTime: 0,
@@ -55,7 +56,13 @@ export function CounterpartyLinkHistory({
           Загрузка истории...
         </p>
       ) : isError ? (
-        <p className="text-xs text-destructive">Не удалось загрузить историю связей.</p>
+        <div role="alert" className="space-y-2">
+          <p className="text-xs text-destructive">История связей временно недоступна.</p>
+          <p className="text-xs text-muted-foreground">{error.message}</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
+            Повторить загрузку
+          </Button>
+        </div>
       ) : data?.history.length ? (
         <ol className="space-y-3">
           {data.history.map((entry) => {
@@ -80,7 +87,7 @@ export function CounterpartyLinkHistory({
           })}
         </ol>
       ) : (
-        <p className="text-xs text-muted-foreground">Изменений привязки пока не было.</p>
+        <p className="text-xs text-muted-foreground">Нет истории связей.</p>
       )}
     </section>
   );

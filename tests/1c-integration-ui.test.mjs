@@ -20,6 +20,9 @@ const dateMissingContractId1c = randomUUID();
 const orphanCounterpartyId1c = randomUUID();
 const warehouseId1c = randomUUID();
 const equipmentId1c = randomUUID();
+const linkHistoryId1c = randomUUID();
+const linkHistoryEntityId = randomUUID();
+const linkHistoryInn = `1C-UI-HISTORY-${suffix}`;
 const types = [
   { type: "supplier", table: "suppliers", inn: `1C-UI-${suffix}-S`, incomingName: `Входящий поставщик ${suffix}` },
   { type: "customer", table: "customers", inn: `1C-UI-${suffix}-C`, incomingName: `Входящий покупатель ${suffix}` },
@@ -43,6 +46,8 @@ after(async () => {
   await pool.query("DELETE FROM warehouses WHERE id_1c = $1::uuid", [warehouseId1c]);
   await pool.query("DELETE FROM equipments WHERE id_1c = $1::uuid", [equipmentId1c]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = $1", [id1c]);
+    await pool.query("DELETE FROM integration_change_logs WHERE entity_id = $1", [linkHistoryEntityId]);
+    await pool.query("DELETE FROM suppliers WHERE id = $1", [linkHistoryEntityId]);
     for (const { table, inn } of types) {
       await pool.query(`DELETE FROM ${table} WHERE inn = $1`, [inn]);
     }
@@ -232,6 +237,46 @@ async function selectContractOption(cdp, testId, label) {
   );
 }
 
+async function openSupplierEditDialog(cdp, supplierId) {
+  await cdp.evaluate(`(() => {
+    window.history.pushState({}, "", "/counterparties?tab=suppliers");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  })()`);
+  const rowSelector = `[data-testid="row-supplier-${supplierId}"]`;
+  await waitFor(cdp, `Boolean(document.querySelector(${JSON.stringify(rowSelector)}))`, "history test supplier row");
+  const point = await cdp.evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(rowSelector)});
+    row.scrollIntoView({ block: "center" });
+    const trigger = row.querySelector('button[aria-haspopup="menu"]');
+    if (!trigger) return null;
+    const rect = trigger.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })()`);
+  assert.ok(point, "supplier row exposes its actions menu");
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: point.x,
+    y: point.y,
+    button: "left",
+    clickCount: 1,
+  });
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: point.x,
+    y: point.y,
+    button: "left",
+    clickCount: 1,
+  });
+  await waitFor(
+    cdp,
+    `Array.from(document.querySelectorAll('[role="menuitem"]')).some((item) => item.innerText.includes("Редактировать"))`,
+    "supplier edit menu action",
+  );
+  await cdp.evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]'))
+    .find((item) => item.innerText.includes("Редактировать"))?.click()`);
+  await waitFor(cdp, `Boolean(document.querySelector('[data-testid="input-supplier-id-1c"]'))`, "supplier ID form field");
+}
+
 async function stopBrowser() {
   if (browser && browser.exitCode === null) {
     browser.kill("SIGTERM");
@@ -257,6 +302,10 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
   assert.ok(baseUrl, "E2E_BASE_URL is required");
   assert.ok(process.env.E2E_ADMIN_EMAIL && process.env.E2E_ADMIN_PASSWORD, "isolated admin credentials are available");
   await seedConflicts();
+  await pool.query(
+    "INSERT INTO suppliers (id, name, inn, is_active) VALUES ($1, $2, $3, true)",
+    [linkHistoryEntityId, `History supplier ${suffix}`, linkHistoryInn],
+  );
   const target = await startBrowser();
   const cdp = await connectPage(target);
   const failures = [];
@@ -623,6 +672,42 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
        Boolean(document.querySelector('[aria-label=${JSON.stringify(`Синхронизировано с 1С. ID: ${equipmentId1c}`)}]'))`,
       "synced refueling equipment card with its 1C ID",
     );
+
+    await openSupplierEditDialog(cdp, linkHistoryEntityId);
+    await waitFor(
+      cdp,
+      `document.body.innerText.includes("Нет истории связей.")`,
+      "an explicit empty-history state",
+    );
+    const historyWrites = await cdp.evaluate(`(async () => {
+      const url = ${JSON.stringify(`/api/admin/integrations/1c/counterparty-links/supplier/${linkHistoryEntityId}`)};
+      const statuses = [];
+      for (const id1c of [${JSON.stringify(linkHistoryId1c)}, null, ${JSON.stringify(linkHistoryId1c)}]) {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ id1c }),
+        });
+        statuses.push(response.status);
+      }
+      return statuses;
+    })()`);
+    assert.deepEqual(historyWrites, [200, 200, 200], "the UI session can assign, remove, and restore the same 1C ID");
+    await cdp.send("Page.reload");
+    await waitFor(cdp, `Boolean(document.querySelector("main"))`, "counterparty list after ID changes");
+    await openSupplierEditDialog(cdp, linkHistoryEntityId);
+    await waitFor(
+      cdp,
+      `document.querySelectorAll('[aria-label="История связей с 1С"] li').length === 3`,
+      "all three ID assignment, removal, and restoration events",
+    );
+    const linkHistoryText = await cdp.evaluate(
+      `document.querySelector('[aria-label="История связей с 1С"]')?.innerText`,
+    );
+    assert.ok(linkHistoryText.includes(linkHistoryId1c), "history shows the reassigned ID");
+    assert.ok(linkHistoryText.includes("Нет связи"), "history shows the deleted ID transition");
+    assert.equal(linkHistoryText.includes("временно недоступна"), false, "valid history is not shown as a load error");
 
     assert.deepEqual(failures, []);
   } finally {
