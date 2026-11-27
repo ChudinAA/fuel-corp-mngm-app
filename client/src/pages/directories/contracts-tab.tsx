@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
@@ -14,7 +14,9 @@ import { ContractCatalogDialog } from "./catalogs/contract-catalog-dialog";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { FilePlus2, FileText, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { FilePlus2, FileText, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
+
+const PAGE_SIZE = 100;
 
 type Contract = {
   id: string;
@@ -30,8 +32,17 @@ type Contract = {
   counterpartyName: string;
   counterpartyType: "supplier" | "buyer" | "carrier";
   counterpartyGroupNames?: string[];
+  contextOnly?: boolean;
+  appendixCount?: number;
 };
 type Party = { id: string; name: string };
+type ContractPage = {
+  data: Contract[];
+  total: number;
+  offset: number;
+  matchingCount: number;
+  hasMore: boolean;
+};
 
 function hasMissingCounterparty(item: Contract) {
   return !item.supplierId && !item.buyerId && !item.carrierId && !!item.counterparty1cId;
@@ -44,11 +55,57 @@ export function ContractsTab() {
   const [recordType, setRecordType] = useState("all");
   const [partyType, setPartyType] = useState("all");
   const [detailsFilter, setDetailsFilter] = useState("all");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Contract | null>(null);
   const [appendixParent, setAppendixParent] = useState<Contract | null>(null);
   const [deleting, setDeleting] = useState<Contract | null>(null);
-  const { data: contracts = [], isLoading, isError, refetch } = useQuery<Contract[]>({ queryKey: ["/api/contracts"] });
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const {
+    data: pages,
+    isLoading,
+    isError,
+    refetch,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery<ContractPage>({
+    queryKey: ["/api/contracts/page", debouncedSearch.trim(), recordType, partyType, detailsFilter],
+    queryFn: async ({ pageParam = 0 }) => {
+      const params = new URLSearchParams({
+        limit: String(PAGE_SIZE),
+        offset: String(pageParam),
+        search: debouncedSearch.trim(),
+        recordType,
+        partyType,
+        detailsFilter,
+      });
+      const response = await apiRequest("GET", `/api/contracts/page?${params}`);
+      return response.json();
+    },
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore ? lastPage.offset + lastPage.matchingCount : undefined,
+  });
+  const pageRows = pages?.pages.flatMap((page) => page.data) ?? [];
+  const matching = pages?.pages.flatMap((page) => page.data.filter((item) => !item.contextOnly)) ?? [];
+  const contracts = useMemo(() => {
+    const byId = new Map<string, Contract>();
+    for (const item of pageRows) {
+      const previous = byId.get(item.id);
+      if (!previous || (previous.contextOnly && !item.contextOnly)) byId.set(item.id, item);
+    }
+    return Array.from(byId.values());
+  }, [pageRows]);
+  const totalMatching = pages?.pages[0]?.total ?? 0;
+  const loadedCount = pages?.pages.reduce((total, page) => total + page.matchingCount, 0) ?? 0;
+  const { data: catalogContracts = [] } = useQuery<Contract[]>({
+    queryKey: ["/api/contracts"],
+    enabled: dialogOpen,
+  });
   const { data: suppliers = [] } = useQuery<Party[]>({ queryKey: ["/api/suppliers"] });
   const { data: buyers = [] } = useQuery<Party[]>({ queryKey: ["/api/customers"] });
   const { data: carriers = [] } = useQuery<Party[]>({ queryKey: ["/api/logistics/carriers"] });
@@ -61,26 +118,13 @@ export function ContractsTab() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/contracts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/contracts/page"] });
       toast({ title: "Договор удалён" });
       setDeleting(null);
     },
     onError: (error: Error) => toast({ title: "Ошибка", description: error.message, variant: "destructive" }),
   });
 
-  const matching = useMemo(() => contracts.filter((item) => {
-    const haystack = `${item.contractName} ${item.contractNumber || ""} ${item.counterpartyName} ${item.counterparty1cId || ""} ${item.counterpartyGroupNames?.join(" ") || ""} ${partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || ""}`.toLocaleLowerCase("ru");
-    const missingNumber = !item.contractNumber?.trim();
-    const missingDate = !item.contractDate?.trim();
-    const detailsMatch = detailsFilter === "all"
-      || (detailsFilter === "missing-number" && missingNumber)
-      || (detailsFilter === "missing-date" && missingDate)
-      || (detailsFilter === "missing-either" && (missingNumber || missingDate))
-      || (detailsFilter === "missing-both" && missingNumber && missingDate);
-    return haystack.includes(search.trim().toLocaleLowerCase("ru"))
-      && (recordType === "all" || (recordType === "appendix" ? !!item.parentContractId : !item.parentContractId))
-      && (partyType === "all" || item.counterpartyType === partyType)
-      && detailsMatch;
-  }), [contracts, search, recordType, partyType, detailsFilter, partyNames]);
   const visibleRows = useMemo(() => {
     const matches = new Map(matching.map((item) => [item.id, item]));
     const byId = new Map(contracts.map((item) => [item.id, item]));
@@ -98,6 +142,10 @@ export function ContractsTab() {
       return rows.map((item) => ({ item, contextOnly: !matches.has(item.id) }));
     });
   }, [contracts, matching]);
+  const hasActiveFilters = Boolean(debouncedSearch.trim())
+    || recordType !== "all"
+    || partyType !== "all"
+    || detailsFilter !== "all";
 
   const openCreate = () => { setEditing(null); setDialogOpen(true); };
   const openEdit = (item: Contract) => { setEditing(item); setDialogOpen(true); };
@@ -140,11 +188,12 @@ export function ContractsTab() {
 
       <div className="overflow-hidden rounded-lg border">
         <div className="flex items-center justify-between bg-muted/50 px-4 py-2.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          <span>Договоры и приложения</span><span>{matching.length} {matching.length === 1 ? "запись" : "записей"}</span>
+          <span>Договоры и приложения</span>
+          <span data-testid="contract-count">Загружено {loadedCount} из {totalMatching}</span>
         </div>
         {isLoading ? <div className="space-y-2 p-4">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-12 w-full" />)}</div> :
           isError ? <div className="flex items-center justify-between gap-3 p-5 text-sm text-destructive"><span>Не удалось загрузить договоры</span><Button size="sm" variant="outline" onClick={() => refetch()}>Повторить</Button></div> :
-            visibleRows.length === 0 ? <div className="p-10 text-center"><FileText className="mx-auto mb-2 h-7 w-7 text-muted-foreground/60" /><p className="font-medium">{contracts.length ? "Ничего не найдено" : "Договоров пока нет"}</p><p className="mt-1 text-sm text-muted-foreground">{contracts.length ? "Измените поисковый запрос или фильтры." : "Создайте договор или приложение контрагента."}</p></div> :
+            visibleRows.length === 0 ? <div className="p-10 text-center"><FileText className="mx-auto mb-2 h-7 w-7 text-muted-foreground/60" /><p className="font-medium">{hasActiveFilters ? "Ничего не найдено" : "Договоров пока нет"}</p><p className="mt-1 text-sm text-muted-foreground">{hasActiveFilters ? "Измените поисковый запрос или фильтры." : "Создайте договор или приложение контрагента."}</p></div> :
               visibleRows.map(({ item, contextOnly }) => (
                 <div key={item.id} data-testid={`contract-row-${item.id}`} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-t px-3 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_110px_76px_40px] sm:gap-3 sm:px-4 ${item.parentContractId ? "bg-muted/15" : ""} ${contextOnly ? "opacity-70" : ""}`}>
                   <div className={`min-w-0 ${item.parentContractId ? "pl-5 sm:pl-8" : ""}`}>
@@ -187,7 +236,7 @@ export function ContractsTab() {
                     </span>
                   )}
                   <span className="hidden text-sm text-muted-foreground sm:block">{item.contractDate?.slice(0, 10) || "—"}</span>
-                  <span className="hidden text-xs text-muted-foreground sm:block">{item.parentContractId ? "" : `${contracts.filter((c) => c.parentContractId === item.id).length} прил.`}</span>
+                   <span className="hidden text-xs text-muted-foreground sm:block">{item.parentContractId ? "" : `${item.appendixCount ?? contracts.filter((c) => c.parentContractId === item.id).length} прил.`}</span>
                   <div className="flex items-center justify-end gap-1">
                     {!item.parentContractId && hasPermission("directories", "create") && <Button type="button" size="icon" variant="ghost" className="h-8 w-8" aria-label={`Добавить приложение к ${item.contractName}`} title="Добавить приложение" onClick={() => openAppendix(item)}><FilePlus2 className="h-4 w-4" /></Button>}
                   {(!item.id1c || isAdmin) && (
@@ -204,11 +253,32 @@ export function ContractsTab() {
                 </div>
               ))}
       </div>
+      {hasNextPage && (
+        <div className="flex justify-center">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void fetchNextPage()}
+            disabled={isFetchingNextPage}
+            className="w-full max-w-xs gap-2"
+            data-testid="button-load-more-contracts"
+          >
+            {isFetchingNextPage ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Загрузка...
+              </>
+            ) : (
+              "Загрузить еще"
+            )}
+          </Button>
+        </div>
+      )}
       <ContractCatalogDialog
         open={dialogOpen}
         editItem={editing}
         initialParent={appendixParent}
-        contracts={contracts}
+        contracts={catalogContracts}
         suppliers={suppliers}
         buyers={buyers}
         carriers={carriers}

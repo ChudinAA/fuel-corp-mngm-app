@@ -1,4 +1,17 @@
-import { and, asc, eq, isNull, inArray, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  exists,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "server/db";
 import {
   counterpartyContracts,
@@ -9,6 +22,13 @@ import {
   customers,
   logisticsCarriers,
 } from "@shared/schema";
+
+const supplierGroupOwner = alias(suppliers, "contract_supplier_group_owner");
+const supplierGroupMember = alias(suppliers, "contract_supplier_group_member");
+const customerGroupOwner = alias(customers, "contract_customer_group_owner");
+const customerGroupMember = alias(customers, "contract_customer_group_member");
+const carrierGroupOwner = alias(logisticsCarriers, "contract_carrier_group_owner");
+const carrierGroupMember = alias(logisticsCarriers, "contract_carrier_group_member");
 
 export class CatalogStorage {
   private async getCounterpartyGroupIds(
@@ -64,8 +84,11 @@ export class CatalogStorage {
     supplierId?: string;
     buyerId?: string;
     carrierId?: string;
+    contractIds?: string[];
   } = {}) {
+    if (filters.contractIds && filters.contractIds.length === 0) return [];
     const conditions: any[] = [isNull(counterpartyContracts.deletedAt)];
+    if (filters.contractIds) conditions.push(inArray(counterpartyContracts.id, filters.contractIds));
     if (filters.supplierId) {
       const ids = await this.getCounterpartyGroupIds("supplier", filters.supplierId);
       conditions.push(ids.length > 1
@@ -188,6 +211,204 @@ export class CatalogStorage {
         counterpartyGroupMemberIds: sharedGroup?.groupMemberIds,
       };
     });
+  }
+
+  async getContractsPage(filters: {
+    limit: number;
+    offset: number;
+    search?: string;
+    recordType?: "all" | "contract" | "appendix";
+    partyType?: "all" | "supplier" | "buyer" | "carrier";
+    detailsFilter?: "all" | "missing-number" | "missing-date" | "missing-either" | "missing-both";
+  }) {
+    const conditions: any[] = [isNull(counterpartyContracts.deletedAt)];
+    const searchText = filters.search?.trim();
+
+    if (filters.recordType === "contract") {
+      conditions.push(isNull(counterpartyContracts.parentContractId));
+    } else if (filters.recordType === "appendix") {
+      conditions.push(isNotNull(counterpartyContracts.parentContractId));
+    }
+
+    const noLocalCounterparty = and(
+      isNull(counterpartyContracts.supplierId),
+      isNull(counterpartyContracts.buyerId),
+      isNull(counterpartyContracts.carrierId),
+    );
+    if (filters.partyType === "supplier") {
+      conditions.push(or(
+        isNotNull(counterpartyContracts.supplierId),
+        and(noLocalCounterparty, eq(counterpartyContracts.counterpartyType, "supplier")),
+      ));
+    } else if (filters.partyType === "buyer") {
+      conditions.push(or(
+        isNotNull(counterpartyContracts.buyerId),
+        and(noLocalCounterparty, eq(counterpartyContracts.counterpartyType, "customer")),
+      ));
+    } else if (filters.partyType === "carrier") {
+      conditions.push(or(
+        isNotNull(counterpartyContracts.carrierId),
+        and(noLocalCounterparty, eq(counterpartyContracts.counterpartyType, "carrier")),
+      ));
+    }
+
+    const missingNumber = or(
+      isNull(counterpartyContracts.contractNumber),
+      sql`btrim(${counterpartyContracts.contractNumber}) = ''`,
+    );
+    const missingDate = isNull(counterpartyContracts.contractDate);
+    if (filters.detailsFilter === "missing-number") {
+      conditions.push(missingNumber);
+    } else if (filters.detailsFilter === "missing-date") {
+      conditions.push(missingDate);
+    } else if (filters.detailsFilter === "missing-either") {
+      conditions.push(or(missingNumber, missingDate));
+    } else if (filters.detailsFilter === "missing-both") {
+      conditions.push(and(missingNumber, missingDate));
+    }
+
+    if (searchText) {
+      const pattern = `%${searchText.replace(/[\\%_]/g, "\\$&")}%`;
+      const directPartyName = or(
+        exists(db.select({ id: suppliers.id }).from(suppliers).where(and(
+          eq(suppliers.id, counterpartyContracts.supplierId),
+          ilike(suppliers.name, pattern),
+        ))),
+        exists(db.select({ id: customers.id }).from(customers).where(and(
+          eq(customers.id, counterpartyContracts.buyerId),
+          ilike(customers.name, pattern),
+        ))),
+        exists(db.select({ id: logisticsCarriers.id }).from(logisticsCarriers).where(and(
+          eq(logisticsCarriers.id, counterpartyContracts.carrierId),
+          ilike(logisticsCarriers.name, pattern),
+        ))),
+      );
+      const groupPartyName = or(
+        exists(db.select({ id: supplierGroupMember.id })
+          .from(supplierGroupMember)
+          .innerJoin(supplierGroupOwner, eq(supplierGroupMember.integrationMappingId, supplierGroupOwner.integrationMappingId))
+          .where(and(
+            eq(supplierGroupOwner.id, counterpartyContracts.supplierId),
+            isNotNull(supplierGroupOwner.integrationMappingId),
+            eq(counterpartyContracts.counterpartyType, "supplier"),
+            sql`lower(${counterpartyContracts.counterparty1cId}::text) = lower(${supplierGroupOwner.external1cId})`,
+            ilike(supplierGroupMember.name, pattern),
+          ))),
+        exists(db.select({ id: customerGroupMember.id })
+          .from(customerGroupMember)
+          .innerJoin(customerGroupOwner, eq(customerGroupMember.integrationMappingId, customerGroupOwner.integrationMappingId))
+          .where(and(
+            eq(customerGroupOwner.id, counterpartyContracts.buyerId),
+            isNotNull(customerGroupOwner.integrationMappingId),
+            eq(counterpartyContracts.counterpartyType, "customer"),
+            sql`lower(${counterpartyContracts.counterparty1cId}::text) = lower(${customerGroupOwner.external1cId})`,
+            ilike(customerGroupMember.name, pattern),
+          ))),
+        exists(db.select({ id: carrierGroupMember.id })
+          .from(carrierGroupMember)
+          .innerJoin(carrierGroupOwner, eq(carrierGroupMember.integrationMappingId, carrierGroupOwner.integrationMappingId))
+          .where(and(
+            eq(carrierGroupOwner.id, counterpartyContracts.carrierId),
+            isNotNull(carrierGroupOwner.integrationMappingId),
+            eq(counterpartyContracts.counterpartyType, "carrier"),
+            sql`lower(${counterpartyContracts.counterparty1cId}::text) = lower(${carrierGroupOwner.external1cId})`,
+            ilike(carrierGroupMember.name, pattern),
+          ))),
+      );
+      conditions.push(or(
+        ilike(counterpartyContracts.contractName, pattern),
+        ilike(counterpartyContracts.contractNumber, pattern),
+        sql`${counterpartyContracts.counterparty1cId}::text ILIKE ${pattern}`,
+        directPartyName,
+        groupPartyName,
+        and(
+          isNull(counterpartyContracts.supplierId),
+          isNull(counterpartyContracts.buyerId),
+          isNull(counterpartyContracts.carrierId),
+          isNotNull(counterpartyContracts.counterparty1cId),
+          sql`'Контрагент из 1С не найден' ILIKE ${pattern}`,
+        ),
+      ));
+    }
+
+    const where = and(...conditions);
+    const [totalResult, pageRows] = await Promise.all([
+      db.select({ total: count() }).from(counterpartyContracts).where(where),
+      db.select({
+        id: counterpartyContracts.id,
+        parentContractId: counterpartyContracts.parentContractId,
+      }).from(counterpartyContracts)
+        .where(where)
+        .orderBy(
+          asc(counterpartyContracts.contractDate),
+          asc(counterpartyContracts.contractNumber),
+          asc(counterpartyContracts.id),
+        )
+        .limit(filters.limit)
+        .offset(filters.offset),
+    ]);
+
+    const total = totalResult[0]?.total ?? 0;
+    const matchingIds = pageRows.map((row) => row.id);
+    const matchingIdSet = new Set(matchingIds);
+    const contextParentIds = [...new Set(pageRows.flatMap((row) =>
+      row.parentContractId && !matchingIdSet.has(row.parentContractId) ? [row.parentContractId] : [],
+    ))];
+    const parentIds = [...new Set([
+      ...contextParentIds,
+      ...pageRows.flatMap((row) => !row.parentContractId ? [row.id] : []),
+    ])];
+    const [records, appendixCounts] = await Promise.all([
+      this.getContracts({ contractIds: [...matchingIds, ...contextParentIds] }),
+      parentIds.length
+        ? db.select({
+            parentContractId: counterpartyContracts.parentContractId,
+            total: count(),
+          }).from(counterpartyContracts)
+            .where(and(
+              isNull(counterpartyContracts.deletedAt),
+              inArray(counterpartyContracts.parentContractId, parentIds),
+            ))
+            .groupBy(counterpartyContracts.parentContractId)
+        : Promise.resolve([]),
+    ]);
+    const recordsById = new Map(records.map((record) => [record.id, record]));
+    const appendixCountByParent = new Map(
+      appendixCounts.map((row) => [row.parentContractId, row.total]),
+    );
+    const data: Array<Record<string, any>> = [];
+    const addedContextParents = new Set<string>();
+
+    for (const row of pageRows) {
+      if (row.parentContractId && !matchingIdSet.has(row.parentContractId) && !addedContextParents.has(row.parentContractId)) {
+        const parent = recordsById.get(row.parentContractId);
+        if (parent) {
+          data.push({
+            ...parent,
+            contextOnly: true,
+            appendixCount: appendixCountByParent.get(parent.id) ?? 0,
+          });
+          addedContextParents.add(parent.id);
+        }
+      }
+      const record = recordsById.get(row.id);
+      if (record) {
+        data.push({
+          ...record,
+          contextOnly: false,
+          appendixCount: appendixCountByParent.get(record.id) ?? 0,
+        });
+      }
+    }
+
+    return {
+      data,
+      total,
+      limit: filters.limit,
+      offset: filters.offset,
+      matchingCount: pageRows.length,
+      hasMore: filters.offset + pageRows.length < total,
+    };
   }
 
   async getContract(id: string) {

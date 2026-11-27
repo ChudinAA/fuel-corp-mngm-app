@@ -94,6 +94,7 @@ export function ContractCatalogDialog({ open, editItem, initialParent, contracts
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/contracts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/contracts/page"] });
       toast({ title: editItem ? "Договор обновлён" : "Договор добавлен" });
       setForm(blankForm());
       onOpenChange(false);

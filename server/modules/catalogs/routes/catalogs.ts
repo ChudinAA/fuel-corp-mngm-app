@@ -93,6 +93,25 @@ export function registerCatalogRoutes(app: Express) {
       res.status(500).json({ message: "Не удалось загрузить договоры" });
     }
   });
+  app.get("/api/contracts/page", requireAuth, view, async (req, res) => {
+    const pagination = z.object({
+      limit: z.coerce.number().int().min(1).max(100).default(100),
+      offset: z.coerce.number().int().min(0).default(0),
+      search: z.string().max(250).default(""),
+      recordType: z.enum(["all", "contract", "appendix"]).default("all"),
+      partyType: z.enum(["all", "supplier", "buyer", "carrier"]).default("all"),
+      detailsFilter: z.enum(["all", "missing-number", "missing-date", "missing-either", "missing-both"]).default("all"),
+    }).safeParse(req.query);
+    if (!pagination.success) {
+      return res.status(400).json({ message: "Укажите корректные параметры загрузки договоров" });
+    }
+    try {
+      res.json(await storage.catalogs.getContractsPage(pagination.data));
+    } catch (error) {
+      console.error("Get contract page failed:", error);
+      res.status(500).json({ message: "Не удалось загрузить договоры" });
+    }
+  });
   app.post("/api/contracts", requireAuth, create, rejectManaged1cFields, auditLog({
     entityType: ENTITY_TYPES.CONTRACT,
     operation: AUDIT_OPERATIONS.CREATE,

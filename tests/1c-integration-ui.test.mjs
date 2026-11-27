@@ -47,6 +47,7 @@ after(async () => {
   await pool.query("DELETE FROM equipments WHERE id_1c = $1::uuid", [equipmentId1c]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = $1", [id1c]);
     await pool.query("DELETE FROM integration_change_logs WHERE entity_id = $1", [linkHistoryEntityId]);
+    await pool.query("DELETE FROM counterparty_contracts WHERE contract_name LIKE $1", [`UI paged fixture ${suffix}%`]);
     await pool.query("DELETE FROM suppliers WHERE id = $1", [linkHistoryEntityId]);
     for (const { table, inn } of types) {
       await pool.query(`DELETE FROM ${table} WHERE inn = $1`, [inn]);
@@ -586,6 +587,11 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       input.dispatchEvent(new Event("input", { bubbles: true }));
     })()`);
     await selectContractOption(cdp, "select-contract-details-filter", "Без номера");
+    await waitFor(
+      cdp,
+      `document.querySelector('[data-testid="contract-count"]')?.innerText.toLocaleLowerCase().includes("из 2")`,
+      "the missing-number filter results",
+    );
     let filteredContractRows = await cdp.evaluate(
       `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.dataset.testid).sort()`,
     );
@@ -594,6 +600,12 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       `contract-row-${orphanContract.rows[0].id}`,
     ].sort(), "the missing-number filter includes records with a numberless contract");
     await selectContractOption(cdp, "select-contract-details-filter", "Без даты");
+    await waitFor(
+      cdp,
+      `document.querySelector('[data-testid="contract-count"]')?.innerText.toLocaleLowerCase().includes("из 2") &&
+       document.querySelector('[data-testid="contract-row-${dateMissingContract.rows[0].id}"]')`,
+      "the missing-date filter results",
+    );
     filteredContractRows = await cdp.evaluate(
       `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.dataset.testid).sort()`,
     );
@@ -602,6 +614,12 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       `contract-row-${orphanContract.rows[0].id}`,
     ].sort(), "the missing-date filter includes records with a dateless contract");
     await selectContractOption(cdp, "select-contract-details-filter", "Без номера и даты");
+    await waitFor(
+      cdp,
+      `document.querySelector('[data-testid="contract-count"]')?.innerText.toLocaleLowerCase().includes("из 1") &&
+       document.querySelector('[data-testid="contract-row-${orphanContract.rows[0].id}"]')`,
+      "the both-details-missing result",
+    );
     filteredContractRows = await cdp.evaluate(
       `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.dataset.testid)`,
     );
@@ -617,13 +635,114 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     await selectContractOption(cdp, "select-contract-party-type", "Поставщики");
     await waitFor(
       cdp,
-      `document.querySelectorAll('[data-testid^="contract-row-"]').length === 1`,
+      `document.querySelector('[data-testid="contract-row-${orphanContract.rows[0].id}"]') &&
+       document.querySelectorAll('[data-testid^="contract-row-"]').length === 1`,
       "the missing-details filter to work with search, record type, and counterparty type",
     );
     filteredContractRows = await cdp.evaluate(
       `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.dataset.testid)`,
     );
     assert.deepEqual(filteredContractRows, [`contract-row-${orphanContract.rows[0].id}`], "all contract filters apply together");
+
+    const pagedContractPrefix = `UI paged fixture ${suffix}`;
+    await pool.query(
+      `INSERT INTO counterparty_contracts
+         (contract_name, contract_number, contract_date, supplier_id)
+       SELECT $2 || ' ' || lpad(number::text, 3, '0'),
+              lpad(number::text, 3, '0'), '1900-01-01', $1
+       FROM generate_series(1, 99) AS number`,
+      [primarySupplier.id, pagedContractPrefix],
+    );
+    const pagedParent = await pool.query(
+      `INSERT INTO counterparty_contracts
+         (contract_name, contract_number, contract_date, supplier_id)
+       VALUES ($1, '100', '1900-01-01', $2)
+       RETURNING id`,
+      [`${pagedContractPrefix} 100 parent`, primarySupplier.id],
+    );
+    const pagedAppendix = await pool.query(
+      `INSERT INTO counterparty_contracts
+         (contract_name, contract_number, contract_date, supplier_id, parent_contract_id)
+       VALUES ($1, '101', '1900-01-01', $2, $3)
+       RETURNING id`,
+      [`${pagedContractPrefix} 101 appendix`, primarySupplier.id, pagedParent.rows[0].id],
+    );
+    await pool.query(
+      `INSERT INTO counterparty_contracts
+         (contract_name, contract_number, contract_date, supplier_id)
+       SELECT $2 || ' ' || lpad(number::text, 3, '0'),
+              lpad(number::text, 3, '0'), '1900-01-01', $1
+       FROM generate_series(102, 205) AS number`,
+      [primarySupplier.id, pagedContractPrefix],
+    );
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('[aria-label="Поиск договоров"]');
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setValue.call(input, ${JSON.stringify(pagedContractPrefix)});
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await selectContractOption(cdp, "select-contract-details-filter", "Все реквизиты");
+    await selectContractOption(cdp, "select-contract-record-type", "Договоры и приложения");
+    await selectContractOption(cdp, "select-contract-party-type", "Все контрагенты");
+    await waitFor(
+      cdp,
+      `document.querySelector('[data-testid="contract-count"]')?.innerText.toLocaleLowerCase().includes("100 из 205") &&
+       document.querySelectorAll('[data-testid^="contract-row-"]').length === 100`,
+      "the first 100 matching contracts and total count",
+    );
+    assert.ok(
+      await cdp.evaluate(`Boolean(document.querySelector('[data-testid="contract-row-${pagedParent.rows[0].id}"]'))`),
+      "the parent at the end of the first page appears",
+    );
+    assert.equal(
+      await cdp.evaluate(`Boolean(document.querySelector('[data-testid="contract-row-${pagedAppendix.rows[0].id}"]'))`),
+      false,
+      "the appendix starts on the next page",
+    );
+    const parentAppendixLabel = await cdp.evaluate(
+      `document.querySelector('[data-testid="contract-row-${pagedParent.rows[0].id}"]')?.innerText`,
+    );
+    assert.ok(parentAppendixLabel.includes("1 прил."), "the parent shows its appendix count across page boundaries");
+    await cdp.evaluate(`document.querySelector('[data-testid="button-load-more-contracts"]')?.click()`);
+    await waitFor(
+      cdp,
+      `document.querySelector('[data-testid="contract-count"]')?.innerText.toLocaleLowerCase().includes("200 из 205") &&
+       document.querySelectorAll('[data-testid^="contract-row-"]').length === 200`,
+      "the second page without repeating the parent row",
+    );
+    const pageBoundaryRows = await cdp.evaluate(`(() => {
+      const rows = Array.from(document.querySelectorAll('[data-testid^="contract-row-"]'));
+      return {
+        parentCount: rows.filter((row) => row.dataset.testid === ${JSON.stringify(`contract-row-${pagedParent.rows[0].id}`)}).length,
+        appendixIndex: rows.findIndex((row) => row.dataset.testid === ${JSON.stringify(`contract-row-${pagedAppendix.rows[0].id}`)}),
+        parentIndex: rows.findIndex((row) => row.dataset.testid === ${JSON.stringify(`contract-row-${pagedParent.rows[0].id}`)}),
+      };
+    })()`);
+    assert.equal(pageBoundaryRows.parentCount, 1, "context rows do not duplicate a parent already loaded");
+    assert.ok(pageBoundaryRows.parentIndex < pageBoundaryRows.appendixIndex, "the parent remains above its appendix");
+    await cdp.evaluate(`document.querySelector('[data-testid="button-load-more-contracts"]')?.click()`);
+    await waitFor(
+      cdp,
+      `document.querySelector('[data-testid="contract-count"]')?.innerText.toLocaleLowerCase().includes("205 из 205") &&
+       document.querySelectorAll('[data-testid^="contract-row-"]').length === 205 &&
+       !document.querySelector('[data-testid="button-load-more-contracts"]')`,
+      "the final page with all 205 unique contracts",
+    );
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('[aria-label="Поиск договоров"]');
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setValue.call(input, ${JSON.stringify(`${pagedContractPrefix} 205`)});
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await waitFor(
+      cdp,
+      `document.querySelectorAll('[data-testid^="contract-row-"]').length === 1`,
+      "searching a contract beyond the first 100 results",
+    );
+    const lastPagedContract = await cdp.evaluate(
+      `Array.from(document.querySelectorAll('[data-testid^="contract-row-"]')).map((row) => row.innerText)`,
+    );
+    assert.ok(lastPagedContract[0]?.includes(`${pagedContractPrefix} 205`));
 
     const linkedWarehouseName = `UI warehouse ${suffix}`;
     const linkedEquipmentName = `UI mobile tank ${suffix}`;
