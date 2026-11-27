@@ -38,6 +38,8 @@ export function CounterpartyLinksManager() {
   const { data, isLoading, error } = useQuery<{ groups: LinkGroup[] }>({
     queryKey: ["/api/admin/integrations/1c/counterparty-links"],
     queryFn: async () => checkResponse(await apiRequest("GET", "/api/admin/integrations/1c/counterparty-links")),
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 
   const action = useMutation({

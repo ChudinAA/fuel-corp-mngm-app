@@ -45,6 +45,12 @@ Radix popovers and dialogs render through portals outside the page's `main` elem
 
 **How to apply:** inspect the active portal through `document.body` or its dialog/popover role, and wait for related query data before entering values.
 
+When a value is displayed inside an input, assert its `.value` or accessible label instead of searching `document.body.innerText`.
+
+**Why:** input values are not part of `innerText`; checking the full page text for a shared ID that existed only in an input produced a false timeout.
+
+**How to apply:** use a field-specific selector and inspect `.value` for form values; use visible text assertions only for rendered labels and content.
+
 After triggering a UI mutation, do not immediately query the same record once and treat a missing result as a product failure; the save request may still be in flight.
 
 **Why:** the planning comment test occasionally fetched before its POST completed, although the comment appeared in the database moments later.
