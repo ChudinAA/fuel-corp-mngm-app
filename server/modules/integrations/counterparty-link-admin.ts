@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Express } from "express";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db";
 import { requireAdministrator } from "../../middleware/middleware";
@@ -10,6 +10,7 @@ import {
   integrationChangeLogs,
   logisticsCarriers,
   suppliers,
+  users,
 } from "@shared/schema";
 import { SSEService } from "../../services/sse-service";
 
@@ -22,6 +23,17 @@ type CounterpartyType = keyof typeof tableByType;
 
 function isCounterpartyType(value: string): value is CounterpartyType {
   return Object.prototype.hasOwnProperty.call(tableByType, value);
+}
+
+function linkHistorySnapshot(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const snapshot = value as Record<string, unknown>;
+  return {
+    id_1c: typeof snapshot.id_1c === "string" ? snapshot.id_1c : null,
+    integration_mapping_id: typeof snapshot.integration_mapping_id === "string"
+      ? snapshot.integration_mapping_id
+      : null,
+  };
 }
 
 function entityTopic(type: CounterpartyType) {
@@ -171,8 +183,8 @@ async function changeMappingId(
     }).where(eq(table.id, member.id)).returning();
     await writeManualAudit(tx, {
       requestId, type, entityId: member.id, id1c: newId1c,
-      oldData: auditSnapshot(member),
-      newData: auditSnapshot(updated),
+      oldData: { ...auditSnapshot(member), id_1c: mapping.external1cId },
+      newData: { ...auditSnapshot(updated), id_1c: newId1c },
     });
   }
   return { status: 200, memberIds: members.map((row: any) => row.id) };
@@ -180,6 +192,44 @@ async function changeMappingId(
 
 export function registerCounterpartyLinkAdminRoutes(app: Express) {
   const adminBase = "/api/admin/integrations/1c/counterparty-links";
+
+  app.get(`${adminBase}/:type/:entityId/history`, requireAdministrator, async (req, res) => {
+    const type = req.params.type;
+    if (!isCounterpartyType(type) || !z.string().uuid().safeParse(req.params.entityId).success) {
+      return res.status(400).json({ message: "Укажите тип и корректный идентификатор контрагента" });
+    }
+    try {
+      const history = await db.select({
+        id: integrationChangeLogs.id,
+        external1cId: integrationChangeLogs.external1cId,
+        oldData: integrationChangeLogs.oldData,
+        newData: integrationChangeLogs.newData,
+        createdAt: integrationChangeLogs.createdAt,
+        adminFirstName: users.firstName,
+        adminLastName: users.lastName,
+      }).from(integrationChangeLogs)
+        .leftJoin(users, eq(integrationChangeLogs.reviewedById, users.id))
+        .where(and(
+          eq(integrationChangeLogs.integration, "1c"),
+          eq(integrationChangeLogs.entityType, type),
+          eq(integrationChangeLogs.entityId, req.params.entityId),
+          eq(integrationChangeLogs.operation, "admin_link"),
+        ))
+        .orderBy(desc(integrationChangeLogs.createdAt), desc(integrationChangeLogs.id))
+        .limit(100);
+      res.json({ history: history.map((entry) => ({
+        id: entry.id,
+        external1cId: entry.external1cId,
+        oldData: linkHistorySnapshot(entry.oldData),
+        newData: linkHistorySnapshot(entry.newData),
+        createdAt: entry.createdAt,
+        adminName: [entry.adminFirstName, entry.adminLastName].filter(Boolean).join(" ") || "Администратор",
+      })) });
+    } catch (error) {
+      console.error("[1C integration] Counterparty link history could not be loaded:", (error as Error)?.message);
+      res.status(500).json({ message: "Не удалось загрузить историю связей с 1С" });
+    }
+  });
 
   app.get(adminBase, requireAdministrator, async (_req, res) => {
     try {

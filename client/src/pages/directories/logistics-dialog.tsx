@@ -52,6 +52,7 @@ import { formatTonnesForInput } from "@shared/units";
 import { BaseTypeBadge } from "@/components/base-type-badge";
 import { AddBaseDialog } from "./bases-dialog";
 import { useAuth } from "@/hooks/use-auth";
+import { CounterpartyLinkHistory } from "@/components/integration-1c/counterparty-link-history";
 
 export const LOGISTICS_TYPES = [
   { value: "carrier", label: "Перевозчик", icon: Truck },
@@ -297,6 +298,11 @@ export function AddLogisticsDialog({
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/logistics/carriers"] });
+      if (editItem?.type === "carrier" && isAdmin) {
+        queryClient.invalidateQueries({
+          queryKey: [`/api/admin/integrations/1c/counterparty-links/carrier/${editItem.data.id}/history`],
+        });
+      }
       queryClient.invalidateQueries({
         queryKey: ["/api/logistics/delivery-locations"],
       });
@@ -543,6 +549,13 @@ export function AddLogisticsDialog({
                         )}
                       </FormItem>
                     )}
+                  />
+                )}
+                {isAdmin && editItem?.type === "carrier" && (
+                  <CounterpartyLinkHistory
+                    type="carrier"
+                    entityId={editItem.data.id}
+                    enabled={open}
                   />
                 )}
                 <FormField

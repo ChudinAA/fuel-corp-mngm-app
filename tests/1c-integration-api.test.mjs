@@ -1446,6 +1446,11 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(adminLinkList.response.status, 200);
   const editorCannotListLinks = await fetchJson("/api/admin/integrations/1c/counterparty-links", { cookie: editorCookie });
   assert.equal(editorCannotListLinks.response.status, 403, "only administrators can manage shared links");
+  const editorCannotViewLinkHistory = await fetchJson(
+    `/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplier}/history`,
+    { cookie: editorCookie },
+  );
+  assert.equal(editorCannotViewLinkHistory.response.status, 403, "only administrators can view manual link history");
   const editorCannotAssignId = await fetchJson(`/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplier}`, {
     method: "POST",
     cookie: editorCookie,
@@ -1463,6 +1468,14 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     body: { id1c: ids.manualSupplier },
   });
   assert.equal(firstSupplierLink.response.status, 200);
+  const supplierLinkHistory = await fetchJson(
+    `/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplier}/history`,
+  );
+  assert.equal(supplierLinkHistory.response.status, 200);
+  assert.equal(supplierLinkHistory.data.history.length, 1);
+  assert.equal(supplierLinkHistory.data.history[0].oldData.id_1c, null);
+  assert.equal(supplierLinkHistory.data.history[0].newData.id_1c, ids.manualSupplier);
+  assert.ok(supplierLinkHistory.data.history[0].adminName, "history includes the administrator name");
   const secondSupplierLink = await fetchJson(`/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplierMismatch}`, {
     method: "POST",
     body: { id1c: ids.manualSupplier },
@@ -1499,6 +1512,14 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(groupAfterIdChange.rows.length, 2);
   assert.equal(groupAfterIdChange.rows.filter((row) => row.id_1c === ids.manualSupplierGroupId).length, 1);
   assert.ok(groupAfterIdChange.rows.every((row) => row.integration_mapping_id === adminManagedSupplierGroup.mappingId));
+  const sharedSupplierHistory = await fetchJson(
+    `/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplierMismatch}/history`,
+  );
+  const groupIdChange = sharedSupplierHistory.data.history.find(
+    (entry) => entry.oldData.integration_mapping_id && entry.newData.integration_mapping_id,
+  );
+  assert.equal(groupIdChange.oldData.id_1c, ids.manualSupplier, "shared history keeps the previous group ID");
+  assert.equal(groupIdChange.newData.id_1c, ids.manualSupplierGroupId, "shared history shows the new group ID");
 
   const primaryBeforeRemoval = groupAfterIdChange.rows.find((row) => row.id_1c === ids.manualSupplierGroupId);
   const removePrimary = await fetchJson(`/api/admin/integrations/1c/counterparty-links/supplier/${adminManagedSupplierGroup.mappingId}/members`, {
@@ -1523,6 +1544,12 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     body: { id1c: null },
   });
   assert.equal(clearCustomerLink.response.status, 200, "an administrator can clear a direct link");
+  const customerLinkHistory = await fetchJson(
+    `/api/admin/integrations/1c/counterparty-links/customer/${manualEntityIds.customer}/history`,
+  );
+  assert.ok(customerLinkHistory.data.history.some(
+    (entry) => entry.oldData.id_1c === ids.manualCustomerAssignedId && entry.newData.id_1c === null,
+  ), "customer history shows a removed link");
   const unlinkedCustomer = await pool.query("SELECT id_1c FROM customers WHERE id = $1", [manualEntityIds.customer]);
   assert.equal(unlinkedCustomer.rows[0].id_1c, null);
 
@@ -1536,6 +1563,13 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     body: { id1c: ids.manualCarrierReassignedId },
   });
   assert.equal(carrierRebind.response.status, 200, "an administrator can rebind a carrier to another free ID");
+  const carrierLinkHistory = await fetchJson(
+    `/api/admin/integrations/1c/counterparty-links/carrier/${manualEntityIds.carrier}/history`,
+  );
+  assert.ok(carrierLinkHistory.data.history.some(
+    (entry) => entry.oldData.id_1c === ids.manualCarrierAssignedId &&
+      entry.newData.id_1c === ids.manualCarrierReassignedId,
+  ), "carrier history shows the old and new links");
   const carrierStoredId = await pool.query("SELECT id_1c FROM logistics_carriers WHERE id = $1", [manualEntityIds.carrier]);
   assert.equal(carrierStoredId.rows[0].id_1c, ids.manualCarrierReassignedId);
   const manualLinkAudit = await pool.query(

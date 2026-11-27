@@ -43,6 +43,7 @@ import { Plus, Loader2, X } from "lucide-react";
 import type { Base, Customer } from "@shared/schema";
 import { Combobox } from "@/components/ui/combobox";
 import { BaseTypeBadge } from "@/components/base-type-badge";
+import { CounterpartyLinkHistory } from "@/components/integration-1c/counterparty-link-history";
 import { useAuth } from "@/hooks/use-auth";
 import { AddBaseDialog } from "../directories/bases-dialog";
 import { DateInput } from "@/components/ui/date-input";
@@ -260,6 +261,11 @@ export function AddCustomerDialog({
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/customers"] });
+      if (editCustomer && isAdmin) {
+        queryClient.invalidateQueries({
+          queryKey: [`/api/admin/integrations/1c/counterparty-links/customer/${editCustomer.id}/history`],
+        });
+      }
       toast({
         title: editCustomer ? "Покупатель обновлен" : "Покупатель добавлен",
         description: data?.linkError
@@ -469,6 +475,13 @@ export function AddCustomerDialog({
                     )}
                   </FormItem>
                 )}
+              />
+            )}
+            {isAdmin && editCustomer && (
+              <CounterpartyLinkHistory
+                type="customer"
+                entityId={editCustomer.id}
+                enabled={open}
               />
             )}
 

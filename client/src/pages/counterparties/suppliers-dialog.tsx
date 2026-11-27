@@ -42,6 +42,7 @@ import { Plus, Loader2, X, Warehouse } from "lucide-react";
 import type { Supplier, Base } from "@shared/schema";
 import type { Warehouse as WarehouseType } from "@shared/schema";
 import { BaseTypeBadge } from "@/components/base-type-badge";
+import { CounterpartyLinkHistory } from "@/components/integration-1c/counterparty-link-history";
 import { useAuth } from "@/hooks/use-auth";
 import { AddBaseDialog } from "../directories/bases-dialog";
 import { DateInput } from "@/components/ui/date-input";
@@ -276,6 +277,11 @@ export function AddSupplierDialog({
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/suppliers"] });
+      if (editItem && isAdmin) {
+        queryClient.invalidateQueries({
+          queryKey: [`/api/admin/integrations/1c/counterparty-links/supplier/${editItem.id}/history`],
+        });
+      }
       queryClient.invalidateQueries({ queryKey: ["/api/warehouses"] });
       queryClient.invalidateQueries({ queryKey: ["/api/storage-cards/advances"] });
       toast({
@@ -545,6 +551,13 @@ export function AddSupplierDialog({
                     )}
                   </FormItem>
                 )}
+              />
+            )}
+            {isAdmin && editItem && (
+              <CounterpartyLinkHistory
+                type="supplier"
+                entityId={editItem.id}
+                enabled={open}
               />
             )}
 
