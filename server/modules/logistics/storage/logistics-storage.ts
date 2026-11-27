@@ -1,7 +1,8 @@
-import { eq, asc, sql, isNull, and } from "drizzle-orm";
+import { eq, asc, sql, isNull, and, inArray } from "drizzle-orm";
 import { db } from "server/db";
 import {
   logisticsCarriers,
+  counterparty1cMappings,
   logisticsDeliveryLocations,
   logisticsVehicles,
   logisticsTrailers,
@@ -21,11 +22,20 @@ import type { ILogisticsStorage } from "./types";
 
 export class LogisticsStorage implements ILogisticsStorage {
   async getAllLogisticsCarriers(): Promise<LogisticsCarrier[]> {
-    return db
+    const rows = await db
       .select()
       .from(logisticsCarriers)
       .where(isNull(logisticsCarriers.deletedAt))
       .orderBy(asc(logisticsCarriers.name));
+    const mappingIds = [...new Set(rows.map((carrier) => carrier.integrationMappingId).filter((id): id is string => Boolean(id)))];
+    const mappingRows = mappingIds.length
+      ? await db.select().from(counterparty1cMappings).where(inArray(counterparty1cMappings.id, mappingIds))
+      : [];
+    const id1cByMapping = new Map(mappingRows.map((mapping) => [mapping.id, mapping.external1cId]));
+    return rows.map((carrier) => ({
+      ...carrier,
+      integration1cId: carrier.external1cId ?? (carrier.integrationMappingId ? id1cByMapping.get(carrier.integrationMappingId) ?? null : null),
+    }));
   }
 
   async getLogisticsCarrier(id: string): Promise<LogisticsCarrier | undefined> {
@@ -36,7 +46,14 @@ export class LogisticsStorage implements ILogisticsStorage {
         and(eq(logisticsCarriers.id, id), isNull(logisticsCarriers.deletedAt)),
       )
       .limit(1);
-    return carrier;
+    if (!carrier) return undefined;
+    const [mapping] = carrier.integrationMappingId
+      ? await db.select().from(counterparty1cMappings).where(eq(counterparty1cMappings.id, carrier.integrationMappingId)).limit(1)
+      : [];
+    return {
+      ...carrier,
+      integration1cId: carrier.external1cId ?? mapping?.external1cId ?? null,
+    } as LogisticsCarrier;
   }
 
   async createLogisticsCarrier(

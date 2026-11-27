@@ -74,6 +74,7 @@ const logisticsFormSchema = z
     description: z.string().optional(),
     address: z.string().optional(),
     inn: z.string().optional(),
+    id1c: z.string().optional().refine((value) => !value?.trim() || z.string().uuid().safeParse(value.trim()).success, "ID 1С должен быть UUID"),
     contactPerson: z.string().optional(),
     coordinates: z.string().optional(),
     storageCost: z.string().optional(),
@@ -154,6 +155,7 @@ export function AddLogisticsDialog({
       description: "",
       isActive: true,
       inn: "",
+      id1c: "",
       fullName: "",
       contactPerson: "",
       phone: "",
@@ -187,6 +189,7 @@ export function AddLogisticsDialog({
     form.setValue("fullName", "");
     form.setValue("contactPerson", "");
     form.setValue("phone", "");
+    if (selectedType !== "carrier") form.setValue("id1c", "");
     form.setValue("address", "");
     form.setValue("coordinates", "");
     form.setValue("carrierId", undefined);
@@ -206,7 +209,7 @@ export function AddLogisticsDialog({
   }, [selectedType, form]);
 
   const createMutation = useMutation({
-    mutationFn: async (data: LogisticsFormData) => {
+    mutationFn: async ({ values: data, confirmGroupUpdate }: { values: LogisticsFormData; confirmGroupUpdate: boolean }) => {
       let endpoint = "";
       let payload: Record<string, unknown> = {};
 
@@ -274,7 +277,23 @@ export function AddLogisticsDialog({
         endpoint,
         payload,
       );
-      return res.json();
+      const entity = await res.json();
+      const currentId = (editItem?.type === "carrier"
+        ? ((editItem.data.integration1cId ?? editItem.data.external1cId ?? "") as string)
+        : "").trim();
+      const requestedId = data.type === "carrier" ? data.id1c?.trim() ?? "" : "";
+      let linkError: string | null = null;
+      if (isAdmin && data.type === "carrier" && (editItem ? requestedId !== currentId : Boolean(requestedId))) {
+        try {
+          await apiRequest("POST", `/api/admin/integrations/1c/counterparty-links/carrier/${entity.id}`, {
+            id1c: requestedId || null,
+            confirmGroupUpdate,
+          });
+        } catch (error) {
+          linkError = error instanceof Error ? error.message : "Не удалось сохранить ID 1С";
+        }
+      }
+      return { ...entity, linkError };
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/logistics/carriers"] });
@@ -288,9 +307,11 @@ export function AddLogisticsDialog({
       queryClient.invalidateQueries({ queryKey: ["/api/delivery-costs"] });
       toast({
         title: editItem ? "Запись обновлена" : "Запись добавлена",
-        description: editItem
-          ? "Изменения сохранены"
-          : "Новая запись сохранена в справочнике",
+        description: data?.linkError
+          ? `Карточка сохранена, но ID 1С не изменён: ${data.linkError}`
+          : editItem
+            ? "Изменения сохранены"
+            : "Новая запись сохранена в справочнике",
       });
       const currentType = form.getValues("type");
       form.reset({
@@ -299,6 +320,7 @@ export function AddLogisticsDialog({
         description: "",
         isActive: true,
         inn: "",
+        id1c: "",
         fullName: "",
         contactPerson: "",
         phone: "",
@@ -340,6 +362,7 @@ export function AddLogisticsDialog({
         formData.fullName = data.fullName || "";
         formData.description = data.description || "";
         formData.inn = data.inn || "";
+        formData.id1c = data.integration1cId ?? data.external1cId ?? "";
         formData.contactPerson = data.contactPerson || "";
         formData.phone = data.phone || "";
       } else if (editItem.type === "delivery_location") {
@@ -385,6 +408,7 @@ export function AddLogisticsDialog({
         description: "",
         isActive: true,
         inn: "",
+        id1c: "",
         fullName: "",
         contactPerson: "",
         phone: "",
@@ -436,7 +460,15 @@ export function AddLogisticsDialog({
             onSubmit={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              form.handleSubmit((data) => createMutation.mutate(data))(e);
+              form.handleSubmit((data) => {
+                const currentId = (editItem?.type === "carrier"
+                  ? ((editItem.data.integration1cId ?? editItem.data.external1cId ?? "") as string)
+                  : "").trim();
+                const requestedId = data.type === "carrier" ? data.id1c?.trim() ?? "" : "";
+                const confirmGroupUpdate = Boolean(isAdmin && editItem?.type === "carrier" && editItem.data.integrationMappingId && requestedId && requestedId !== currentId);
+                if (confirmGroupUpdate && !window.confirm("Этот ID используется всей общей группой. Изменить его для всех связанных карточек?")) return;
+                createMutation.mutate({ values: data, confirmGroupUpdate });
+              })(e);
             }}
             className="space-y-4"
           >
@@ -495,6 +527,24 @@ export function AddLogisticsDialog({
 
             {selectedType === "carrier" && (
               <>
+                {isAdmin && (
+                  <FormField
+                    control={form.control}
+                    name="id1c"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>ID 1С</FormLabel>
+                        <FormControl>
+                          <Input placeholder="UUID объекта в 1С" data-testid="input-carrier-id-1c" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                        {Boolean(editItem?.type === "carrier" && editItem.data.integrationMappingId) && (
+                          <p className="text-xs text-muted-foreground">Это общая связь: изменение ID затронет все карточки группы.</p>
+                        )}
+                      </FormItem>
+                    )}
+                  />
+                )}
                 <FormField
                   control={form.control}
                   name="fullName"

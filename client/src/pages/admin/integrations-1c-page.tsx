@@ -14,6 +14,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Input } from "@/components/ui/input";
 import { AlertTriangle, Check, Clipboard, Eye, KeyRound, Loader2, RefreshCw, Search, ShieldCheck, Trash2, X } from "lucide-react";
+import { CounterpartyLinksManager } from "./components/counterparty-links-manager";
 
 type IntegrationStatus = {
   activeKey: { id: string; keyPrefix: string; createdAt: string } | null;
@@ -159,6 +160,7 @@ function RequestLogEntry({ row, onShowDetails }: { row: any; onShowDetails: (row
 export default function Integration1CPage() {
   const { isAdmin } = useAuth();
   const { toast } = useToast();
+  const [counterpartyLinksVersion, setCounterpartyLinksVersion] = useState(0);
   const [newKey, setNewKey] = useState<string | null>(null);
   const [pendingDialogOpen, setPendingDialogOpen] = useState(false);
   const [changesDialogOpen, setChangesDialogOpen] = useState(false);
@@ -346,6 +348,8 @@ export default function Integration1CPage() {
         return next;
       });
       refresh();
+      setCounterpartyLinksVersion((version) => version + 1);
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/integrations/1c/counterparty-links"] });
       queryClient.invalidateQueries({ queryKey: ["/api/suppliers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/customers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/logistics/carriers"] });
@@ -515,6 +519,8 @@ export default function Integration1CPage() {
           </div>
         </CardHeader>
       </Card>
+
+      <CounterpartyLinksManager key={counterpartyLinksVersion} />
 
       <Card className="min-w-0">
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 pb-3">

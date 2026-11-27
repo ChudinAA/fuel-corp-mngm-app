@@ -232,6 +232,28 @@ async function selectContractOption(cdp, testId, label) {
   );
 }
 
+async function openEditAndAssertId(cdp, { path, rowExpression, inputSelector, expectedId, label }) {
+  await cdp.evaluate(`(() => {
+    window.history.pushState({}, "", ${JSON.stringify(path)});
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  })()`);
+  await waitFor(cdp, `Boolean((${rowExpression}))`, `${label} row`);
+  await cdp.evaluate(`(() => {
+    const row = (${rowExpression});
+    row?.querySelector("button")?.click();
+  })()`);
+  await waitFor(
+    cdp,
+    `Array.from(document.querySelectorAll('[role="menuitem"]')).some((item) => item.innerText.includes("Редактировать"))`,
+    `${label} edit action`,
+  );
+  await cdp.evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]'))
+    .find((item) => item.innerText.includes("Редактировать"))?.click()`);
+  await waitFor(cdp, `Boolean(document.querySelector(${JSON.stringify(inputSelector)}))`, `${label} ID field`);
+  const idValue = await cdp.evaluate(`document.querySelector(${JSON.stringify(inputSelector)})?.value`);
+  assert.equal(idValue, expectedId, `${label} edit form shows the current direct or shared ID`);
+}
+
 async function stopBrowser() {
   if (browser && browser.exitCode === null) {
     browser.kill("SIGTERM");
@@ -263,7 +285,8 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
   const stopListening = cdp.subscribe((method, params) => {
     if (method !== "Network.responseReceived" || !params.response?.url) return;
     const url = new URL(params.response.url);
-    if (url.pathname.startsWith("/api/admin/integrations/1c/conflicts") && params.response.status >= 400) {
+    if ((url.pathname.startsWith("/api/admin/integrations/1c/conflicts") ||
+      url.pathname.startsWith("/api/admin/integrations/1c/counterparty-links")) && params.response.status >= 400) {
       failures.push(`${params.response.status} ${url.pathname}`);
     }
   });
@@ -410,6 +433,29 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
         assert.equal(linkedEntities[index][0].id_1c, null);
       }
     }
+    await waitFor(
+      cdp,
+      `document.body.innerText.includes("Общие связи контрагентов")`,
+      "the shared-link manager section",
+    );
+    const sharedLinkPageState = await cdp.evaluate(`fetch("/api/admin/integrations/1c/counterparty-links")
+      .then(async (response) => ({ status: response.status, groups: (await response.json()).groups ?? [] }))`);
+    assert.equal(sharedLinkPageState.status, 200, "the shared-link manager API is available in the admin UI");
+    const expectedSupplierMemberNames = [
+      `Кандидат A supplier ${suffix}`,
+      `Кандидат B supplier ${suffix}`,
+    ];
+    assert.ok(sharedLinkPageState.groups.some((group) =>
+      group.type === "supplier" && group.id1c === id1c &&
+      expectedSupplierMemberNames.every((name) => group.members.some((member) => member.name === name)),
+    ), "the admin API lists the selected shared supplier group");
+    await waitFor(
+      cdp,
+      `document.body.innerText.includes(${JSON.stringify(id1c)}) &&
+       document.body.innerText.includes(${JSON.stringify(`Кандидат A supplier ${suffix}`)}) &&
+       document.body.innerText.includes(${JSON.stringify(`Кандидат B supplier ${suffix}`)})`,
+      "the shared-link manager to show the linked group",
+    );
     const primarySupplier = linkedEntities[0].find((row) => row.id_1c === id1c);
     assert.ok(primarySupplier, "one local supplier is the concrete owner of the 1C group");
     const supplierNames = await pool.query(
@@ -599,6 +645,31 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
        Boolean(document.querySelector('[aria-label=${JSON.stringify(`Синхронизировано с 1С. ID: ${equipmentId1c}`)}]'))`,
       "synced refueling equipment card with its 1C ID",
     );
+
+    const supplierEditId = candidateIds.get("supplier")[1];
+    await openEditAndAssertId(cdp, {
+      path: "/counterparties?tab=suppliers",
+      rowExpression: `document.querySelector('[data-testid="row-supplier-${supplierEditId}"]')`,
+      inputSelector: '[data-testid="input-supplier-id-1c"]',
+      expectedId: id1c,
+      label: "supplier",
+    });
+    const customerEditId = candidateIds.get("customer")[1];
+    await openEditAndAssertId(cdp, {
+      path: "/counterparties?tab=customers",
+      rowExpression: `document.querySelector('[data-testid="row-customer-${customerEditId}"]')`,
+      inputSelector: '[data-testid="input-customer-id-1c"]',
+      expectedId: id1c,
+      label: "customer",
+    });
+    const carrierEditId = candidateIds.get("carrier")[1];
+    await openEditAndAssertId(cdp, {
+      path: "/directories?tab=carriers",
+      rowExpression: `Array.from(document.querySelectorAll("tr")).find((row) => row.innerText.includes(${JSON.stringify(`Кандидат B carrier ${suffix}`)}))`,
+      inputSelector: '[data-testid="input-carrier-id-1c"]',
+      expectedId: id1c,
+      label: "carrier",
+    });
     assert.deepEqual(failures, []);
   } finally {
     stopListening();

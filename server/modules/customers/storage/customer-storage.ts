@@ -1,8 +1,9 @@
-import { eq, or, asc, sql, isNull, and } from "drizzle-orm";
+import { eq, or, asc, sql, isNull, and, inArray } from "drizzle-orm";
 import { db } from "server/db";
 import {
   customerBases,
   customers,
+  counterparty1cMappings,
   type Customer,
   type InsertCustomer,
 } from "@shared/schema";
@@ -22,9 +23,16 @@ export class CustomerStorage implements ICustomerStorage {
       },
     });
 
-    // Map to include baseIds for backward compatibility
+    const mappingIds = [...new Set(customersList.map((customer) => customer.integrationMappingId).filter((id): id is string => Boolean(id)))];
+    const mappingRows = mappingIds.length
+      ? await db.select().from(counterparty1cMappings).where(inArray(counterparty1cMappings.id, mappingIds))
+      : [];
+    const id1cByMapping = new Map(mappingRows.map((mapping) => [mapping.id, mapping.external1cId]));
+
+    // Map to include baseIds and the effective 1C ID for grouped records.
     return customersList.map((c) => ({
       ...c,
+      integration1cId: c.external1cId ?? (c.integrationMappingId ? id1cByMapping.get(c.integrationMappingId) ?? null : null),
       baseIds: c.customerBases?.map((cb) => cb.baseId) || [],
     }));
   }
@@ -42,12 +50,16 @@ export class CustomerStorage implements ICustomerStorage {
     });
 
     if (!customer) return undefined;
+    const [mapping] = customer.integrationMappingId
+      ? await db.select().from(counterparty1cMappings).where(eq(counterparty1cMappings.id, customer.integrationMappingId)).limit(1)
+      : [];
 
     // Map to include baseIds for backward compatibility
     return {
       ...customer,
+      integration1cId: customer.external1cId ?? mapping?.external1cId ?? null,
       baseIds: customer.customerBases?.map((cb) => cb.baseId) || [],
-    };
+    } as Customer;
   }
 
   async createCustomer(

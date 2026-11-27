@@ -64,6 +64,7 @@ const customerFormSchema = z.object({
   phone: z.string().optional(),
   email: z.string().email("Неверный формат email").optional().or(z.literal("")),
   inn: z.string().optional(),
+  id1c: z.string().optional().refine((value) => !value?.trim() || z.string().uuid().safeParse(value.trim()).success, "ID 1С должен быть UUID"),
   contractNumber: z.string().optional(),
   hasSpecialConditions: z.boolean().default(false),
   specialConditions: z.string().optional(),
@@ -121,6 +122,7 @@ export function AddCustomerDialog({
       phone: "",
       email: "",
       inn: "",
+      id1c: "",
       contractNumber: "",
       hasSpecialConditions: false,
       specialConditions: "",
@@ -174,6 +176,7 @@ export function AddCustomerDialog({
         phone: editCustomer.phone || "",
         email: editCustomer.email || "",
         inn: editCustomer.inn || "",
+        id1c: (editCustomer as any).integration1cId ?? editCustomer.external1cId ?? "",
         contractNumber: editCustomer.contractNumber || "",
         hasSpecialConditions: editCustomer.hasSpecialConditions || false,
         specialConditions: editCustomer.specialConditions || "",
@@ -189,7 +192,7 @@ export function AddCustomerDialog({
   }, [editCustomer, form]);
 
   const createMutation = useMutation({
-    mutationFn: async (data: CustomerFormData) => {
+    mutationFn: async ({ values: data, confirmGroupUpdate }: { values: CustomerFormData; confirmGroupUpdate: boolean }) => {
       const filteredBaseIds = data.baseIds.filter(
         (id) => id && id.trim() !== "",
       );
@@ -222,19 +225,48 @@ export function AddCustomerDialog({
           `/api/customers/${editCustomer.id}`,
           payload,
         );
-        return res.json();
+        const entity = await res.json();
+        const currentId = ((editCustomer as any).integration1cId ?? editCustomer.external1cId ?? "").trim();
+        const requestedId = data.id1c?.trim() ?? "";
+        let linkError: string | null = null;
+        if (isAdmin && requestedId !== currentId) {
+          try {
+            await apiRequest("POST", `/api/admin/integrations/1c/counterparty-links/customer/${entity.id}`, {
+              id1c: requestedId || null,
+              confirmGroupUpdate,
+            });
+          } catch (error) {
+            linkError = error instanceof Error ? error.message : "Не удалось сохранить ID 1С";
+          }
+        }
+        return { ...entity, linkError };
       } else {
         const res = await apiRequest("POST", "/api/customers", payload);
-        return res.json();
+        const entity = await res.json();
+        const requestedId = data.id1c?.trim() ?? "";
+        let linkError: string | null = null;
+        if (isAdmin && requestedId) {
+          try {
+            await apiRequest("POST", `/api/admin/integrations/1c/counterparty-links/customer/${entity.id}`, {
+              id1c: requestedId,
+              confirmGroupUpdate: false,
+            });
+          } catch (error) {
+            linkError = error instanceof Error ? error.message : "Не удалось сохранить ID 1С";
+          }
+        }
+        return { ...entity, linkError };
       }
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/customers"] });
       toast({
         title: editCustomer ? "Покупатель обновлен" : "Покупатель добавлен",
-        description: editCustomer
-          ? "Изменения сохранены"
-          : "Новый покупатель сохранен в справочнике",
+        description: data?.linkError
+          ? `Карточка сохранена, но ID 1С не изменён: ${data.linkError}`
+          : editCustomer
+            ? "Изменения сохранены"
+            : "Новый покупатель сохранен в справочнике",
       });
       form.reset({
         name: "",
@@ -247,6 +279,7 @@ export function AddCustomerDialog({
         phone: "",
         email: "",
         inn: "",
+        id1c: "",
         contractNumber: "",
         hasSpecialConditions: false,
         specialConditions: "",
@@ -283,6 +316,7 @@ export function AddCustomerDialog({
         phone: "",
         email: "",
         inn: "",
+        id1c: "",
         contractNumber: "",
         hasSpecialConditions: false,
         specialConditions: "",
@@ -329,7 +363,13 @@ export function AddCustomerDialog({
             onSubmit={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              form.handleSubmit((data) => createMutation.mutate(data))(e);
+              form.handleSubmit((data) => {
+                const currentId = ((editCustomer as any)?.integration1cId ?? editCustomer?.external1cId ?? "").trim();
+                const requestedId = data.id1c?.trim() ?? "";
+                const confirmGroupUpdate = Boolean(isAdmin && editCustomer?.integrationMappingId && requestedId && requestedId !== currentId);
+                if (confirmGroupUpdate && !window.confirm("Этот ID используется всей общей группой. Изменить его для всех связанных карточек?")) return;
+                createMutation.mutate({ values: data, confirmGroupUpdate });
+              })(e);
             }}
             className="space-y-4"
           >
@@ -412,6 +452,25 @@ export function AddCustomerDialog({
                 </FormItem>
               )}
             />
+
+            {isAdmin && (
+              <FormField
+                control={form.control}
+                name="id1c"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>ID 1С</FormLabel>
+                    <FormControl>
+                      <Input placeholder="UUID объекта в 1С" data-testid="input-customer-id-1c" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                    {Boolean(editCustomer?.integrationMappingId) && (
+                      <p className="text-xs text-muted-foreground">Это общая связь: изменение ID затронет все карточки группы.</p>
+                    )}
+                  </FormItem>
+                )}
+              />
+            )}
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">

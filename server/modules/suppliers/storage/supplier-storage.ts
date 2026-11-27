@@ -8,6 +8,7 @@ import {
   supplierBases,
   storageCards,
   supplierBasisPrices,
+  counterparty1cMappings,
   type Supplier,
   type InsertSupplier,
   type SupplierBasisPrice,
@@ -69,8 +70,15 @@ export class SupplierStorage implements ISupplierStorage {
       basisPricesBySupplier.get(bp.supplierId)!.push(bp);
     }
 
+    const mappingIds = [...new Set(suppliersList.map((supplier) => supplier.integrationMappingId).filter((id): id is string => Boolean(id)))];
+    const mappingRows = mappingIds.length
+      ? await db.select().from(counterparty1cMappings).where(inArray(counterparty1cMappings.id, mappingIds))
+      : [];
+    const id1cByMapping = new Map(mappingRows.map((mapping) => [mapping.id, mapping.external1cId]));
+
     return suppliersList.map((s) => ({
       ...s,
+      integration1cId: s.external1cId ?? (s.integrationMappingId ? id1cByMapping.get(s.integrationMappingId) ?? null : null),
       baseIds: s.supplierBases?.map((sb) => sb.baseId) || [],
       basisPrices: basisPricesBySupplier.get(s.id) || [],
     }));
@@ -97,12 +105,16 @@ export class SupplierStorage implements ISupplierStorage {
     if (!supplier) return undefined;
 
     const basisPrices = await this.loadBasisPrices([id]);
+    const [mapping] = supplier.integrationMappingId
+      ? await db.select().from(counterparty1cMappings).where(eq(counterparty1cMappings.id, supplier.integrationMappingId)).limit(1)
+      : [];
 
     return {
       ...supplier,
+      integration1cId: supplier.external1cId ?? mapping?.external1cId ?? null,
       baseIds: supplier.supplierBases?.map((sb) => sb.baseId) || [],
       basisPrices,
-    };
+    } as Supplier;
   }
 
   async createSupplier(

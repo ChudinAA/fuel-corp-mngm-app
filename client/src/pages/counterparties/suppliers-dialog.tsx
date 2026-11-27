@@ -57,6 +57,7 @@ const supplierFormSchema = z.object({
   fullName: z.string().optional(),
   iata: z.string().optional(),
   inn: z.string().optional(),
+  id1c: z.string().optional().refine((value) => !value?.trim() || z.string().uuid().safeParse(value.trim()).success, "ID 1С должен быть UUID"),
   description: z.string().optional(),
   baseIds: z
     .array(z.string().min(1, "Выберите базис"))
@@ -135,6 +136,7 @@ export function AddSupplierDialog({
       fullName: "",
       iata: "",
       inn: "",
+      id1c: "",
       description: "",
       baseIds: [""],
       warehouseLinkMode: "none",
@@ -181,7 +183,7 @@ export function AddSupplierDialog({
   );
 
   const createMutation = useMutation({
-    mutationFn: async (data: SupplierFormData) => {
+    mutationFn: async ({ values: data, confirmGroupUpdate }: { values: SupplierFormData; confirmGroupUpdate: boolean }) => {
       const endpoint = editItem
         ? `/api/suppliers/${editItem.id}`
         : "/api/suppliers";
@@ -256,7 +258,21 @@ export function AddSupplierDialog({
         endpoint,
         payload,
       );
-      return res.json();
+      const entity = await res.json();
+      const currentId = ((editItem as any)?.integration1cId ?? editItem?.external1cId ?? "").trim();
+      const requestedId = data.id1c?.trim() ?? "";
+      let linkError: string | null = null;
+      if (isAdmin && (editItem ? requestedId !== currentId : Boolean(requestedId))) {
+        try {
+          await apiRequest("POST", `/api/admin/integrations/1c/counterparty-links/supplier/${entity.id}`, {
+            id1c: requestedId || null,
+            confirmGroupUpdate,
+          });
+        } catch (error) {
+          linkError = error instanceof Error ? error.message : "Не удалось сохранить ID 1С";
+        }
+      }
+      return { ...entity, linkError };
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/suppliers"] });
@@ -264,15 +280,18 @@ export function AddSupplierDialog({
       queryClient.invalidateQueries({ queryKey: ["/api/storage-cards/advances"] });
       toast({
         title: editItem ? "Поставщик обновлен" : "Поставщик добавлен",
-        description: editItem
-          ? "Изменения сохранены"
-          : "Новый поставщик сохранен в справочнике",
+        description: data?.linkError
+          ? `Карточка сохранена, но ID 1С не изменён: ${data.linkError}`
+          : editItem
+            ? "Изменения сохранены"
+            : "Новый поставщик сохранен в справочнике",
       });
       form.reset({
         name: "",
         fullName: "",
         iata: "",
         inn: "",
+        id1c: "",
         description: "",
         baseIds: [""],
         warehouseLinkMode: "none",
@@ -315,6 +334,7 @@ export function AddSupplierDialog({
         fullName: editItem.fullName || "",
         iata: editItem.iata || "",
         inn: (editItem as any).inn || "",
+        id1c: (editItem as any).integration1cId ?? editItem.external1cId ?? "",
         description: editItem.description || "",
         baseIds: baseIdsArray,
         warehouseLinkMode: existingWarehouseId ? "existing" : "none",
@@ -365,6 +385,7 @@ export function AddSupplierDialog({
         fullName: "",
         iata: "",
         inn: "",
+        id1c: "",
         description: "",
         baseIds: [""],
         warehouseLinkMode: "none",
@@ -417,7 +438,13 @@ export function AddSupplierDialog({
             onSubmit={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              form.handleSubmit((data) => createMutation.mutate(data))(e);
+              form.handleSubmit((data) => {
+                const currentId = ((editItem as any)?.integration1cId ?? editItem?.external1cId ?? "").trim();
+                const requestedId = data.id1c?.trim() ?? "";
+                const confirmGroupUpdate = Boolean(isAdmin && editItem?.integrationMappingId && requestedId && requestedId !== currentId);
+                if (confirmGroupUpdate && !window.confirm("Этот ID используется всей общей группой. Изменить его для всех связанных карточек?")) return;
+                createMutation.mutate({ values: data, confirmGroupUpdate });
+              })(e);
             }}
             className="space-y-4"
           >
@@ -501,6 +528,25 @@ export function AddSupplierDialog({
                 </FormItem>
               )}
             />
+
+            {isAdmin && (
+              <FormField
+                control={form.control}
+                name="id1c"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>ID 1С</FormLabel>
+                    <FormControl>
+                      <Input placeholder="UUID объекта в 1С" data-testid="input-supplier-id-1c" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                    {Boolean(editItem?.integrationMappingId) && (
+                      <p className="text-xs text-muted-foreground">Это общая связь: изменение ID затронет все карточки группы.</p>
+                    )}
+                  </FormItem>
+                )}
+              />
+            )}
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">

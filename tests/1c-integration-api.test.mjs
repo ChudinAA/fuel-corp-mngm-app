@@ -45,6 +45,21 @@ const ids = {
   mobileTank: randomUUID(),
   manualWarehouse: randomUUID(),
   manualEquipment: randomUUID(),
+  manualSupplier: randomUUID(),
+  manualSupplierGroupId: randomUUID(),
+  manualSupplierReassignedId: randomUUID(),
+  manualSupplierMismatch: randomUUID(),
+  manualCustomer: randomUUID(),
+  manualCustomerAssignedId: randomUUID(),
+  manualCarrier: randomUUID(),
+  manualCarrierAssignedId: randomUUID(),
+  manualCarrierReassignedId: randomUUID(),
+};
+const manualEntityIds = {
+  supplier: randomUUID(),
+  supplierMismatch: randomUUID(),
+  customer: randomUUID(),
+  carrier: randomUUID(),
 };
 const currencyCodes = {
   existing: `T${suffix}`,
@@ -59,6 +74,10 @@ const inns = {
   ambiguous: `1C-TEST-${suffix}-A`,
   ambiguousCustomer: `1C-TEST-${suffix}-AC`,
   ambiguousCarrier: `1C-TEST-${suffix}-AT`,
+  manualSupplier: `1C-MANUAL-${suffix}-S`,
+  manualSupplierMismatch: `1C-MANUAL-${suffix}-S2`,
+  manualCustomer: `1C-MANUAL-${suffix}-C`,
+  manualCarrier: `1C-MANUAL-${suffix}-T`,
 };
 const trackedRequestIds = new Set();
 const apiKeyIds = new Set();
@@ -227,6 +246,33 @@ async function verifyOptionalContractDetailsMigration() {
 
 after(async () => {
   try {
+    const manualIdsByTable = {
+      suppliers: [manualEntityIds.supplier, manualEntityIds.supplierMismatch],
+      customers: [manualEntityIds.customer],
+      logistics_carriers: [manualEntityIds.carrier],
+    };
+    const manualIds1c = [
+      ids.manualSupplier, ids.manualSupplierGroupId, ids.manualSupplierReassignedId,
+      ids.manualCustomerAssignedId, ids.manualCarrierAssignedId, ids.manualCarrierReassignedId,
+    ];
+    const manualMappings = await pool.query(
+      `SELECT integration_mapping_id AS id FROM suppliers WHERE id = ANY($1::uuid[]) AND integration_mapping_id IS NOT NULL
+       UNION SELECT integration_mapping_id FROM customers WHERE id = ANY($2::uuid[]) AND integration_mapping_id IS NOT NULL
+       UNION SELECT integration_mapping_id FROM logistics_carriers WHERE id = ANY($3::uuid[]) AND integration_mapping_id IS NOT NULL`,
+      [manualIdsByTable.suppliers, manualIdsByTable.customers, manualIdsByTable.logistics_carriers],
+    );
+    await pool.query("UPDATE suppliers SET id_1c = NULL, integration_mapping_id = NULL WHERE id = ANY($1::uuid[])", [manualIdsByTable.suppliers]);
+    await pool.query("UPDATE customers SET id_1c = NULL, integration_mapping_id = NULL WHERE id = ANY($1::uuid[])", [manualIdsByTable.customers]);
+    await pool.query("UPDATE logistics_carriers SET id_1c = NULL, integration_mapping_id = NULL WHERE id = ANY($1::uuid[])", [manualIdsByTable.logistics_carriers]);
+    await pool.query("DELETE FROM counterparty_1c_mappings WHERE id = ANY($1::uuid[]) OR id_1c = ANY($2::text[])", [
+      manualMappings.rows.map((row) => row.id),
+      manualIds1c,
+    ]);
+    await pool.query("DELETE FROM suppliers WHERE id = ANY($1::uuid[])", [manualIdsByTable.suppliers]);
+    await pool.query("DELETE FROM customers WHERE id = ANY($1::uuid[])", [manualIdsByTable.customers]);
+    await pool.query("DELETE FROM logistics_carriers WHERE id = ANY($1::uuid[])", [manualIdsByTable.logistics_carriers]);
+    await pool.query("DELETE FROM integration_change_logs WHERE id_1c = ANY($1::text[])", [manualIds1c]);
+
     if (trackedRequestIds.size) {
       const requestIds = [...trackedRequestIds];
       await pool.query("DELETE FROM integration_change_logs WHERE request_id = ANY($1::uuid[])", [requestIds]);
@@ -1374,6 +1420,130 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     "UPDATE users SET role_id = $1 WHERE email = $2",
     [testEditorRoleId, testEditorEmail],
   );
+
+  await pool.query(
+    `INSERT INTO suppliers (id, name, inn, is_active) VALUES
+       ($1, $2, $4, true), ($3, $5, $6, true)`,
+    [
+      manualEntityIds.supplier,
+      `Manual supplier A ${suffix}`,
+      manualEntityIds.supplierMismatch,
+      inns.manualSupplier,
+      `Manual supplier mismatch ${suffix}`,
+      inns.manualSupplierMismatch,
+    ],
+  );
+  await pool.query(
+    "INSERT INTO customers (id, name, inn, module, is_active) VALUES ($1, $2, $3, 'both', true)",
+    [manualEntityIds.customer, `Manual customer ${suffix}`, inns.manualCustomer],
+  );
+  await pool.query(
+    "INSERT INTO logistics_carriers (id, name, inn, is_active) VALUES ($1, $2, $3, true)",
+    [manualEntityIds.carrier, `Manual carrier ${suffix}`, inns.manualCarrier],
+  );
+
+  const adminLinkList = await fetchJson("/api/admin/integrations/1c/counterparty-links");
+  assert.equal(adminLinkList.response.status, 200);
+  const editorCannotListLinks = await fetchJson("/api/admin/integrations/1c/counterparty-links", { cookie: editorCookie });
+  assert.equal(editorCannotListLinks.response.status, 403, "only administrators can manage shared links");
+  const editorCannotAssignId = await fetchJson(`/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplier}`, {
+    method: "POST",
+    cookie: editorCookie,
+    body: { id1c: ids.manualSupplier },
+  });
+  assert.equal(editorCannotAssignId.response.status, 403, "ordinary editors cannot assign 1C IDs");
+
+  const invalidManualId = await fetchJson(`/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplier}`, {
+    method: "POST",
+    body: { id1c: "not-a-uuid" },
+  });
+  assert.equal(invalidManualId.response.status, 400, "manual links validate UUID format");
+  const firstSupplierLink = await fetchJson(`/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplier}`, {
+    method: "POST",
+    body: { id1c: ids.manualSupplier },
+  });
+  assert.equal(firstSupplierLink.response.status, 200);
+  const secondSupplierLink = await fetchJson(`/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplierMismatch}`, {
+    method: "POST",
+    body: { id1c: ids.manualSupplier },
+  });
+  assert.equal(secondSupplierLink.response.status, 409, "a different INN cannot be added to a shared link");
+  const secondSupplier = await pool.query("SELECT id_1c, integration_mapping_id FROM suppliers WHERE id = $1", [manualEntityIds.supplierMismatch]);
+  assert.equal(secondSupplier.rows[0].id_1c, null);
+  assert.equal(secondSupplier.rows[0].integration_mapping_id, null);
+
+  await pool.query(
+    "UPDATE suppliers SET inn = $1 WHERE id = $2",
+    [inns.manualSupplier, manualEntityIds.supplierMismatch],
+  );
+  const joinedSupplierLink = await fetchJson(`/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplierMismatch}`, {
+    method: "POST",
+    body: { id1c: ids.manualSupplier },
+  });
+  assert.equal(joinedSupplierLink.response.status, 200);
+  assert.equal(joinedSupplierLink.data.group, true, "assigning an occupied ID groups compatible supplier cards");
+  const visibleGroup = await fetchJson("/api/admin/integrations/1c/counterparty-links");
+  const adminManagedSupplierGroup = visibleGroup.data.groups.find((group) => group.id1c === ids.manualSupplier && group.type === "supplier");
+  assert.equal(adminManagedSupplierGroup.members.length, 2, "the admin UI endpoint exposes all shared group members");
+  assert.equal(adminManagedSupplierGroup.candidates.some((candidate) => candidate.id === manualEntityIds.supplierMismatch), false);
+
+  const changedGroupId = await fetchJson(`/api/admin/integrations/1c/counterparty-links/supplier/${adminManagedSupplierGroup.mappingId}`, {
+    method: "PUT",
+    body: { id1c: ids.manualSupplierGroupId },
+  });
+  assert.equal(changedGroupId.response.status, 200);
+  const groupAfterIdChange = await pool.query(
+    "SELECT id, id_1c, integration_mapping_id FROM suppliers WHERE integration_mapping_id = $1 ORDER BY id",
+    [adminManagedSupplierGroup.mappingId],
+  );
+  assert.equal(groupAfterIdChange.rows.length, 2);
+  assert.equal(groupAfterIdChange.rows.filter((row) => row.id_1c === ids.manualSupplierGroupId).length, 1);
+  assert.ok(groupAfterIdChange.rows.every((row) => row.integration_mapping_id === adminManagedSupplierGroup.mappingId));
+
+  const primaryBeforeRemoval = groupAfterIdChange.rows.find((row) => row.id_1c === ids.manualSupplierGroupId);
+  const removePrimary = await fetchJson(`/api/admin/integrations/1c/counterparty-links/supplier/${adminManagedSupplierGroup.mappingId}/members`, {
+    method: "POST",
+    body: { action: "remove", entityId: primaryBeforeRemoval.id },
+  });
+  assert.equal(removePrimary.response.status, 200);
+  const remainingSupplier = await pool.query(
+    "SELECT id, id_1c, integration_mapping_id FROM suppliers WHERE id = $1",
+    [groupAfterIdChange.rows.find((row) => row.id !== primaryBeforeRemoval.id).id],
+  );
+  assert.equal(remainingSupplier.rows[0].id_1c, ids.manualSupplierGroupId, "a one-member group converts to a direct ID");
+  assert.equal(remainingSupplier.rows[0].integration_mapping_id, null);
+
+  const customerLink = await fetchJson(`/api/admin/integrations/1c/counterparty-links/customer/${manualEntityIds.customer}`, {
+    method: "POST",
+    body: { id1c: ids.manualCustomerAssignedId },
+  });
+  assert.equal(customerLink.response.status, 200);
+  const clearCustomerLink = await fetchJson(`/api/admin/integrations/1c/counterparty-links/customer/${manualEntityIds.customer}`, {
+    method: "POST",
+    body: { id1c: null },
+  });
+  assert.equal(clearCustomerLink.response.status, 200, "an administrator can clear a direct link");
+  const unlinkedCustomer = await pool.query("SELECT id_1c FROM customers WHERE id = $1", [manualEntityIds.customer]);
+  assert.equal(unlinkedCustomer.rows[0].id_1c, null);
+
+  const carrierLink = await fetchJson(`/api/admin/integrations/1c/counterparty-links/carrier/${manualEntityIds.carrier}`, {
+    method: "POST",
+    body: { id1c: ids.manualCarrierAssignedId },
+  });
+  assert.equal(carrierLink.response.status, 200);
+  const carrierRebind = await fetchJson(`/api/admin/integrations/1c/counterparty-links/carrier/${manualEntityIds.carrier}`, {
+    method: "POST",
+    body: { id1c: ids.manualCarrierReassignedId },
+  });
+  assert.equal(carrierRebind.response.status, 200, "an administrator can rebind a carrier to another free ID");
+  const carrierStoredId = await pool.query("SELECT id_1c FROM logistics_carriers WHERE id = $1", [manualEntityIds.carrier]);
+  assert.equal(carrierStoredId.rows[0].id_1c, ids.manualCarrierReassignedId);
+  const manualLinkAudit = await pool.query(
+    "SELECT count(*)::int AS count FROM integration_change_logs WHERE entity_id = ANY($1::uuid[]) AND operation = 'admin_link'",
+    [[manualEntityIds.supplier, manualEntityIds.supplierMismatch, manualEntityIds.customer, manualEntityIds.carrier]],
+  );
+  assert.ok(manualLinkAudit.rows[0].count >= 8, "manual link changes and group membership updates are audited");
+
   const linkedContractId = contractFromDb.rows[0].id;
   const linkedNomenclatureId = itemFromDb.rows[0].id;
   const linkedCurrencyId = matchedCurrency.rows[0].id;
