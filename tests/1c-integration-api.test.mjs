@@ -1578,6 +1578,46 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   );
   assert.ok(manualLinkAudit.rows[0].count >= 8, "manual link changes and group membership updates are audited");
 
+  await pool.query(
+    `INSERT INTO integration_change_logs
+       (request_id, entity_type, entity_id, id_1c, operation, outcome, old_data, new_data, created_at)
+     SELECT gen_random_uuid(), 'supplier', $1, $2, 'admin_link', 'updated',
+            '{"id_1c":null,"integration_mapping_id":null}'::jsonb,
+            '{"id_1c":"history-page-test","integration_mapping_id":null}'::jsonb,
+            now() + n * interval '1 millisecond'
+     FROM generate_series(1, 105) AS n`,
+    [manualEntityIds.supplier, ids.manualSupplier],
+  );
+  const historyTotalInDb = await pool.query(
+    `SELECT count(*)::int AS total
+     FROM integration_change_logs
+     WHERE integration = '1c' AND entity_type = 'supplier' AND entity_id = $1 AND operation = 'admin_link'`,
+    [manualEntityIds.supplier],
+  );
+  const historyFirstPage = await fetchJson(
+    `/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplier}/history?limit=100&offset=0`,
+  );
+  assert.equal(historyFirstPage.response.status, 200);
+  assert.equal(historyFirstPage.data.history.length, 100);
+  assert.equal(historyFirstPage.data.total, historyTotalInDb.rows[0].total);
+  assert.equal(historyFirstPage.data.hasMore, true);
+  const historySecondPage = await fetchJson(
+    `/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplier}/history?limit=100&offset=100`,
+  );
+  assert.equal(historySecondPage.response.status, 200);
+  assert.equal(historySecondPage.data.total, historyTotalInDb.rows[0].total);
+  assert.equal(historySecondPage.data.hasMore, false);
+  const historyPageIds = [
+    ...historyFirstPage.data.history.map((entry) => entry.id),
+    ...historySecondPage.data.history.map((entry) => entry.id),
+  ];
+  assert.equal(historyPageIds.length, historyTotalInDb.rows[0].total);
+  assert.equal(new Set(historyPageIds).size, historyPageIds.length, "history pages have no repeated entries");
+  const invalidHistoryPage = await fetchJson(
+    `/api/admin/integrations/1c/counterparty-links/supplier/${manualEntityIds.supplier}/history?limit=101`,
+  );
+  assert.equal(invalidHistoryPage.response.status, 400, "history page size cannot exceed 100");
+
   const linkedContractId = contractFromDb.rows[0].id;
   const linkedNomenclatureId = itemFromDb.rows[0].id;
   const linkedCurrencyId = matchedCurrency.rows[0].id;

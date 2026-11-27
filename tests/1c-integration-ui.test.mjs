@@ -694,20 +694,49 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       return statuses;
     })()`);
     assert.deepEqual(historyWrites, [200, 200, 200], "the UI session can assign, remove, and restore the same 1C ID");
+    await pool.query(
+      `INSERT INTO integration_change_logs
+         (request_id, entity_type, entity_id, id_1c, operation, outcome, old_data, new_data, created_at)
+       SELECT gen_random_uuid(), 'supplier', $1, $2, 'admin_link', 'updated',
+              jsonb_build_object('id_1c', $2::text, 'integration_mapping_id', null),
+              jsonb_build_object('id_1c', $2::text, 'integration_mapping_id', null),
+              now() + n * interval '1 millisecond'
+       FROM generate_series(1, 102) AS n`,
+      [linkHistoryEntityId, linkHistoryId1c],
+    );
     await cdp.send("Page.reload");
     await waitFor(cdp, `Boolean(document.querySelector("main"))`, "counterparty list after ID changes");
     await openSupplierEditDialog(cdp, linkHistoryEntityId);
     await waitFor(
       cdp,
-      `document.querySelectorAll('[aria-label="История связей с 1С"] li').length === 3`,
-      "all three ID assignment, removal, and restoration events",
+      `document.querySelectorAll('[aria-label="История связей с 1С"] li').length === 1 &&
+       Boolean(document.querySelector('[data-testid="button-show-full-link-history"]'))`,
+      "latest event and compact full-history control",
     );
     const linkHistoryText = await cdp.evaluate(
       `document.querySelector('[aria-label="История связей с 1С"]')?.innerText`,
     );
     assert.ok(linkHistoryText.includes(linkHistoryId1c), "history shows the reassigned ID");
-    assert.ok(linkHistoryText.includes("Нет связи"), "history shows the deleted ID transition");
+    assert.equal(linkHistoryText.includes("Нет связи"), false, "older events are hidden from the compact preview");
     assert.equal(linkHistoryText.includes("временно недоступна"), false, "valid history is not shown as a load error");
+    await cdp.evaluate(`document.querySelector('[data-testid="button-show-full-link-history"]')?.click()`);
+    await waitFor(
+      cdp,
+      `document.querySelectorAll('[data-testid="full-link-history-list"] [data-testid="counterparty-link-history-entry"]').length === 100`,
+      "the first page of full history",
+    );
+    await cdp.evaluate(`document.querySelector('[data-testid="button-load-more-link-history"]')?.click()`);
+    await waitFor(
+      cdp,
+      `document.querySelectorAll('[data-testid="full-link-history-list"] [data-testid="counterparty-link-history-entry"]').length === 105`,
+      "all history entries after loading the next page",
+    );
+    const fullHistoryText = await cdp.evaluate(
+      `Array.from(document.querySelectorAll('[role="dialog"]'))
+        .find((dialog) => dialog.innerText.includes("Полная история связей с 1С"))?.innerText`,
+    );
+    assert.ok(fullHistoryText.includes("Нет связи"), "the full history includes the deleted ID transition");
+    assert.ok(fullHistoryText.includes("Показано 105 из 105 событий"), "the dialog reports loaded and total history");
 
     assert.deepEqual(failures, []);
   } finally {

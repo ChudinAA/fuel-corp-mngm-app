@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Express } from "express";
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db";
 import { requireAdministrator } from "../../middleware/middleware";
@@ -198,33 +198,56 @@ export function registerCounterpartyLinkAdminRoutes(app: Express) {
     if (!isCounterpartyType(type) || !z.string().uuid().safeParse(req.params.entityId).success) {
       return res.status(400).json({ message: "Укажите тип и корректный идентификатор контрагента" });
     }
+    const pagination = z.object({
+      limit: z.coerce.number().int().min(1).max(100).default(100),
+      offset: z.coerce.number().int().min(0).default(0),
+    }).safeParse({
+      limit: req.query.limit,
+      offset: req.query.offset,
+    });
+    if (!pagination.success) {
+      return res.status(400).json({ message: "Укажите корректные параметры загрузки истории" });
+    }
+    const { limit, offset } = pagination.data;
+    const conditions = and(
+      eq(integrationChangeLogs.integration, "1c"),
+      eq(integrationChangeLogs.entityType, type),
+      eq(integrationChangeLogs.entityId, req.params.entityId),
+      eq(integrationChangeLogs.operation, "admin_link"),
+    );
     try {
-      const history = await db.select({
-        id: integrationChangeLogs.id,
-        external1cId: integrationChangeLogs.external1cId,
-        oldData: integrationChangeLogs.oldData,
-        newData: integrationChangeLogs.newData,
-        createdAt: integrationChangeLogs.createdAt,
-        adminFirstName: users.firstName,
-        adminLastName: users.lastName,
-      }).from(integrationChangeLogs)
-        .leftJoin(users, eq(integrationChangeLogs.reviewedById, users.id))
-        .where(and(
-          eq(integrationChangeLogs.integration, "1c"),
-          eq(integrationChangeLogs.entityType, type),
-          eq(integrationChangeLogs.entityId, req.params.entityId),
-          eq(integrationChangeLogs.operation, "admin_link"),
-        ))
-        .orderBy(desc(integrationChangeLogs.createdAt), desc(integrationChangeLogs.id))
-        .limit(100);
-      res.json({ history: history.map((entry) => ({
-        id: entry.id,
-        external1cId: entry.external1cId,
-        oldData: linkHistorySnapshot(entry.oldData),
-        newData: linkHistorySnapshot(entry.newData),
-        createdAt: entry.createdAt,
-        adminName: [entry.adminFirstName, entry.adminLastName].filter(Boolean).join(" ") || "Администратор",
-      })) });
+      const [totalResult, history] = await Promise.all([
+        db.select({ total: count() }).from(integrationChangeLogs).where(conditions),
+        db.select({
+          id: integrationChangeLogs.id,
+          external1cId: integrationChangeLogs.external1cId,
+          oldData: integrationChangeLogs.oldData,
+          newData: integrationChangeLogs.newData,
+          createdAt: integrationChangeLogs.createdAt,
+          adminFirstName: users.firstName,
+          adminLastName: users.lastName,
+        }).from(integrationChangeLogs)
+          .leftJoin(users, eq(integrationChangeLogs.reviewedById, users.id))
+          .where(conditions)
+          .orderBy(desc(integrationChangeLogs.createdAt), desc(integrationChangeLogs.id))
+          .limit(limit)
+          .offset(offset),
+      ]);
+      const total = totalResult[0]?.total ?? 0;
+      res.json({
+        history: history.map((entry) => ({
+          id: entry.id,
+          external1cId: entry.external1cId,
+          oldData: linkHistorySnapshot(entry.oldData),
+          newData: linkHistorySnapshot(entry.newData),
+          createdAt: entry.createdAt,
+          adminName: [entry.adminFirstName, entry.adminLastName].filter(Boolean).join(" ") || "Администратор",
+        })),
+        total,
+        limit,
+        offset,
+        hasMore: offset + history.length < total,
+      });
     } catch (error) {
       console.error("[1C integration] Counterparty link history could not be loaded:", (error as Error)?.message);
       res.status(500).json({ message: "Не удалось загрузить историю связей с 1С" });

@@ -18,6 +18,7 @@
 - [Integration test process isolation](test-process-isolation.md) — каждый отдельный API-test процесс должен самостоятельно получать свою авторизованную HTTP-сессию.
 - [Правила мастер-данных 1С](1c-counterparty-master-data.md) — одиночные связи используют мастер-данные 1С; общие связи сохраняют веб-названия и синхронизируют полное название/ИНН.
 - [Правила владения каталогами 1С](onec-catalog-ownership.md) — настройки по умолчанию и символ валюты принадлежат приложению; курсы и валюты — 1С.
+- [Тестовые записи истории связей](counterparty-link-history-test-data.md) — синтетические события должны содержать согласованные ID в снимках до/после, иначе UI показывает снимок, а не внешний ID записи.
 - [Local PostgreSQL test cluster](local-postgres-test-cluster.md) — temporary PostgreSQL clusters in Replit need a writable socket directory passed to `pg_ctl`.
 - [Заказы заправки: восстановление и E2E](refueling-order-restoration-e2e.md) — восстанавливать только строки, удалённые одной операцией; пересчёты тестировать с приходными движениями.
 - [Critical-flow recalculation waits](critical-flow-recalculation-waits.md) — keep product-scoped cross-worker locking; measured queue delay came from the five-second poll cadence, not lock contention.
