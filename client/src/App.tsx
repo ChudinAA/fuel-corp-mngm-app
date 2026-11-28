@@ -13,7 +13,7 @@ import {
   SidebarInset,
 } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
-import { Loader2, MessageSquare, Bell } from "lucide-react";
+import { Loader2, Bell } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -62,6 +62,7 @@ import EquipmentMovementPage from "@/pages/equipment-movement/equipment-movement
 import InDevelopmentPage from "@/pages/shared/in-development";
 import TransportationPage from "@/pages/transportation/transportation-page";
 import LogisticsPlanPage from "@/pages/logistics-plan/logistics-plan-page";
+import { AssistantChat } from "@/components/assistant-chat";
 
 function ProtectedRoute({
   component: Component,
@@ -86,7 +87,7 @@ function ProtectedRoute({
 }
 
 function AppLayout({ children }: { children: React.ReactNode }) {
-  const { user, isLoading, isAdmin } = useAuth();
+  const { user, isLoading, isAdmin, hasPermission } = useAuth();
   const [, setLocation] = useLocation();
 
   useWarehouseSSE(!!user);
@@ -128,18 +129,16 @@ function AppLayout({ children }: { children: React.ReactNode }) {
               <SidebarTrigger data-testid="button-sidebar-toggle" />
             </div>
             <div className="flex items-center gap-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" className="h-9 w-9">
-                    <MessageSquare className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem className="text-muted-foreground italic">
-                    В разработке
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <AssistantChat
+                canAccess={
+                  hasPermission("reports", "view")
+                  && (
+                    hasPermission("opt", "view")
+                    || hasPermission("refueling", "view")
+                    || isAdmin
+                  )
+                }
+              />
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

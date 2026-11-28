@@ -1,8 +1,8 @@
 
-import { eq, desc, sql, and, isNull, gte, lte, between } from "drizzle-orm";
+import { eq, desc, sql, and, isNull, gte, lte, lt, between } from "drizzle-orm";
 import { db } from "server/db";
 import { opt, aircraftRefueling, savedReports, suppliers, customers, warehouseTransactions } from "@shared/schema";
-import { IAnalyticsStorage, AnalyticsData, AnalyticsSummary } from "./types";
+import { IAnalyticsStorage, AnalyticsData, AnalyticsSummary, AssistantAnalyticsSummary } from "./types";
 import type { SavedReport } from "../../reports/storage/types";
 import { optMassTonnesSql } from "../../opt/opt-mass-sql";
 
@@ -48,6 +48,59 @@ export class AnalyticsStorage implements IAnalyticsStorage {
       topSuppliers: [],
       topBuyers: [],
       productTypeDistribution: [],
+    };
+  }
+
+  /**
+   * Return only aggregate values approved for the local assistant.
+   * This intentionally excludes customer/supplier names and individual records.
+   */
+  async getAssistantAnalyticsSummary(
+    startDate: string,
+    endDate: string,
+    module: "opt" | "refueling",
+  ): Promise<AssistantAnalyticsSummary> {
+    const endExclusive = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const row = module === "opt"
+      ? (await db
+          .select({
+            operationCount: sql<number>`COUNT(*)`,
+            totalRevenue: sql<string>`COALESCE(SUM(CAST(${opt.saleAmount} AS NUMERIC)), 0)::text`,
+            totalProfit: sql<string>`COALESCE(SUM(CAST(${opt.profit} AS NUMERIC)), 0)::text`,
+            totalVolumeTonnes: sql<string>`COALESCE(SUM(${optMassTonnesSql()}), 0)::text`,
+          })
+          .from(opt)
+          .where(and(
+            gte(opt.dealDate, startDate),
+            lt(opt.dealDate, endExclusive),
+            isNull(opt.deletedAt),
+          )))[0]
+      : (await db
+          .select({
+            operationCount: sql<number>`COUNT(*)`,
+            totalRevenue: sql<string>`COALESCE(SUM(CAST(${aircraftRefueling.saleAmount} AS NUMERIC)), 0)::text`,
+            totalProfit: sql<string>`COALESCE(SUM(CAST(${aircraftRefueling.profit} AS NUMERIC)), 0)::text`,
+            totalVolumeTonnes: sql<string>`COALESCE(SUM(CAST(${aircraftRefueling.quantityTonnes} AS NUMERIC)), 0)::text`,
+          })
+          .from(aircraftRefueling)
+          .where(and(
+            gte(aircraftRefueling.refuelingDate, startDate),
+            lt(aircraftRefueling.refuelingDate, endExclusive),
+            isNull(aircraftRefueling.deletedAt),
+          )))[0];
+
+    const totalRevenue = Number(row?.totalRevenue ?? 0);
+    const totalProfit = Number(row?.totalProfit ?? 0);
+    const totalVolumeTonnes = Number(row?.totalVolumeTonnes ?? 0);
+
+    return {
+      operationCount: Number(row?.operationCount ?? 0),
+      totalRevenue,
+      totalProfit,
+      totalVolumeTonnes,
+      averageMargin: totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0,
     };
   }
 

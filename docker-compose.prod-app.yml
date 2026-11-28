@@ -24,6 +24,9 @@ services:
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required (e.g. postgresql://user:pass@DB_SERVER_IP:5432/avfuel)}
       SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
       DEBUG_NETWORK: ${DEBUG_NETWORK:-false}
+      # Must point to an Ollama service on a private network; public endpoints are rejected.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
       # IP сервера мониторинга для метрик (опционально)
       MONITORING_SERVER: ${MONITORING_SERVER:-}
     ports:

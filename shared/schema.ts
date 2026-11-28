@@ -43,3 +43,4 @@ export * from "server/modules/logistics-plan/entities/logistics-plan";
 export * from "server/modules/catalogs/entities/contracts";
 export * from "server/modules/catalogs/entities/nomenclature";
 export * from "server/modules/integrations/entities/integration";
+export * from "server/modules/assistant/entities/assistant";

@@ -21,6 +21,14 @@ export interface AnalyticsSummary {
   productTypeDistribution: Array<{ type: string; volumeTonnes: number; percentage: number }>;
 }
 
+export interface AssistantAnalyticsSummary {
+  operationCount: number;
+  totalRevenue: number;
+  totalProfit: number;
+  totalVolumeTonnes: number;
+  averageMargin: number;
+}
+
 export interface IAnalyticsStorage {
   getAnalyticsData(
     startDate: string,
@@ -34,6 +42,12 @@ export interface IAnalyticsStorage {
     endDate: string,
     module: string
   ): Promise<AnalyticsSummary>;
+
+  getAssistantAnalyticsSummary(
+    startDate: string,
+    endDate: string,
+    module: "opt" | "refueling"
+  ): Promise<AssistantAnalyticsSummary>;
   
   getSavedAnalytics(userId: string): Promise<SavedReport[]>;
 }
