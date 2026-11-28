@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
-import { Plus, Loader2, X, Save, GripVertical } from "lucide-react";
+import { Plus, Loader2, X, Save, GripVertical, RotateCcw } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getWidgetComponent } from "./components/widget-registry";
 import { WidgetSelector } from "./components/widget-selector";
@@ -38,6 +38,7 @@ export default function CustomizableDashboard() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [hoveredWidgetId, setHoveredWidgetId] = useState<string | null>(null);
   const [showCreateTemplateDialog, setShowCreateTemplateDialog] = useState(false);
+  const [showResetDialog, setShowResetDialog] = useState(false);
   const [newTemplateName, setNewTemplateName] = useState("");
   const [newTemplateDescription, setNewTemplateDescription] = useState("");
   const [activeTab, setActiveTab] = useState("main");
@@ -126,6 +127,27 @@ export default function CustomizableDashboard() {
     onError: () => {
       showError("Не удалось создать шаблон");
     },
+  });
+
+  const resetDashboardMutation = useMutation({
+    mutationFn: async () => {
+      const response = await fetch("/api/dashboard/reset", {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Failed to restore role dashboard");
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard/configuration"] });
+      setShowResetDialog(false);
+      setActiveTab("main");
+      toast({
+        title: "Шаблон роли восстановлен",
+        description: "Настройки виджетов заменены стандартным набором для вашей роли.",
+      });
+    },
+    onError: () => showError("Не удалось восстановить шаблон роли"),
   });
 
   useEffect(() => {
@@ -300,6 +322,10 @@ export default function CustomizableDashboard() {
         </div>
         {activeTab === "main" && (
           <div className="flex gap-2">
+            <Button onClick={() => setShowResetDialog(true)} variant="outline" size="sm">
+              <RotateCcw className="h-4 w-4 mr-2" />
+              Шаблон роли
+            </Button>
             <Button onClick={() => setShowCreateTemplateDialog(true)} variant="outline" size="sm">
               <Save className="h-4 w-4 mr-2" />
               Создать шаблон из текущего
@@ -450,6 +476,26 @@ export default function CustomizableDashboard() {
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               )}
               Создать
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={showResetDialog} onOpenChange={setShowResetDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Восстановить шаблон роли?</DialogTitle>
+            <DialogDescription>
+              Текущий набор виджетов, их размеры и фильтры будут заменены стандартными для вашей роли.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowResetDialog(false)}>Отмена</Button>
+            <Button
+              onClick={() => resetDashboardMutation.mutate()}
+              disabled={resetDashboardMutation.isPending}
+            >
+              {resetDashboardMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Восстановить
             </Button>
           </DialogFooter>
         </DialogContent>

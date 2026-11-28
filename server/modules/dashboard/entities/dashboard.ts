@@ -25,7 +25,7 @@ export const dashboardConfigurations = pgTable("dashboard_configurations", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   isDefault: boolean("is_default").default(false),
-  configVersion: integer("config_version").notNull().default(1),
+  configVersion: integer("config_version").notNull().default(2),
   layout: jsonb("layout").$type<any[]>().notNull().default([]),
   widgets: jsonb("widgets").$type<any[]>().notNull().default([]),
   createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),
@@ -39,6 +39,7 @@ export const dashboardTemplates = pgTable("dashboard_templates", {
   description: text("description"),
   category: text("category").notNull(), // 'system', 'user', 'role'
   roleId: uuid("role_id").references(() => roles.id, { onDelete: "cascade" }),
+  configVersion: integer("config_version").notNull().default(2),
   layout: jsonb("layout").notNull().$type<any[]>(),
   widgets: jsonb("widgets").notNull().$type<any[]>(),
   isSystem: boolean("is_system").default(false),

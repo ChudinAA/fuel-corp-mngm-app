@@ -2,6 +2,50 @@ import { z } from "zod";
 
 const widgetKeySchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/);
 const idSchema = z.string().min(1).max(120);
+const isoDateSchema = z.string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((value) => {
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  });
+const summaryRangeSchema = z.enum(["week", "month", "quarter", "custom"]);
+const summaryDateFields = {
+  range: summaryRangeSchema.optional(),
+  from: isoDateSchema.optional(),
+  to: isoDateSchema.optional(),
+  basisId: z.string().uuid().optional(),
+};
+
+function validateSummaryDateFields(
+  value: { range?: string; from?: string; to?: string },
+  context: z.RefinementCtx,
+) {
+  const hasFrom = Boolean(value.from);
+  const hasTo = Boolean(value.to);
+  if (hasFrom !== hasTo) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Укажите обе даты периода" });
+  }
+  if (hasFrom && hasTo) {
+    if (value.from! > value.to!) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Начало периода не может быть позже окончания" });
+    }
+    const days = (Date.parse(`${value.to}T00:00:00.000Z`) - Date.parse(`${value.from}T00:00:00.000Z`)) / 86_400_000;
+    if (days > 365) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Период не может превышать 366 дней" });
+    }
+    if (value.range && value.range !== "custom") {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Для диапазона дат выберите пользовательский период" });
+    }
+  } else if (value.range === "custom") {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Для пользовательского периода укажите даты начала и окончания" });
+  }
+}
+
+export const dashboardSummaryFilterSchema = z.object(summaryDateFields).strict()
+  .superRefine(validateSummaryDateFields);
+
+export const dashboardSummaryWidgetConfigSchema = dashboardSummaryFilterSchema;
+
 const layoutItemSchema = z.object({
   i: idSchema,
   x: z.number().int().min(0).max(11),
@@ -42,6 +86,19 @@ export const dashboardConfigurationInputSchema = z.object({
   }
   if (widgetIds.size !== layoutIds.size || [...widgetIds].some((id) => !layoutIds.has(id))) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "Сетка и список виджетов должны совпадать" });
+  }
+  for (const [index, widget] of widgets.entries()) {
+    if (widget.widgetKey !== "opt_summary" && widget.widgetKey !== "refueling_summary") continue;
+    const parsedConfig = dashboardSummaryWidgetConfigSchema.safeParse(widget.config ?? {});
+    if (!parsedConfig.success) {
+      for (const issue of parsedConfig.error.issues) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: issue.message,
+          path: ["widgets", index, "config", ...issue.path],
+        });
+      }
+    }
   }
 });
 

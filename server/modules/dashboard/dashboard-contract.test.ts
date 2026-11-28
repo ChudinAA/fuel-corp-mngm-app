@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   dashboardConfigurationInputSchema,
+  dashboardSummaryFilterSchema,
+  dashboardSummaryWidgetConfigSchema,
   filterDashboardConfiguration,
   hasWidgetPermissions,
   widgetRequiredPermissions,
@@ -30,6 +32,53 @@ test("dashboard configuration rejects malformed grid and unmatched widget record
     ...valid,
     widgets: [{ ...valid.widgets[0], id: "different" }],
   }).success, false);
+  assert.equal(dashboardConfigurationInputSchema.safeParse({
+    layout: [{ i: "opt-1", x: 0, y: 0, w: 4, h: 2 }],
+    widgets: [{
+      id: "opt-1",
+      widgetKey: "opt_summary",
+      x: 0,
+      y: 0,
+      w: 4,
+      h: 2,
+      config: { range: "custom", from: "2026-01-01", to: "2026-01-31" },
+    }],
+  }).success, true);
+  assert.equal(dashboardConfigurationInputSchema.safeParse({
+    layout: [{ i: "opt-1", x: 0, y: 0, w: 4, h: 2 }],
+    widgets: [{
+      id: "opt-1",
+      widgetKey: "opt_summary",
+      x: 0,
+      y: 0,
+      w: 4,
+      h: 2,
+      config: { range: "custom", from: "2026-01-01" },
+    }],
+  }).success, false);
+});
+
+test("dashboard summary filters validate bounded custom dates and known keys", () => {
+  assert.equal(dashboardSummaryFilterSchema.safeParse({
+    range: "custom",
+    from: "2026-01-01",
+    to: "2026-12-31",
+  }).success, true);
+  assert.equal(dashboardSummaryFilterSchema.safeParse({
+    range: "custom",
+    from: "2025-01-01",
+    to: "2026-01-02",
+  }).success, false);
+  assert.equal(dashboardSummaryFilterSchema.safeParse({
+    range: "custom",
+    from: "2026-02-02",
+    to: "2026-02-01",
+  }).success, false);
+  assert.equal(dashboardSummaryFilterSchema.safeParse({
+    range: "week",
+    unexpected: "ignored?",
+  }).success, false);
+  assert.equal(dashboardSummaryWidgetConfigSchema.safeParse({ range: "year" }).success, false);
 });
 
 test("config filtering hides ungranted widgets and their corresponding layout", () => {

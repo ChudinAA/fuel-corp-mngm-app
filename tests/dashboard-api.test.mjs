@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
+import pg from "pg";
 
+const { Pool } = pg;
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const baseUrl = process.env.E2E_BASE_URL;
 const email = process.env.E2E_ADMIN_EMAIL;
 const password = process.env.E2E_ADMIN_PASSWORD;
@@ -15,7 +19,8 @@ async function api(path, init = {}) {
   return { response, body };
 }
 
-test("dashboard configurations and templates remain personal and permission-filtered", async () => {
+test("dashboard configurations and templates remain personal and permission-filtered", async (t) => {
+  t.after(async () => pool.end());
   const anonymous = await fetch(new URL("/api/dashboard/configuration", baseUrl));
   assert.equal(anonymous.status, 401);
 
@@ -30,8 +35,29 @@ test("dashboard configurations and templates remain personal and permission-filt
     }),
   });
   assert.equal(registration.status, 201);
+  const registeredUser = await registration.json();
   sessionCookie = registration.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
   assert.ok(sessionCookie);
+
+  const testSuffix = randomUUID();
+  const bases = await pool.query(
+    "INSERT INTO bases (name, base_type) VALUES ($1, 'wholesale'), ($2, 'wholesale') RETURNING id, name",
+    [`dashboard-base-a-${testSuffix}`, `dashboard-base-b-${testSuffix}`],
+  );
+  const supplier = await pool.query(
+    "INSERT INTO suppliers (name) VALUES ($1) RETURNING id",
+    [`dashboard-supplier-${testSuffix}`],
+  );
+  const buyer = await pool.query(
+    "INSERT INTO customers (name, module) VALUES ($1, 'wholesale') RETURNING id",
+    [`dashboard-buyer-${testSuffix}`],
+  );
+  await pool.query(
+    `INSERT INTO opt (supplier_id, buyer_id, deal_date, basis_id, quantity_tonnes, sale_amount, profit)
+     VALUES ($1, $2, '2026-01-15', $3, 1, 100, 10),
+            ($1, $2, '2026-01-20', $4, 3, 300, 90)`,
+    [supplier.rows[0].id, buyer.rows[0].id, bases.rows[0].id, bases.rows[1].id],
+  );
 
   const available = await api("/api/dashboard/widgets/available");
   assert.equal(available.response.status, 200);
@@ -58,11 +84,29 @@ test("dashboard configurations and templates remain personal and permission-filt
   });
   assert.equal(saved.response.status, 200);
   assert.equal(saved.body.widgets[0].config.range, "month");
-  assert.equal(saved.body.configVersion, 1);
+  assert.equal(saved.body.configVersion, 2);
 
   const readBack = await api("/api/dashboard/configuration");
   assert.equal(readBack.response.status, 200);
   assert.equal(readBack.body.widgets[0].widgetKey, "opt_summary");
+  assert.equal(readBack.body.configVersion, 2);
+
+  const customSummary = await api("/api/dashboard/widget/opt_summary?range=custom&from=2026-01-01&to=2026-01-31");
+  assert.equal(customSummary.response.status, 200);
+  assert.equal(customSummary.body.operationCount, 2);
+  assert.equal(customSummary.body.totalRevenue, 400);
+  assert.equal(customSummary.body.totalProfit, 100);
+  assert.equal(customSummary.body.totalVolumeTonnes, 4);
+  assert.equal(customSummary.body.averageMargin, 25);
+  const filteredSummary = await api(`/api/dashboard/widget/opt_summary?range=custom&from=2026-01-01&to=2026-01-31&basisId=${bases.rows[0].id}`);
+  assert.equal(filteredSummary.response.status, 200);
+  assert.equal(filteredSummary.body.operationCount, 1);
+  assert.equal(filteredSummary.body.totalRevenue, 100);
+  const filterOptions = await api("/api/dashboard/widget/opt_summary/filters");
+  assert.equal(filterOptions.response.status, 200);
+  assert.deepEqual(filterOptions.body.map((item) => item.id).sort(), bases.rows.map((item) => item.id).sort());
+  const invalidSummaryQuery = await api("/api/dashboard/widget/opt_summary?range=custom&from=2026-01-01");
+  assert.equal(invalidSummaryQuery.response.status, 400);
 
   const invalidLayout = await api("/api/dashboard/configuration", {
     method: "POST",
@@ -84,6 +128,7 @@ test("dashboard configurations and templates remain personal and permission-filt
     body: JSON.stringify({ name: "Личный шаблон", layout, widgets: [widget] }),
   });
   assert.equal(template.response.status, 200);
+  assert.equal(template.body.configVersion, 2);
   const templates = await api("/api/dashboard/templates");
   assert.equal(templates.response.status, 200);
   assert.equal(templates.body.find((item) => item.id === template.body.id)?.canDelete, true);
@@ -94,4 +139,45 @@ test("dashboard configurations and templates remain personal and permission-filt
 
   const removed = await api(`/api/dashboard/templates/${template.body.id}`, { method: "DELETE" });
   assert.equal(removed.response.status, 200);
+
+  const exported = await api("/api/dashboard/export");
+  assert.equal(exported.response.status, 200);
+  assert.equal(exported.body.version, "1.2");
+  const imported = await api("/api/dashboard/import", {
+    method: "POST",
+    body: JSON.stringify(exported.body),
+  });
+  assert.equal(imported.response.status, 200);
+
+  const reset = await api("/api/dashboard/reset", { method: "POST" });
+  assert.equal(reset.response.status, 200);
+  assert.ok(reset.body.widgets.some((item) => item.widgetKey === "opt_summary"));
+  assert.ok(reset.body.widgets.some((item) => item.widgetKey === "refueling_summary"));
+
+  const restrictedRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`dashboard-restricted-${randomUUID()}`, ["refueling.view"]],
+  );
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [restrictedRole.rows[0].id, registeredUser.id]);
+
+  const restrictedWidgets = await api("/api/dashboard/widgets/available");
+  assert.equal(restrictedWidgets.response.status, 200);
+  assert.equal(restrictedWidgets.body.some((item) => item.widgetKey === "opt_summary"), false);
+  assert.equal(restrictedWidgets.body.some((item) => item.widgetKey === "refueling_summary"), true);
+  const directOptAccess = await api("/api/dashboard/widget/opt_summary?range=month");
+  assert.equal(directOptAccess.response.status, 403);
+  const privateOptions = await api("/api/dashboard/widget/opt_summary/filters");
+  assert.equal(privateOptions.response.status, 403);
+  const filteredConfiguration = await api("/api/dashboard/configuration");
+  assert.equal(filteredConfiguration.body.widgets.some((item) => item.widgetKey === "opt_summary"), false);
+
+  const deniedWrite = await api("/api/dashboard/configuration", {
+    method: "POST",
+    body: JSON.stringify({ layout, widgets: [widget] }),
+  });
+  assert.equal(deniedWrite.response.status, 403);
+
+  const restrictedReset = await api("/api/dashboard/reset", { method: "POST" });
+  assert.equal(restrictedReset.response.status, 200);
+  assert.deepEqual(restrictedReset.body.widgets.map((item) => item.widgetKey), ["refueling_summary"]);
 });

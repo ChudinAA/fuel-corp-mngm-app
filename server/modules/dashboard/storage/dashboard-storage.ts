@@ -16,6 +16,7 @@ import { optMassTonnesSql } from "../../opt/opt-mass-sql";
 import { hasWidgetPermissions, widgetRequiredPermissions } from "../dashboard-contract";
 
 export class DashboardStorage implements IDashboardStorage {
+  private readonly dashboardConfigVersion = 2;
   async getDashboardStats(): Promise<{
     optDealsToday: number;
     refuelingToday: number;
@@ -405,6 +406,7 @@ export class DashboardStorage implements IDashboardStorage {
         .set({
           layout,
           widgets,
+          configVersion: this.dashboardConfigVersion,
           updatedAt: new Date().toISOString(),
         })
         .where(eq(dashboardConfigurations.id, existing.id))
@@ -419,7 +421,7 @@ export class DashboardStorage implements IDashboardStorage {
           userId,
           layout,
           widgets,
-          configVersion: 1,
+          configVersion: this.dashboardConfigVersion,
           isDefault: true,
         })
         .returning();

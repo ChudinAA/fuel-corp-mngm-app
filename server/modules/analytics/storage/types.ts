@@ -46,8 +46,10 @@ export interface IAnalyticsStorage {
   getAssistantAnalyticsSummary(
     startDate: string,
     endDate: string,
-    module: "opt" | "refueling"
+    module: "opt" | "refueling",
+    basisId?: string,
   ): Promise<AssistantAnalyticsSummary>;
+  getDashboardSummaryBases(module: "opt" | "refueling"): Promise<Array<{ id: string; name: string }>>;
   
   getSavedAnalytics(userId: string): Promise<SavedReport[]>;
 }

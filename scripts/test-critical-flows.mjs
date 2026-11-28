@@ -83,6 +83,7 @@ async function main({ createDatabase, run }) {
         "migrations/0124_dashboard_configuration_schema_version.sql",
         "migrations/0125_dashboard_period_summary_widgets.sql",
         "migrations/0126_user_activity_intervals.sql",
+        "migrations/0127_dashboard_summary_filters_and_config_v2.sql",
       ]) {
         await migrationPool.query(await readFile(resolve(projectRoot, migrationFile), "utf8"));
       }

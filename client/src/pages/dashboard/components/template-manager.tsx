@@ -14,6 +14,7 @@ interface DashboardTemplate {
   description?: string;
   category: string;
   roleId?: string;
+  configVersion?: number;
   layout: any[];
   widgets: any[];
   isSystem: boolean;

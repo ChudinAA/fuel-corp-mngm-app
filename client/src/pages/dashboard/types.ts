@@ -39,6 +39,7 @@ export interface DashboardConfiguration {
   id: string;
   userId: string;
   isDefault: boolean;
+  configVersion: number;
   layout: DashboardLayout[];
   widgets: DashboardWidget[];
   createdAt: string;

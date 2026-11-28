@@ -1,7 +1,7 @@
 
 import { eq, desc, sql, and, isNull, gte, lte, lt, between } from "drizzle-orm";
 import { db } from "server/db";
-import { opt, aircraftRefueling, savedReports, suppliers, customers, warehouseTransactions } from "@shared/schema";
+import { opt, aircraftRefueling, savedReports, suppliers, customers, warehouseTransactions, bases } from "@shared/schema";
 import { IAnalyticsStorage, AnalyticsData, AnalyticsSummary, AssistantAnalyticsSummary } from "./types";
 import type { SavedReport } from "../../reports/storage/types";
 import { optMassTonnesSql } from "../../opt/opt-mass-sql";
@@ -59,6 +59,7 @@ export class AnalyticsStorage implements IAnalyticsStorage {
     startDate: string,
     endDate: string,
     module: "opt" | "refueling",
+    basisId?: string,
   ): Promise<AssistantAnalyticsSummary> {
     const endExclusive = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
       .toISOString()
@@ -76,6 +77,7 @@ export class AnalyticsStorage implements IAnalyticsStorage {
             gte(opt.dealDate, startDate),
             lt(opt.dealDate, endExclusive),
             isNull(opt.deletedAt),
+            ...(basisId ? [eq(opt.basisId, basisId)] : []),
           )))[0]
       : (await db
           .select({
@@ -89,6 +91,7 @@ export class AnalyticsStorage implements IAnalyticsStorage {
             gte(aircraftRefueling.refuelingDate, startDate),
             lt(aircraftRefueling.refuelingDate, endExclusive),
             isNull(aircraftRefueling.deletedAt),
+            ...(basisId ? [eq(aircraftRefueling.basisId, basisId)] : []),
           )))[0];
 
     const totalRevenue = Number(row?.totalRevenue ?? 0);
@@ -102,6 +105,30 @@ export class AnalyticsStorage implements IAnalyticsStorage {
       totalVolumeTonnes,
       averageMargin: totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0,
     };
+  }
+
+  async getDashboardSummaryBases(module: "opt" | "refueling"): Promise<Array<{ id: string; name: string }>> {
+    if (module === "opt") {
+      return db.selectDistinct({ id: bases.id, name: bases.name })
+        .from(opt)
+        .innerJoin(bases, eq(opt.basisId, bases.id))
+        .where(and(
+          isNull(opt.deletedAt),
+          isNull(bases.deletedAt),
+          eq(bases.isActive, true),
+        ))
+        .orderBy(bases.name);
+    }
+
+    return db.selectDistinct({ id: bases.id, name: bases.name })
+      .from(aircraftRefueling)
+      .innerJoin(bases, eq(aircraftRefueling.basisId, bases.id))
+      .where(and(
+        isNull(aircraftRefueling.deletedAt),
+        isNull(bases.deletedAt),
+        eq(bases.isActive, true),
+      ))
+      .orderBy(bases.name);
   }
 
   private async getOptAnalyticsSummary(

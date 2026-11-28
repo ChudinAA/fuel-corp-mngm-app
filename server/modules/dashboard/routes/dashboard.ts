@@ -3,6 +3,7 @@ import { storage } from "../../../storage/index";
 import { requireAuth, requirePermission } from "../../../middleware/middleware";
 import {
   dashboardConfigurationInputSchema,
+  dashboardSummaryFilterSchema,
   filterDashboardConfiguration,
   hasWidgetPermissions,
   widgetRequiredPermissions,
@@ -46,6 +47,17 @@ function sanitizeConfig<T extends { widgets: Array<{ id: string; widgetKey: stri
   allowedWidgetKeys: Set<string>,
 ): T | null {
   return config ? filterDashboardConfiguration(config, allowedWidgetKeys) : null;
+}
+
+function getSummaryPeriod(input: { range?: string; from?: string; to?: string }) {
+  if (input.from && input.to) return { startDate: input.from, endDate: input.to };
+  const end = new Date();
+  const endDate = end.toISOString().slice(0, 10);
+  const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()));
+  if (input.range === "week") start.setUTCDate(start.getUTCDate() - 6);
+  else if (input.range === "quarter") start.setUTCDate(start.getUTCDate() - 89);
+  else start.setUTCDate(1);
+  return { startDate: start.toISOString().slice(0, 10), endDate };
 }
 
 export function registerDashboardRoutes(app: Express) {
@@ -107,6 +119,71 @@ export function registerDashboardRoutes(app: Express) {
     }
   });
 
+  app.post("/api/dashboard/reset", requireAuth, async (req, res) => {
+    try {
+      const userId = req.session.userId;
+      if (!userId) return res.status(401).json({ message: "Не авторизован" });
+      const access = await dashboardAccess(userId);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+
+      const roleTemplates = await storage.dashboard.getTemplates("role");
+      const roleTemplate = roleTemplates.find((template) =>
+        template.roleId === access.roleId,
+      );
+      let layout: Array<{ i: string; x: number; y: number; w: number; h: number }> = [];
+      let widgets: Array<{ id: string; widgetKey: string; x: number; y: number; w: number; h: number; config?: Record<string, unknown> }> = [];
+
+      if (roleTemplate) {
+        const safeTemplate = filterDashboardConfiguration(roleTemplate, access.widgetKeys);
+        const parsedTemplate = dashboardConfigurationInputSchema.safeParse({
+          layout: safeTemplate.layout,
+          widgets: safeTemplate.widgets,
+        });
+        if (!parsedTemplate.success) {
+          return res.status(409).json({ message: "Шаблон роли содержит некорректные настройки" });
+        }
+        layout = parsedTemplate.data.layout;
+        widgets = parsedTemplate.data.widgets;
+      } else {
+        const preferredWidgetKeys = [
+          "opt_summary",
+          "refueling_summary",
+          "week_stats",
+          "warehouse_balances",
+        ];
+        let row = 0;
+        for (const widgetKey of preferredWidgetKeys) {
+          if (!access.widgetKeys.has(widgetKey)) continue;
+          const id = `default-${widgetKey}`;
+          const x = 0;
+          const y = row * 3;
+          const w = 6;
+          const h = 3;
+          const widget = {
+            id,
+            widgetKey,
+            x,
+            y,
+            w,
+            h,
+            ...(widgetKey === "opt_summary" || widgetKey === "refueling_summary"
+              ? { config: { range: "month" } }
+              : {}),
+          };
+          widgets.push(widget);
+          layout.push({ i: id, x, y, w, h });
+          row += 1;
+        }
+      }
+
+      const config = await storage.dashboard.saveDashboardConfiguration(userId, layout, widgets);
+      res.json(sanitizeConfig(config, access.widgetKeys));
+    } catch (error) {
+      console.error("Error resetting dashboard:", error);
+      res.status(500).json({ message: "Не удалось восстановить шаблон роли" });
+    }
+  });
+
   // Сохранить конфигурацию дашборда
   app.post("/api/dashboard/configuration", requireAuth, async (req, res) => {
     try {
@@ -154,20 +231,17 @@ export function registerDashboardRoutes(app: Express) {
 
       let data;
       if (req.params.widgetKey === "opt_summary" || req.params.widgetKey === "refueling_summary") {
-        const range = req.query.range;
-        if (range && !["week", "month", "quarter"].includes(String(range))) {
-          return res.status(400).json({ message: "Недопустимый период" });
+        const filters = dashboardSummaryFilterSchema.safeParse(req.query);
+        if (!filters.success) {
+          return res.status(400).json({ message: filters.error.issues[0]?.message ?? "Недопустимый фильтр" });
         }
-        const end = new Date();
-        const start = new Date(end);
-        if (range === "week") start.setDate(start.getDate() - 6);
-        else if (range === "quarter") start.setDate(start.getDate() - 89);
-        else start.setDate(1);
+        const { startDate, endDate } = getSummaryPeriod(filters.data);
         const module = req.params.widgetKey === "opt_summary" ? "opt" : "refueling";
         data = await storage.analytics.getAssistantAnalyticsSummary(
-          start.toISOString().slice(0, 10),
-          end.toISOString().slice(0, 10),
+          startDate,
+          endDate,
           module,
+          filters.data.basisId,
         );
       } else {
         data = await storage.dashboard.getWidgetData(req.params.widgetKey);
@@ -181,6 +255,36 @@ export function registerDashboardRoutes(app: Express) {
     } catch (error) {
       console.error("Error fetching widget data:", error);
       res.status(500).json({ message: "Ошибка получения данных виджета" });
+    }
+  });
+
+  app.get("/api/dashboard/widget/:widgetKey/filters", requireAuth, async (req, res) => {
+    try {
+      const userId = req.session.userId;
+      if (!userId) return res.status(401).json({ message: "Не авторизован" });
+      const module = req.params.widgetKey === "opt_summary"
+        ? "opt"
+        : req.params.widgetKey === "refueling_summary"
+          ? "refueling"
+          : null;
+      if (!module) return res.status(404).json({ message: "Фильтры виджета не найдены" });
+
+      const widget = await storage.dashboard.getWidgetDefinitionByKey(req.params.widgetKey);
+      if (!widget) return res.status(404).json({ message: "Виджет не найден" });
+      const access = await dashboardAccess(userId);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      if (!hasWidgetPermissions(
+        widgetRequiredPermissions(widget.widgetKey, widget.requiredPermissions),
+        access.permissions,
+        access.isSuperuser,
+      )) {
+        return res.status(403).json({ message: "Недостаточно прав для фильтров этого виджета" });
+      }
+
+      res.json(await storage.analytics.getDashboardSummaryBases(module));
+    } catch (error) {
+      console.error("Error fetching dashboard widget filters:", error);
+      res.status(500).json({ message: "Не удалось загрузить фильтры" });
     }
   });
 
@@ -350,7 +454,7 @@ export function registerDashboardRoutes(app: Express) {
       if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
       const safeConfig = sanitizeConfig(config, access.widgetKeys)!;
       const exportData = {
-        version: "1.1",
+        version: "1.2",
         exportedAt: new Date().toISOString(),
         configuration: {
           layout: safeConfig.layout,
@@ -372,7 +476,11 @@ export function registerDashboardRoutes(app: Express) {
 
   app.post("/api/dashboard/import", requireAuth, async (req, res) => {
     try {
-      const { configuration } = req.body;
+      const version = req.body?.version;
+      if (version !== undefined && version !== "1.1" && version !== "1.2") {
+        return res.status(400).json({ message: "Версия файла конфигурации не поддерживается" });
+      }
+      const configuration = req.body?.configuration;
 
       const parsed = dashboardConfigurationInputSchema.safeParse(configuration);
       if (!parsed.success) return res.status(400).json({ message: "Invalid configuration format" });
