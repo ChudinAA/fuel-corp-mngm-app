@@ -43,6 +43,7 @@ import { registerLogisticsPlanRoutes } from "./modules/logistics-plan/routes/log
 import { registerCatalogRoutes } from "./modules/catalogs/routes/catalogs";
 import { registerIntegrationRoutes } from "./modules/integrations/routes/integrations";
 import { registerAssistantRoutes } from "./modules/assistant/routes/assistant";
+import { registerOnboardingRoutes } from "./modules/onboarding/routes/onboarding";
 import { SSEService } from "./services/sse-service";
 
 export async function registerRoutes(
@@ -114,6 +115,7 @@ export async function registerRoutes(
   registerCatalogRoutes(app);
   registerIntegrationRoutes(app);
   registerAssistantRoutes(app);
+  registerOnboardingRoutes(app);
 
   return httpServer;
 }

@@ -63,6 +63,7 @@ import InDevelopmentPage from "@/pages/shared/in-development";
 import TransportationPage from "@/pages/transportation/transportation-page";
 import LogisticsPlanPage from "@/pages/logistics-plan/logistics-plan-page";
 import { AssistantChat } from "@/components/assistant-chat";
+import { RoleOnboarding } from "@/components/role-onboarding";
 
 function ProtectedRoute({
   component: Component,
@@ -126,7 +127,7 @@ function AppLayout({ children }: { children: React.ReactNode }) {
         <SidebarInset className="flex flex-col flex-1">
           <header className="flex h-14 items-center justify-between gap-4 border-b px-4 lg:px-6">
             <div className="flex items-center gap-4">
-              <SidebarTrigger data-testid="button-sidebar-toggle" />
+              <SidebarTrigger data-testid="button-sidebar-toggle" data-tour="sidebar-toggle" />
             </div>
             <div className="flex items-center gap-2">
               <AssistantChat
@@ -139,6 +140,7 @@ function AppLayout({ children }: { children: React.ReactNode }) {
                   )
                 }
               />
+              <RoleOnboarding />
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

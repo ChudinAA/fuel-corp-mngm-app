@@ -8,6 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import pg from "pg";
 import WebSocket from "ws";
+import { skipFirstRunOnboarding } from "./helpers/skip-first-run-onboarding.mjs";
 
 const { Pool } = pg;
 const baseUrl = process.env.E2E_BASE_URL;
@@ -302,6 +303,10 @@ async function stopBrowser() {
 test("admin resolves supplier, customer and carrier conflicts from the 1C page", async () => {
   assert.ok(baseUrl, "E2E_BASE_URL is required");
   assert.ok(process.env.E2E_ADMIN_EMAIL && process.env.E2E_ADMIN_PASSWORD, "isolated admin credentials are available");
+  await skipFirstRunOnboarding(baseUrl, {
+    email: process.env.E2E_ADMIN_EMAIL,
+    password: process.env.E2E_ADMIN_PASSWORD,
+  });
   await seedConflicts();
   await pool.query(
     "INSERT INTO suppliers (id, name, inn, is_active) VALUES ($1, $2, $3, true)",

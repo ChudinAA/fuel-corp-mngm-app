@@ -2,6 +2,39 @@
 @tailwind components;
 @tailwind utilities;
 
+.driver-popover.role-onboarding-popover {
+  width: min(360px, calc(100vw - 32px));
+  min-width: min(250px, calc(100vw - 32px));
+  max-width: min(360px, calc(100vw - 32px));
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--popover));
+  color: hsl(var(--popover-foreground));
+  box-shadow: 0 14px 40px rgb(0 0 0 / 18%);
+}
+
+.driver-popover.role-onboarding-popover .driver-popover-title {
+  color: hsl(var(--foreground));
+}
+
+.driver-popover.role-onboarding-popover .driver-popover-description {
+  color: hsl(var(--muted-foreground));
+  line-height: 1.55;
+}
+
+.driver-popover.role-onboarding-popover .driver-popover-footer-btn {
+  border-radius: calc(var(--radius) - 2px);
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--secondary));
+  color: hsl(var(--secondary-foreground));
+}
+
+.driver-popover.role-onboarding-popover .driver-popover-footer-btn:hover,
+.driver-popover.role-onboarding-popover .driver-popover-footer-btn:focus-visible {
+  background: hsl(var(--accent));
+  color: hsl(var(--accent-foreground));
+}
+
 /* LIGHT MODE */
 :root {
   --button-outline: rgba(0,0,0, .10);

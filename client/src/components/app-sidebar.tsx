@@ -364,7 +364,7 @@ export function AppSidebar() {
                   asChild
                   isActive={location === "/" || location === "/dashboard"}
                 >
-                  <Link href="/">
+                  <Link href="/" data-tour="dashboard-link">
                     <LayoutDashboard className="h-4 w-4" />
                     <span>Дашборд</span>
                   </Link>
@@ -381,7 +381,7 @@ export function AppSidebar() {
                 <Collapsible asChild defaultOpen className="group/collapsible">
                   <SidebarMenuItem>
                     <CollapsibleTrigger asChild>
-                      <SidebarMenuButton tooltip="Операции">
+                      <SidebarMenuButton tooltip="Операции" data-tour="group-operations">
                         <Layers className="h-4 w-4" />
                         <span>Операции</span>
                         <ChevronRight className="ml-auto h-4 w-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -419,7 +419,7 @@ export function AppSidebar() {
                 <Collapsible asChild defaultOpen className="group/collapsible">
                   <SidebarMenuItem>
                     <CollapsibleTrigger asChild>
-                      <SidebarMenuButton tooltip="ОП">
+                      <SidebarMenuButton tooltip="ОП" data-tour="group-lik">
                         <Building2 className="h-4 w-4" />
                         <span>Обособлен. подраздел.</span>
                         <ChevronRight className="ml-auto h-4 w-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -457,7 +457,7 @@ export function AppSidebar() {
                 <Collapsible asChild defaultOpen className="group/collapsible">
                   <SidebarMenuItem>
                     <CollapsibleTrigger asChild>
-                      <SidebarMenuButton tooltip="Зарубеж">
+                      <SidebarMenuButton tooltip="Зарубеж" data-tour="group-abroad">
                         <Globe className="h-4 w-4" />
                         <span>Зарубеж</span>
                         <ChevronRight className="ml-auto h-4 w-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -495,7 +495,7 @@ export function AppSidebar() {
                 <Collapsible asChild defaultOpen className="group/collapsible">
                   <SidebarMenuItem>
                     <CollapsibleTrigger asChild>
-                      <SidebarMenuButton tooltip="Биржа">
+                      <SidebarMenuButton tooltip="Биржа" data-tour="group-exchange">
                         <Train className="h-4 w-4" />
                         <span>Биржа</span>
                         <ChevronRight className="ml-auto h-4 w-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -533,7 +533,7 @@ export function AppSidebar() {
                 <Collapsible asChild defaultOpen className="group/collapsible">
                   <SidebarMenuItem>
                     <CollapsibleTrigger asChild>
-                      <SidebarMenuButton tooltip="Данные">
+                      <SidebarMenuButton tooltip="Данные" data-tour="group-data">
                         <Database className="h-4 w-4" />
                         <span>Данные</span>
                         <ChevronRight className="ml-auto h-4 w-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -571,7 +571,7 @@ export function AppSidebar() {
                 <Collapsible asChild defaultOpen className="group/collapsible">
                   <SidebarMenuItem>
                     <CollapsibleTrigger asChild>
-                      <SidebarMenuButton tooltip="Финансы">
+                      <SidebarMenuButton tooltip="Финансы" data-tour="group-finance">
                         <Coins className="h-4 w-4" />
                         <span>Финансы</span>
                         <ChevronRight className="ml-auto h-4 w-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -610,7 +610,7 @@ export function AppSidebar() {
                 <Collapsible asChild defaultOpen className="group/collapsible">
                   <SidebarMenuItem>
                     <CollapsibleTrigger asChild>
-                      <SidebarMenuButton tooltip="Отчеты">
+                      <SidebarMenuButton tooltip="Отчеты" data-tour="group-reports">
                         <BarChart3 className="h-4 w-4" />
                         <span>Отчеты</span>
                         <ChevronRight className="ml-auto h-4 w-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -649,7 +649,7 @@ export function AppSidebar() {
                 <Collapsible asChild defaultOpen className="group/collapsible">
                   <SidebarMenuItem>
                     <CollapsibleTrigger asChild>
-                      <SidebarMenuButton tooltip="Планирование">
+                      <SidebarMenuButton tooltip="Планирование" data-tour="group-planning">
                         <Calendar className="h-4 w-4" />
                         <span>Планирование</span>
                         <ChevronRight className="ml-auto h-4 w-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
@@ -687,7 +687,7 @@ export function AppSidebar() {
                 <Collapsible asChild defaultOpen className="group/collapsible">
                   <SidebarMenuItem>
                     <CollapsibleTrigger asChild>
-                      <SidebarMenuButton tooltip="Администрирование">
+                      <SidebarMenuButton tooltip="Администрирование" data-tour="group-admin">
                         <UserCog className="h-4 w-4" />
                         <span>Администрирование</span>
                         <ChevronRight className="ml-auto h-4 w-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />

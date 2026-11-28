@@ -8,6 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import pg from "pg";
 import WebSocket from "ws";
+import { skipFirstRunOnboarding } from "./helpers/skip-first-run-onboarding.mjs";
 
 const { Pool } = pg;
 const baseUrl = process.env.E2E_BASE_URL;
@@ -1875,6 +1876,7 @@ test("authenticated browser can load the core business pages", async () => {
     assert.equal(login.status, 200, "Could not log in to the isolated UI test account");
   }
 
+  await skipFirstRunOnboarding(baseUrl, credentials);
   await seedUiFixtures();
   const { target, logs } = await launchChromium();
   const cdp = await connectCdp(target.webSocketDebuggerUrl);

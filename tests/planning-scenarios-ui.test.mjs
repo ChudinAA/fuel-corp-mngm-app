@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import pg from "pg";
 import WebSocket from "ws";
+import { skipFirstRunOnboarding } from "./helpers/skip-first-run-onboarding.mjs";
 
 const { Pool } = pg;
 const baseUrl = process.env.E2E_BASE_URL;
@@ -390,6 +391,10 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     });
   }
   assert.equal(login.status, 200, "generated isolated test account could not log in");
+  await skipFirstRunOnboarding(baseUrl, {
+    email: process.env.E2E_ADMIN_EMAIL,
+    password: process.env.E2E_ADMIN_PASSWORD,
+  });
 
   pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const suffix = randomUUID();

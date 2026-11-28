@@ -88,6 +88,16 @@ async function main({ createDatabase, run }) {
     console.log("Starting the app with a generated, isolated test account...");
     const child = startApp(appEnv);
     await waitForApp(child, baseUrl);
+    if (process.argv.includes("--only-onboarding")) {
+      await run(
+        process.execPath,
+        ["--test", "tests/onboarding-api.test.mjs"],
+        appEnv,
+      );
+      await stopApp();
+      console.log("Role onboarding API test passed.");
+      return;
+    }
     if (process.argv.includes("--only-planning-ui")) {
       await run(
         process.execPath,
