@@ -67,6 +67,7 @@ const PERMISSION_MODULES = {
   // Отчеты и Планирование
   reports: { name: "Отчеты", permissions: ["view", "export"] },
   planning: { name: "Планирование", permissions: ["view", "create", "edit", "delete", "allocate", "confirm-density"] },
+  budget: { name: "Бюджет доходов и расходов", permissions: ["view", "create", "edit", "delete", "restore"] },
   // Администрирование
   users: { name: "Пользователи", permissions: ["view", "create", "edit", "delete", "restore"] },
   roles: { name: "Роли", permissions: ["view", "create", "edit", "delete", "restore"] },
@@ -83,7 +84,7 @@ const PERMISSION_SECTIONS = [
   { title: "Биржа", modules: ["exchange-deals", "exchange-advances", "exchange"] },
   { title: "Данные", modules: ["warehouses", "prices", "counterparties", "delivery", "directories"] },
   { title: "Финансы", modules: ["finance"] },
-  { title: "Отчеты", modules: ["reports"] },
+  { title: "Отчеты", modules: ["reports", "budget"] },
   { title: "Планирование", modules: ["planning"] },
   { title: "Администрирование", modules: ["users", "roles", "widgets", "settings", "audit", "activity"] },
 ];

@@ -140,6 +140,10 @@ function AppLayout({ children }: { children: React.ReactNode }) {
                   && (
                     hasPermission("opt", "view")
                     || hasPermission("refueling", "view")
+                    || hasPermission("finance", "view")
+                    || hasPermission("warehouses", "view")
+                    || hasPermission("planning", "view")
+                    || hasPermission("budget", "view")
                     || isAdmin
                   )
                 }

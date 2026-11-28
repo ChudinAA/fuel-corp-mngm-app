@@ -4,6 +4,35 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ASSISTANT_PERIOD_DAYS = 92;
 const MAX_ASSISTANT_QUESTION_LENGTH = 2_000;
 
+export const assistantModules = {
+  opt: {
+    title: "Аналитика оптовых продаж", permission: "opt.view", reportUrl: "/reports/analytics",
+    metrics: "количество операций, выручка, прибыль, объём в тоннах и средняя маржа",
+  },
+  refueling: {
+    title: "Аналитика заправок", permission: "refueling.view", reportUrl: "/reports/analytics",
+    metrics: "количество операций, выручка, прибыль, объём в тоннах и средняя маржа",
+  },
+  cashflow: {
+    title: "Денежный поток", permission: "finance.view", reportUrl: "/finance/cashflow",
+    metrics: "количество операций, поступления, расходы и чистый денежный поток",
+  },
+  warehouse: {
+    title: "Движение запасов", permission: "warehouses.view", reportUrl: "/warehouses",
+    metrics: "количество движений, приход, расход и чистое изменение объёма в тоннах",
+  },
+  planning: {
+    title: "Базовый план объёмов", permission: "planning.view", reportUrl: "/planning",
+    metrics: "количество записей базового плана, план поступлений, план расходов и чистый план в тоннах",
+  },
+  budget: {
+    title: "Бюджет доходов и расходов", permission: "budget.view", reportUrl: "/reports/budget",
+    metrics: "количество месяцев, объём продаж, выручка, расходы и чистая прибыль",
+  },
+} as const;
+
+export type AssistantModule = keyof typeof assistantModules;
+
 export function isRealIsoDate(value: string): boolean {
   if (!ISO_DATE_RE.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -15,7 +44,7 @@ export const assistantQuestionSchema = z.object({
 }).strict();
 
 export const analyticsSummaryToolInputSchema = z.object({
-  module: z.enum(["opt", "refueling"]),
+  module: z.enum(["opt", "refueling", "cashflow", "warehouse", "planning", "budget"]),
   startDate: z.string().refine(isRealIsoDate, "Укажите существующую дату в формате ГГГГ-ММ-ДД"),
   endDate: z.string().refine(isRealIsoDate, "Укажите существующую дату в формате ГГГГ-ММ-ДД"),
 }).strict().superRefine((value, context) => {
@@ -45,11 +74,11 @@ export const assistantToolNameSchema = z.literal("get_analytics_summary");
 export function getPermittedAssistantModules(
   roleName: string | undefined,
   permissions: string[] | null | undefined,
-): Array<"opt" | "refueling"> {
-  if (roleName === "Админ" || roleName === "Ген.дир") return ["opt", "refueling"];
+): AssistantModule[] {
+  if (roleName === "Админ" || roleName === "Ген.дир") return Object.keys(assistantModules) as AssistantModule[];
   const available = new Set(permissions ?? []);
-  return (["opt", "refueling"] as const).filter((module) =>
-    available.has(`${module}.view`),
+  return (Object.keys(assistantModules) as AssistantModule[]).filter((module) =>
+    available.has(assistantModules[module].permission),
   );
 }
 

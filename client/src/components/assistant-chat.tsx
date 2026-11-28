@@ -16,15 +16,9 @@ interface AssistantStatus {
 interface AssistantSource {
   title: string;
   period: { startDate: string; endDate: string };
-  module: "opt" | "refueling";
+  module: "opt" | "refueling" | "cashflow" | "warehouse" | "planning" | "budget";
   reportUrl: string;
-  metrics: {
-    operationCount: number;
-    totalRevenue: number;
-    totalProfit: number;
-    totalVolumeTonnes: number;
-    averageMargin: number;
-  };
+  metrics: Record<string, number>;
 }
 
 interface ChatMessage {
@@ -38,6 +32,27 @@ interface ChatMessage {
 function formatNumber(value: number, maximumFractionDigits = 2): string {
   return new Intl.NumberFormat("ru-RU", { maximumFractionDigits }).format(value);
 }
+
+const assistantMetricLabels: Record<string, { label: string; unit?: string; digits?: number }> = {
+  operationCount: { label: "Операций", digits: 0 },
+  totalRevenue: { label: "Выручка", unit: " ₽" },
+  totalProfit: { label: "Прибыль", unit: " ₽" },
+  totalVolumeTonnes: { label: "Объём", unit: " т", digits: 5 },
+  averageMargin: { label: "Средняя маржа", unit: "%" },
+  inflow: { label: "Поступления", unit: " ₽" },
+  outflow: { label: "Расходы", unit: " ₽" },
+  netCashflow: { label: "Чистый поток", unit: " ₽" },
+  receivedTonnes: { label: "Приход", unit: " т", digits: 5 },
+  issuedTonnes: { label: "Расход", unit: " т", digits: 5 },
+  netVolumeTonnes: { label: "Изменение запасов", unit: " т", digits: 5 },
+  plannedIncomeTonnes: { label: "План поступлений", unit: " т", digits: 5 },
+  plannedExpenseTonnes: { label: "План расходов", unit: " т", digits: 5 },
+  netPlannedTonnes: { label: "Чистый план", unit: " т", digits: 5 },
+  monthCount: { label: "Месяцев", digits: 0 },
+  salesVolumeTonnes: { label: "План продаж", unit: " т", digits: 5 },
+  totalExpenses: { label: "Расходы", unit: " ₽" },
+  netProfit: { label: "Чистая прибыль", unit: " ₽" },
+};
 
 function AssistantSources({ sources }: { sources: AssistantSource[] }) {
   return (
@@ -54,11 +69,17 @@ function AssistantSources({ sources }: { sources: AssistantSource[] }) {
             {source.period.startDate} — {source.period.endDate}
           </p>
           <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1">
-            <div><dt className="inline text-muted-foreground">Операций: </dt><dd className="inline">{formatNumber(source.metrics.operationCount, 0)}</dd></div>
-            <div><dt className="inline text-muted-foreground">Объём: </dt><dd className="inline">{formatNumber(source.metrics.totalVolumeTonnes, 5)} т</dd></div>
-            <div><dt className="inline text-muted-foreground">Выручка: </dt><dd className="inline">{formatNumber(source.metrics.totalRevenue)} ₽</dd></div>
-            <div><dt className="inline text-muted-foreground">Прибыль: </dt><dd className="inline">{formatNumber(source.metrics.totalProfit)} ₽</dd></div>
-            <div><dt className="inline text-muted-foreground">Средняя маржа: </dt><dd className="inline">{formatNumber(source.metrics.averageMargin)}%</dd></div>
+            {Object.entries(source.metrics)
+              .filter(([key, value]) => assistantMetricLabels[key] && Number.isFinite(value))
+              .map(([key, value]) => {
+                const metric = assistantMetricLabels[key];
+                return (
+                  <div key={key}>
+                    <dt className="inline text-muted-foreground">{metric.label}: </dt>
+                    <dd className="inline">{formatNumber(value, metric.digits)}{metric.unit ?? ""}</dd>
+                  </div>
+                );
+              })}
           </dl>
         </div>
       ))}

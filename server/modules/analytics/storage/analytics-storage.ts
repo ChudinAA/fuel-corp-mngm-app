@@ -1,7 +1,10 @@
 
 import { eq, desc, sql, and, isNull, gte, lte, lt, between } from "drizzle-orm";
 import { db } from "server/db";
-import { opt, aircraftRefueling, savedReports, suppliers, customers, warehouseTransactions, bases } from "@shared/schema";
+import {
+  opt, aircraftRefueling, savedReports, suppliers, customers, warehouseTransactions, bases,
+  cashflowTransactions, planEntries, budgetIncomeExpense,
+} from "@shared/schema";
 import { IAnalyticsStorage, AnalyticsData, AnalyticsSummary, AssistantAnalyticsSummary } from "./types";
 import type { SavedReport } from "../../reports/storage/types";
 import { optMassTonnesSql } from "../../opt/opt-mass-sql";
@@ -58,12 +61,99 @@ export class AnalyticsStorage implements IAnalyticsStorage {
   async getAssistantAnalyticsSummary(
     startDate: string,
     endDate: string,
-    module: "opt" | "refueling",
+    module: "opt" | "refueling" | "cashflow" | "warehouse" | "planning" | "budget",
     basisId?: string,
   ): Promise<AssistantAnalyticsSummary> {
     const endExclusive = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
       .toISOString()
       .slice(0, 10);
+    if (module === "cashflow") {
+      const start = new Date(`${startDate}T00:00:00.000Z`);
+      const end = new Date(`${endExclusive}T00:00:00.000Z`);
+      const [row] = await db.select({
+        operationCount: sql<number>`COUNT(*)`,
+        inflow: sql<string>`COALESCE(SUM(CASE WHEN ${cashflowTransactions.category} = 'income' THEN ABS(CAST(${cashflowTransactions.amount} AS NUMERIC)) ELSE 0 END), 0)::text`,
+        outflow: sql<string>`COALESCE(SUM(CASE WHEN ${cashflowTransactions.category} = 'expense' THEN ABS(CAST(${cashflowTransactions.amount} AS NUMERIC)) ELSE 0 END), 0)::text`,
+      })
+        .from(cashflowTransactions)
+        .where(and(
+          gte(cashflowTransactions.transactionDate, start),
+          lt(cashflowTransactions.transactionDate, end),
+          isNull(cashflowTransactions.deletedAt),
+        ));
+      const inflow = Number(row?.inflow ?? 0);
+      const outflow = Number(row?.outflow ?? 0);
+      return { operationCount: Number(row?.operationCount ?? 0), inflow, outflow, netCashflow: inflow - outflow };
+    }
+
+    if (module === "warehouse") {
+      const [row] = await db.select({
+        operationCount: sql<number>`COUNT(*)`,
+        receivedTonnes: sql<string>`COALESCE(SUM(CASE WHEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) > 0 THEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) ELSE 0 END), 0)::text`,
+        issuedTonnes: sql<string>`COALESCE(SUM(CASE WHEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) < 0 THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC)) ELSE 0 END), 0)::text`,
+      })
+        .from(warehouseTransactions)
+        .where(and(
+          gte(warehouseTransactions.transactionDate, startDate),
+          lt(warehouseTransactions.transactionDate, endExclusive),
+          isNull(warehouseTransactions.deletedAt),
+        ));
+      const receivedTonnes = Number(row?.receivedTonnes ?? 0);
+      const issuedTonnes = Number(row?.issuedTonnes ?? 0);
+      return {
+        operationCount: Number(row?.operationCount ?? 0),
+        receivedTonnes,
+        issuedTonnes,
+        netVolumeTonnes: receivedTonnes - issuedTonnes,
+      };
+    }
+
+    if (module === "planning") {
+      const [row] = await db.select({
+        operationCount: sql<number>`COUNT(*)`,
+        plannedIncomeTonnes: sql<string>`COALESCE(SUM(CASE WHEN ${planEntries.type} = 'income' THEN ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC)) ELSE 0 END), 0)::text`,
+        plannedExpenseTonnes: sql<string>`COALESCE(SUM(CASE WHEN ${planEntries.type} = 'expense' THEN ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC)) ELSE 0 END), 0)::text`,
+      })
+        .from(planEntries)
+        .where(and(
+          gte(planEntries.date, startDate),
+          lt(planEntries.date, endExclusive),
+          isNull(planEntries.deletedAt),
+          isNull(planEntries.scenarioId),
+        ));
+      const plannedIncomeTonnes = Number(row?.plannedIncomeTonnes ?? 0);
+      const plannedExpenseTonnes = Number(row?.plannedExpenseTonnes ?? 0);
+      return {
+        operationCount: Number(row?.operationCount ?? 0),
+        plannedIncomeTonnes,
+        plannedExpenseTonnes,
+        netPlannedTonnes: plannedIncomeTonnes - plannedExpenseTonnes,
+      };
+    }
+
+    if (module === "budget") {
+      const [row] = await db.select({
+        monthCount: sql<number>`COUNT(*)`,
+        salesVolumeTonnes: sql<string>`COALESCE(SUM(CAST(${budgetIncomeExpense.salesVolumeTonnes} AS NUMERIC)), 0)::text`,
+        totalRevenue: sql<string>`COALESCE(SUM(CAST(NULLIF(${budgetIncomeExpense.salesRevenue}, '') AS NUMERIC)), 0)::text`,
+        totalExpenses: sql<string>`COALESCE(SUM(CAST(NULLIF(${budgetIncomeExpense.totalExpenses}, '') AS NUMERIC)), 0)::text`,
+        netProfit: sql<string>`COALESCE(SUM(CAST(NULLIF(${budgetIncomeExpense.netProfit}, '') AS NUMERIC)), 0)::text`,
+      })
+        .from(budgetIncomeExpense)
+        .where(and(
+          gte(budgetIncomeExpense.budgetMonth, startDate),
+          lt(budgetIncomeExpense.budgetMonth, endExclusive),
+          isNull(budgetIncomeExpense.deletedAt),
+        ));
+      return {
+        monthCount: Number(row?.monthCount ?? 0),
+        salesVolumeTonnes: Number(row?.salesVolumeTonnes ?? 0),
+        totalRevenue: Number(row?.totalRevenue ?? 0),
+        totalExpenses: Number(row?.totalExpenses ?? 0),
+        netProfit: Number(row?.netProfit ?? 0),
+      };
+    }
+
     const row = module === "opt"
       ? (await db
           .select({
