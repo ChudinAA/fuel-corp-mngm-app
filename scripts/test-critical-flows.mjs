@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
@@ -75,6 +76,19 @@ async function main({ createDatabase, run }) {
   try {
     console.log("Applying the current schema to the isolated app database...");
     await run("npx", ["drizzle-kit", "push", "--force"], appEnv);
+    const migrationPool = new Pool({ connectionString: appEnv.DATABASE_URL });
+    try {
+      for (const migrationFile of [
+        "migrations/0123_role_onboarding_scenarios_and_access_revision.sql",
+        "migrations/0124_dashboard_configuration_schema_version.sql",
+        "migrations/0125_dashboard_period_summary_widgets.sql",
+        "migrations/0126_user_activity_intervals.sql",
+      ]) {
+        await migrationPool.query(await readFile(resolve(projectRoot, migrationFile), "utf8"));
+      }
+    } finally {
+      await migrationPool.end();
+    }
     const appPool = new Pool({ connectionString: appEnv.DATABASE_URL });
     try {
       await appPool.query(
@@ -96,6 +110,26 @@ async function main({ createDatabase, run }) {
       );
       await stopApp();
       console.log("Role onboarding API test passed.");
+      return;
+    }
+    if (process.argv.includes("--only-activity")) {
+      await run(
+        process.execPath,
+        ["--test", "tests/activity-api.test.mjs"],
+        appEnv,
+      );
+      await stopApp();
+      console.log("Activity API test passed.");
+      return;
+    }
+    if (process.argv.includes("--only-dashboard")) {
+      await run(
+        process.execPath,
+        ["--test", "tests/dashboard-api.test.mjs"],
+        appEnv,
+      );
+      await stopApp();
+      console.log("Dashboard API test passed.");
       return;
     }
     if (process.argv.includes("--only-planning-ui")) {

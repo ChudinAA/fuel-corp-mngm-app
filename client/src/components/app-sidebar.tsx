@@ -38,6 +38,8 @@ import {
   DollarSign,
   Truck,
   BookOpen,
+  BookOpenCheck,
+  Clock3,
   CreditCard,
   LayoutDashboard,
   Settings,
@@ -296,6 +298,12 @@ const getAdminMenuItems = (hasPermission: (p: string) => boolean) =>
       permission: "roles.view",
     },
     {
+      title: "Обучение",
+      url: "/admin/onboarding",
+      icon: BookOpenCheck,
+      permission: "admin.view",
+    },
+    {
       title: "Виджеты",
       url: "/admin/widgets",
       icon: Fullscreen,
@@ -367,6 +375,14 @@ export function AppSidebar() {
                   <Link href="/" data-tour="dashboard-link">
                     <LayoutDashboard className="h-4 w-4" />
                     <span>Дашборд</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={location.startsWith("/activity")}>
+                  <Link href="/activity" data-tour="activity-link">
+                    <Clock3 className="h-4 w-4" />
+                    <span>Моё время</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>

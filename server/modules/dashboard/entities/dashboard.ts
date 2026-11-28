@@ -25,6 +25,7 @@ export const dashboardConfigurations = pgTable("dashboard_configurations", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   isDefault: boolean("is_default").default(false),
+  configVersion: integer("config_version").notNull().default(1),
   layout: jsonb("layout").$type<any[]>().notNull().default([]),
   widgets: jsonb("widgets").$type<any[]>().notNull().default([]),
   createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),

@@ -44,6 +44,7 @@ import { registerCatalogRoutes } from "./modules/catalogs/routes/catalogs";
 import { registerIntegrationRoutes } from "./modules/integrations/routes/integrations";
 import { registerAssistantRoutes } from "./modules/assistant/routes/assistant";
 import { registerOnboardingRoutes } from "./modules/onboarding/routes/onboarding";
+import { registerActivityRoutes } from "./modules/activity/routes/activity";
 import { SSEService } from "./services/sse-service";
 
 export async function registerRoutes(
@@ -116,6 +117,7 @@ export async function registerRoutes(
   registerIntegrationRoutes(app);
   registerAssistantRoutes(app);
   registerOnboardingRoutes(app);
+  registerActivityRoutes(app);
 
   return httpServer;
 }

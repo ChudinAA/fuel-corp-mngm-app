@@ -9,6 +9,7 @@ import { RecalculationWorker } from "./modules/warehouses/services/recalculation
 import { EquipmentRecalculationWorker } from "./modules/warehouses-equipment/services/equipment-recalculation-worker";
 import { integrationRequestLogger } from "./modules/integrations/middleware/integration-request-logger";
 import { describeIntegrationError } from "./modules/integrations/response-descriptions";
+import { ActivityMaintenanceWorker } from "./modules/activity/services/activity-maintenance-worker";
 
 const app = express();
 const httpServer = createServer(app);
@@ -177,6 +178,8 @@ process.on("uncaughtException", (error: Error) => {
       log("Recalculation worker started");
       EquipmentRecalculationWorker.start(5000);
       log("Equipment recalculation worker started");
+      ActivityMaintenanceWorker.start();
+      log("Activity maintenance worker started");
     },
   );
 })();

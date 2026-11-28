@@ -1,0 +1,165 @@
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Activity, Clock3, Info } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+
+interface DayEntry {
+  date: string;
+  seconds: number;
+}
+
+interface PersonalReport {
+  totalSeconds: number;
+  estimated: boolean;
+  days: DayEntry[];
+}
+
+interface UserReport extends PersonalReport {
+  id: string;
+  firstName: string;
+  lastName: string;
+}
+
+function dateInput(value: Date) {
+  return value.toISOString().slice(0, 10);
+}
+
+function getInitialRange() {
+  const to = new Date();
+  const from = new Date(to);
+  from.setDate(from.getDate() - 6);
+  return { from: dateInput(from), to: dateInput(to) };
+}
+
+function durationLabel(seconds: number) {
+  const minutes = Math.round(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return `${hours} ч ${rest.toString().padStart(2, "0")} мин`;
+}
+
+export default function ActivityPage() {
+  const { hasPermission } = useAuth();
+  const canViewTeam = hasPermission("activity", "view");
+  const [range, setRange] = useState(getInitialRange);
+  const [selectedUserId, setSelectedUserId] = useState("");
+
+  const personalQuery = useQuery<PersonalReport>({
+    queryKey: ["/api/activity/me", range.from, range.to],
+    queryFn: async () => {
+      const response = await fetch(`/api/activity/me?from=${range.from}&to=${range.to}`, { credentials: "include" });
+      if (!response.ok) throw new Error("Не удалось загрузить личную активность");
+      return response.json();
+    },
+  });
+  const teamQuery = useQuery<UserReport[]>({
+    queryKey: ["/api/activity/users", range.from, range.to],
+    queryFn: async () => {
+      const response = await fetch(`/api/activity/users?from=${range.from}&to=${range.to}`, { credentials: "include" });
+      if (!response.ok) throw new Error("Не удалось загрузить сводку сотрудников");
+      return response.json();
+    },
+    enabled: canViewTeam,
+  });
+  const selectedUser = useMemo(
+    () => teamQuery.data?.find((user) => user.id === selectedUserId),
+    [selectedUserId, teamQuery.data],
+  );
+
+  useEffect(() => {
+    if (!selectedUserId && teamQuery.data?.length) setSelectedUserId(teamQuery.data[0].id);
+  }, [selectedUserId, teamQuery.data]);
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-6">
+      <div>
+        <h1 className="flex items-center gap-2 text-2xl font-semibold"><Activity className="h-6 w-6" />Активность на платформе</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Время считается только при открытой вкладке и недавнем взаимодействии с приложением.</p>
+      </div>
+
+      <Card>
+        <CardContent className="grid gap-4 p-4 md:grid-cols-[1fr_1fr_auto] md:items-end">
+          <div className="space-y-2"><Label htmlFor="activity-from">С</Label><Input id="activity-from" type="date" value={range.from} onChange={(event) => setRange((current) => ({ ...current, from: event.target.value }))} /></div>
+          <div className="space-y-2"><Label htmlFor="activity-to">По</Label><Input id="activity-to" type="date" value={range.to} onChange={(event) => setRange((current) => ({ ...current, to: event.target.value }))} /></div>
+          <Badge variant="outline" className="w-fit"><Clock3 className="mr-1 h-3 w-3" />Период до 31 дня</Badge>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Моё время</CardTitle>
+          <CardDescription>Суммарная длительность без двойного учёта пересекающихся вкладок и устройств.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {personalQuery.isLoading ? <Skeleton className="h-10 w-40" /> : personalQuery.error ? (
+            <p role="alert" className="text-sm text-destructive">Не удалось загрузить отчёт. Проверьте период и повторите запрос.</p>
+          ) : (
+            <>
+              <p className="text-3xl font-semibold">{durationLabel(personalQuery.data?.totalSeconds ?? 0)}</p>
+              <p className="mt-2 text-xs text-muted-foreground">Оценка активности, не табель рабочего времени.</p>
+              <div className="mt-4 divide-y">
+                {personalQuery.data?.days.map((day) => (
+                  <div key={day.date} className="flex justify-between py-2 text-sm">
+                    <span>{new Date(`${day.date}T00:00:00`).toLocaleDateString("ru-RU", { dateStyle: "medium" })}</span>
+                    <span className="font-medium">{durationLabel(day.seconds)}</span>
+                  </div>
+                ))}
+                {!personalQuery.data?.days.length && <p className="py-4 text-sm text-muted-foreground">За выбранный период активности пока нет.</p>}
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      {canViewTeam && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Сводка сотрудников</CardTitle>
+            <CardDescription>Доступна только ролям с правом «Учёт активности → Просмотр».</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {teamQuery.isLoading ? <Skeleton className="h-10 w-full" /> : teamQuery.error ? (
+              <p role="alert" className="text-sm text-destructive">Не удалось загрузить сводку сотрудников.</p>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <Label>Сотрудник</Label>
+                  <Select value={selectedUserId} onValueChange={setSelectedUserId}>
+                    <SelectTrigger><SelectValue placeholder="Выберите сотрудника" /></SelectTrigger>
+                    <SelectContent>
+                      {teamQuery.data?.map((user) => <SelectItem key={user.id} value={user.id}>{user.lastName} {user.firstName}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {selectedUser && (
+                  <div className="rounded-lg border p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="font-medium">{selectedUser.lastName} {selectedUser.firstName}</p>
+                      <p className="text-xl font-semibold">{durationLabel(selectedUser.totalSeconds)}</p>
+                    </div>
+                    <div className="mt-3 divide-y">
+                      {selectedUser.days.map((day) => (
+                        <div key={day.date} className="flex justify-between py-2 text-sm">
+                          <span>{new Date(`${day.date}T00:00:00`).toLocaleDateString("ru-RU", { dateStyle: "medium" })}</span>
+                          <span>{durationLabel(day.seconds)}</span>
+                        </div>
+                      ))}
+                      {!selectedUser.days.length && <p className="py-3 text-sm text-muted-foreground">За выбранный период активности нет.</p>}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+            <div className="flex gap-2 rounded-md bg-muted/50 p-3 text-xs text-muted-foreground"><Info className="h-4 w-4 shrink-0" /><span>Не собираются нажатия клавиш, содержимое страниц или снимки экрана. Время приблизительное и не предназначено для начисления зарплаты.</span></div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

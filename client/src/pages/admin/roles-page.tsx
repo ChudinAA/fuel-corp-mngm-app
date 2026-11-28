@@ -73,6 +73,7 @@ const PERMISSION_MODULES = {
   widgets: { name: "Виджеты", permissions: ["view", "edit"] },
   settings: { name: "Настройки", permissions: ["view", "edit"] },
   audit: { name: "Аудит", permissions: ["view", "restore"] },
+  activity: { name: "Учёт активности", permissions: ["view"] },
 };
 
 const PERMISSION_SECTIONS = [
@@ -84,7 +85,7 @@ const PERMISSION_SECTIONS = [
   { title: "Финансы", modules: ["finance"] },
   { title: "Отчеты", modules: ["reports"] },
   { title: "Планирование", modules: ["planning"] },
-  { title: "Администрирование", modules: ["users", "roles", "widgets", "settings", "audit"] },
+  { title: "Администрирование", modules: ["users", "roles", "widgets", "settings", "audit", "activity"] },
 ];
 
 const PERMISSION_LABELS: Record<string, { icon: React.ElementType; label: string }> = {

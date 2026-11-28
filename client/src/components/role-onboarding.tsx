@@ -39,6 +39,7 @@ interface OnboardingProgress {
 
 interface OnboardingResponse {
   scenario: OnboardingScenario;
+  accessSignature: string;
   progress: OnboardingProgress | null;
   shouldAutoStart: boolean;
 }
@@ -61,6 +62,7 @@ export function RoleOnboarding() {
   const [isStarting, setIsStarting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const autoPrompted = useRef(false);
+  const lastScenarioIdentity = useRef<string | null>(null);
   const progressErrorShown = useRef(false);
   const tourRef = useRef<ReturnType<typeof driver> | null>(null);
   const saveQueue = useRef<Promise<OnboardingProgress | null>>(Promise.resolve(null));
@@ -77,11 +79,21 @@ export function RoleOnboarding() {
     },
     enabled: !!user,
     staleTime: 30_000,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: 60_000,
   });
 
   useEffect(() => {
     const result = onboardingQuery.data;
+    const identity = result
+      ? `${result.scenario.tourKey}:${result.scenario.version}:${result.accessSignature}`
+      : null;
+    if (identity && lastScenarioIdentity.current && identity !== lastScenarioIdentity.current) {
+      tourRef.current?.destroy();
+      autoPrompted.current = false;
+      setDialogOpen(false);
+    }
+    if (identity) lastScenarioIdentity.current = identity;
     if (
       result?.shouldAutoStart
       && result.scenario.steps.length > 0
@@ -108,6 +120,7 @@ export function RoleOnboarding() {
         body: JSON.stringify({
           tourKey: scenario.tourKey,
           version: scenario.version,
+          accessSignature: onboardingQuery.data?.accessSignature,
           status,
           currentStepId,
         }),

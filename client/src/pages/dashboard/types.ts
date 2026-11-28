@@ -48,6 +48,7 @@ export interface DashboardConfiguration {
 export interface WidgetProps {
   widgetKey: string;
   config?: any;
+  onConfigChange?: (config: Record<string, unknown>) => void;
   onRemove?: () => void;
   isEditMode?: boolean;
 }

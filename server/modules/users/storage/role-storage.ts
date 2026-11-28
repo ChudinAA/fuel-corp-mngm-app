@@ -30,9 +30,21 @@ export class RoleStorage implements IRoleStorage {
     id: string,
     data: Partial<InsertRole>,
   ): Promise<Role | undefined> {
+    const existing = await this.getRole(id);
+    if (!existing) return undefined;
+    const safeData = { ...data } as Partial<InsertRole> & { permissionsRevision?: number };
+    delete safeData.permissionsRevision;
+    const permissionsChanged = data.permissions !== undefined
+      && JSON.stringify([...(data.permissions ?? [])].sort())
+        !== JSON.stringify([...(existing.permissions ?? [])].sort());
     const [updated] = await db
       .update(roles)
-      .set(data)
+      .set({
+        ...safeData,
+        ...(permissionsChanged
+          ? { permissionsRevision: sql`${roles.permissionsRevision} + 1` }
+          : {}),
+      })
       .where(eq(roles.id, id))
       .returning();
     return updated;

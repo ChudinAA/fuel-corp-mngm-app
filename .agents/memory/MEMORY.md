@@ -1,4 +1,5 @@
 - [Post-merge DB migration](post-merge-db.md) — drizzle-kit push may exit at an interactive unique-constraint prompt without applying later columns; inspect output and verify schema.
+- [Onboarding access revisions](role-onboarding-access-revision.md) — progress keys include a monotonic role-permission revision so restored rights do not revive stale training progress.
 - [Logistics auto-assign engine](logistics-auto-assign.md) — sync now runs full auto-assignment; calendar was always empty before; re-sync deletes auto routes then regenerates.
 - [Logistics plan bug fixes & features](logistics-plan-summary.md) — summary panel field fixes, route-plan-dialog rewrite (entity selects+tariff search), scenario filter fixes, extra drivers with schedule, transitDays/priority in tariff form.
 - [Neon serverless array binding](neon-array-binding.md) — never bind a JS array as a single SQL param with raw `= ANY(${arr})`; use Drizzle's `inArray()` instead.

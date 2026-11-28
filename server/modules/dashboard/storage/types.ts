@@ -38,6 +38,7 @@ export interface DashboardConfiguration {
   id: string;
   userId: string;
   isDefault: boolean | null;
+  configVersion: number;
   layout: DashboardLayout[];
   widgets: DashboardWidget[];
   createdAt: string | null;
@@ -63,6 +64,7 @@ export interface IDashboardStorage {
   
   // Новые методы для виджетов
   getAvailableWidgets(userPermissions: string[]): Promise<WidgetDefinition[]>;
+  getWidgetDefinitionByKey(widgetKey: string): Promise<WidgetDefinition | undefined>;
   getUserDashboard(userId: string): Promise<DashboardConfiguration | null>;
   saveDashboardConfiguration(userId: string, layout: DashboardLayout[], widgets: DashboardWidget[]): Promise<DashboardConfiguration>;
   getWidgetData(widgetKey: string, config?: any): Promise<any>;

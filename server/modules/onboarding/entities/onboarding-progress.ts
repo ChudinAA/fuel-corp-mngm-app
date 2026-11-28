@@ -7,6 +7,7 @@ export const onboardingProgress = pgTable(
     userId: uuid("user_id").notNull().references(() => users.id),
     tourKey: text("tour_key").notNull(),
     version: integer("version").notNull(),
+    accessSignature: text("access_signature").notNull().default("legacy"),
     status: text("status").notNull(),
     currentStepId: text("current_step_id"),
     startedAt: timestamp("started_at", { mode: "string" }),
@@ -18,7 +19,7 @@ export const onboardingProgress = pgTable(
   (table) => [
     primaryKey({
       name: "onboarding_progress_pk",
-      columns: [table.userId, table.tourKey, table.version],
+      columns: [table.userId, table.tourKey, table.version, table.accessSignature],
     }),
     index("onboarding_progress_user_updated_idx").on(table.userId, table.updatedAt),
   ],

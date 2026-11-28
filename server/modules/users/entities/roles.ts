@@ -23,6 +23,7 @@ export const roles = pgTable("roles", {
   name: text("name").notNull().unique(),
   description: text("description"),
   permissions: text("permissions").array(),
+  permissionsRevision: integer("permissions_revision").notNull().default(1),
   isDefault: boolean("is_default").default(false),
   isSystem: boolean("is_system").default(false),
   createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),
@@ -41,7 +42,7 @@ export const rolesRelations = relations(roles, ({ many }) => ({
 
 // ============ INSERT SCHEMAS ============
 
-export const insertRoleSchema = createInsertSchema(roles).omit({ id: true });
+export const insertRoleSchema = createInsertSchema(roles).omit({ id: true, permissionsRevision: true });
 
 // ============ TYPES ============
 
@@ -78,6 +79,7 @@ export const MODULES = [
   "users",
   "roles",
   "settings",
+  "activity",
 ] as const;
 
 export const ACTIONS = ["view", "create", "edit", "delete", "restore"] as const;

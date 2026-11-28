@@ -2109,6 +2109,7 @@ test("authenticated browser can load the core business pages", async () => {
 
     const pages = [
       "/dashboard",
+      "/activity",
       "/opt",
       "/exchange",
       "/exchange-advances",
@@ -2133,6 +2134,7 @@ test("authenticated browser can load the core business pages", async () => {
       "/reports/budget",
       "/admin/users",
       "/admin/roles",
+      "/admin/onboarding",
       "/admin/widgets",
       "/admin/settings",
       "/rent",

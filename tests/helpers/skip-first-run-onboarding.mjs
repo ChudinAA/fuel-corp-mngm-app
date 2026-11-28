@@ -51,6 +51,7 @@ export async function skipFirstRunOnboarding(baseUrl, credentials) {
     body: JSON.stringify({
       tourKey: state.scenario.tourKey,
       version: state.scenario.version,
+      accessSignature: state.accessSignature,
       status: "skipped",
       currentStepId: firstStep.id,
     }),

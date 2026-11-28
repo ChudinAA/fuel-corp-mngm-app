@@ -6,6 +6,7 @@ test("onboarding progress accepts only explicit states and fields", () => {
   assert.equal(onboardingProgressInputSchema.safeParse({
     tourKey: "role-platform-basics",
     version: 1,
+    accessSignature: "0123456789abcdef",
     status: "in_progress",
     currentStepId: "section-reports",
   }).success, true);
@@ -13,6 +14,7 @@ test("onboarding progress accepts only explicit states and fields", () => {
   assert.equal(onboardingProgressInputSchema.safeParse({
     tourKey: "role-platform-basics",
     version: 1,
+    accessSignature: "0123456789abcdef",
     status: "in_progress",
     currentStepId: "section-reports",
     userId: "other-user",
@@ -20,6 +22,7 @@ test("onboarding progress accepts only explicit states and fields", () => {
   assert.equal(onboardingProgressInputSchema.safeParse({
     tourKey: "role-platform-basics",
     version: 1,
+    accessSignature: "0123456789abcdef",
     status: "running",
     currentStepId: "section-reports",
   }).success, false);

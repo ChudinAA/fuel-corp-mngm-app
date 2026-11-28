@@ -13,6 +13,7 @@ import { IDashboardStorage, WidgetDefinition, DashboardConfiguration, DashboardL
 import { MOVEMENT_TYPE, SOURCE_TYPE } from "@shared/constants";
 import { formatTonnes } from "@shared/units";
 import { optMassTonnesSql } from "../../opt/opt-mass-sql";
+import { hasWidgetPermissions, widgetRequiredPermissions } from "../dashboard-contract";
 
 export class DashboardStorage implements IDashboardStorage {
   async getDashboardStats(): Promise<{
@@ -287,19 +288,28 @@ export class DashboardStorage implements IDashboardStorage {
 
   // ============ НОВЫЕ МЕТОДЫ ДЛЯ ВИДЖЕТОВ ============
 
-  async getAvailableWidgets(userPermissions: string[]): Promise<WidgetDefinition[]> {
+  async getAvailableWidgets(userPermissions: string[], isSuperuser = false): Promise<WidgetDefinition[]> {
     const allWidgets = await db.select().from(widgetDefinitions).where(eq(widgetDefinitions.isActive, true));
 
     // Фильтрация виджетов по правам пользователя
     return allWidgets.filter(widget => {
-      if (widget.widgetKey === "warehouse_alerts") {
-        return false;
-      }
-      if (!widget.requiredPermissions || widget.requiredPermissions.length === 0) {
-        return true;
-      }
-      return widget.requiredPermissions.some(perm => userPermissions.includes(perm));
+      if (widget.widgetKey === "warehouse_alerts") return false;
+      return hasWidgetPermissions(
+        widgetRequiredPermissions(widget.widgetKey, widget.requiredPermissions),
+        userPermissions,
+        isSuperuser,
+      );
     });
+  }
+
+  async getWidgetDefinitionByKey(widgetKey: string) {
+    const [widget] = await db.select().from(widgetDefinitions)
+      .where(and(
+        eq(widgetDefinitions.widgetKey, widgetKey),
+        eq(widgetDefinitions.isActive, true),
+      ))
+      .limit(1);
+    return widget;
   }
 
   // Admin: Widget definitions management
@@ -367,24 +377,14 @@ export class DashboardStorage implements IDashboardStorage {
       throw new Error("Template not found");
     }
 
-    // Применяем шаблон к конфигурации пользователя
-    const [config] = await db.update(dashboardConfigurations)
-      .set({
-        layout: template.layout,
-        widgets: template.widgets,
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(dashboardConfigurations.userId, userId))
-      .returning();
-
-    return config;
+    return this.saveDashboardConfiguration(userId, template.layout, template.widgets);
   }
 
 
   async getUserDashboard(userId: string): Promise<DashboardConfiguration | null> {
     const [config] = await db
       .select()
-      .from(dashboardConfigurations)
+        .from(dashboardConfigurations)
       .where(eq(dashboardConfigurations.userId, userId))
       .limit(1);
 
@@ -419,6 +419,7 @@ export class DashboardStorage implements IDashboardStorage {
           userId,
           layout,
           widgets,
+          configVersion: 1,
           isDefault: true,
         })
         .returning();

@@ -17,6 +17,7 @@ interface DashboardTemplate {
   layout: any[];
   widgets: any[];
   isSystem: boolean;
+  canDelete?: boolean;
   isActive: boolean;
   createdAt: string;
   updatedAt?: string;
@@ -184,7 +185,7 @@ export function TemplateManager() {
                       )}
                       Применить
                     </Button>
-                    {!template.isSystem && (
+                    {template.canDelete && (
                       <Button
                         size="sm"
                         variant="destructive"

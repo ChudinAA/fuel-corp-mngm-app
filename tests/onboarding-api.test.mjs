@@ -69,18 +69,55 @@ test("onboarding API filters by role and persists resumable, versioned progress"
     [roleName, ["opt.view", "opt.create"]],
   );
   temporaryRoleId = insertedRole.rows[0].id;
+
+  const roleScenarios = await api("/api/admin/onboarding/scenarios");
+  assert.equal(roleScenarios.response.status, 200);
+  assert.ok(roleScenarios.body.some((scenario) => scenario.roleId === temporaryRoleId));
+  const invalidScenario = await api(`/api/admin/onboarding/scenarios/${temporaryRoleId}`, {
+    method: "PUT",
+    body: JSON.stringify({
+      title: "Некорректный",
+      intro: "Тест",
+      steps: [{ id: "bad", target: "body", title: "Шаг", description: "Текст" }],
+    }),
+  });
+  assert.equal(invalidScenario.response.status, 400);
+  const savedScenario = await api(`/api/admin/onboarding/scenarios/${temporaryRoleId}`, {
+    method: "PUT",
+    body: JSON.stringify({
+      title: "Обучение тестовой роли",
+      intro: "Сценарий для проверки",
+      steps: [
+        { id: "home", target: '[data-tour="dashboard-link"]', title: "Главная", description: "Начните отсюда." },
+        { id: "opt-step", target: '[data-tour="group-operations"]', title: "Операции", description: "Раздел ОПТ.", requiredPermissions: ["opt.view", "refueling.view"] },
+      ],
+    }),
+  });
+  assert.equal(savedScenario.response.status, 200);
+  assert.equal(savedScenario.body.version, 1);
+  const savedScenarioAgain = await api(`/api/admin/onboarding/scenarios/${temporaryRoleId}`, {
+    method: "PUT",
+    body: JSON.stringify({
+      title: "Обучение тестовой роли",
+      intro: "Сценарий для проверки",
+      steps: [
+        { id: "home", target: '[data-tour="dashboard-link"]', title: "Главная", description: "Начните отсюда." },
+        { id: "opt-step", target: '[data-tour="group-operations"]', title: "Операции", description: "Раздел ОПТ.", requiredPermissions: ["opt.view", "refueling.view"] },
+      ],
+    }),
+  });
+  assert.equal(savedScenarioAgain.body.version, 2);
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [temporaryRoleId, userId]);
 
   const roleScenario = await api("/api/onboarding");
   assert.equal(roleScenario.response.status, 200);
   assert.equal(roleScenario.body.scenario.roleName, roleName);
-  assert.equal(roleScenario.body.scenario.steps.some((step) => step.id === "section-admin"), false);
-  assert.equal(roleScenario.body.scenario.steps.some((step) => step.id === "section-reports"), false);
-  const operations = roleScenario.body.scenario.steps.find((step) => step.id === "section-operations");
-  assert.match(operations.description, /ОПТ \(создание\)/);
-  assert.doesNotMatch(operations.description, /Заправка ВС|удаление/);
+  assert.equal(roleScenario.body.scenario.title, "Обучение тестовой роли");
+  assert.equal(roleScenario.body.scenario.version, 2);
+  assert.equal(roleScenario.body.scenario.steps.some((step) => step.id === "opt-step"), true);
 
   const scenario = roleScenario.body.scenario;
+  const accessSignature = roleScenario.body.accessSignature;
   const firstStep = scenario.steps[0];
   const lastStep = scenario.steps.at(-1);
   const started = await api("/api/onboarding/progress", {
@@ -88,6 +125,7 @@ test("onboarding API filters by role and persists resumable, versioned progress"
     body: JSON.stringify({
       tourKey: scenario.tourKey,
       version: scenario.version,
+      accessSignature,
       status: "in_progress",
       currentStepId: firstStep.id,
     }),
@@ -99,6 +137,7 @@ test("onboarding API filters by role and persists resumable, versioned progress"
     body: JSON.stringify({
       tourKey: scenario.tourKey,
       version: scenario.version,
+      accessSignature,
       status: "completed",
       currentStepId: lastStep.id,
     }),
@@ -111,6 +150,7 @@ test("onboarding API filters by role and persists resumable, versioned progress"
       body: JSON.stringify({
         tourKey: scenario.tourKey,
         version: scenario.version,
+        accessSignature,
         status: "in_progress",
         currentStepId: step.id,
       }),
@@ -123,6 +163,7 @@ test("onboarding API filters by role and persists resumable, versioned progress"
     body: JSON.stringify({
       tourKey: scenario.tourKey,
       version: scenario.version,
+      accessSignature,
       status: "completed",
       currentStepId: lastStep.id,
     }),
@@ -137,6 +178,7 @@ test("onboarding API filters by role and persists resumable, versioned progress"
     body: JSON.stringify({
       tourKey: scenario.tourKey,
       version: scenario.version + 1,
+      accessSignature,
       status: "in_progress",
       currentStepId: firstStep.id,
     }),
@@ -148,6 +190,7 @@ test("onboarding API filters by role and persists resumable, versioned progress"
     body: JSON.stringify({
       tourKey: scenario.tourKey,
       version: scenario.version,
+      accessSignature,
       status: "skipped",
       currentStepId: firstStep.id,
     }),
@@ -162,6 +205,7 @@ test("onboarding API filters by role and persists resumable, versioned progress"
     body: JSON.stringify({
       tourKey: scenario.tourKey,
       version: scenario.version,
+      accessSignature,
       status: "in_progress",
       currentStepId: firstStep.id,
     }),
@@ -171,4 +215,43 @@ test("onboarding API filters by role and persists resumable, versioned progress"
   assert.equal(resumed.body.progress.status, "in_progress");
   assert.equal(resumed.body.progress.currentStepId, firstStep.id);
   assert.equal(resumed.body.shouldAutoStart, true);
+
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [originalRoleId, userId]);
+  const rolePermissionsChanged = await api(`/api/roles/${temporaryRoleId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ permissions: ["reports.view"] }),
+  });
+  assert.equal(rolePermissionsChanged.response.status, 200);
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [temporaryRoleId, userId]);
+  const changedAccess = await api("/api/onboarding");
+  assert.equal(changedAccess.response.status, 200);
+  assert.notEqual(changedAccess.body.accessSignature, accessSignature);
+  assert.equal(changedAccess.body.progress, null);
+  assert.equal(changedAccess.body.shouldAutoStart, true);
+  assert.equal(changedAccess.body.scenario.steps.some((step) => step.id === "opt-step"), false);
+
+  const staleAccessProgress = await api("/api/onboarding/progress", {
+    method: "PUT",
+    body: JSON.stringify({
+      tourKey: scenario.tourKey,
+      version: scenario.version,
+      accessSignature,
+      status: "in_progress",
+      currentStepId: firstStep.id,
+    }),
+  });
+  assert.equal(staleAccessProgress.response.status, 409);
+
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [originalRoleId, userId]);
+  const permissionsRestored = await api(`/api/roles/${temporaryRoleId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ permissions: ["opt.view", "refueling.view"] }),
+  });
+  assert.equal(permissionsRestored.response.status, 200);
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [temporaryRoleId, userId]);
+  const restoredAccess = await api("/api/onboarding");
+  assert.notEqual(restoredAccess.body.accessSignature, accessSignature);
+  assert.equal(restoredAccess.body.progress, null);
+  assert.equal(restoredAccess.body.shouldAutoStart, true);
+  assert.equal(restoredAccess.body.scenario.steps.some((step) => step.id === "opt-step"), true);
 });

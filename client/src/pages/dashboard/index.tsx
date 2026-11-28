@@ -374,6 +374,12 @@ export default function CustomizableDashboard() {
                         <WidgetComponent
                           widgetKey={widget.widgetKey}
                           config={widget.config}
+                          onConfigChange={(nextConfig) => {
+                            setWidgets((current) => current.map((item) =>
+                              item.id === widget.id ? { ...item, config: nextConfig } : item,
+                            ));
+                            setHasUnsavedChanges(true);
+                          }}
                           isEditMode={false}
                         />
                       </Suspense>

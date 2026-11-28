@@ -41,6 +41,8 @@ import CounterpartiesPage from "@/pages/counterparties/index";
 import DirectoriesPage from "@/pages/directories-page";
 import UsersPage from "@/pages/admin/users-page";
 import RolesPage from "@/pages/admin/roles-page";
+import OnboardingAdminPage from "@/pages/admin/onboarding-page";
+import ActivityPage from "@/pages/activity-page";
 import SettingsPage from "@/pages/admin/settings-page";
 import Integration1CPage from "@/pages/admin/integrations-1c-page";
 import WidgetsPage from "@/pages/admin/widgets-page";
@@ -64,6 +66,7 @@ import TransportationPage from "@/pages/transportation/transportation-page";
 import LogisticsPlanPage from "@/pages/logistics-plan/logistics-plan-page";
 import { AssistantChat } from "@/components/assistant-chat";
 import { RoleOnboarding } from "@/components/role-onboarding";
+import { ActivityHeartbeat } from "@/components/activity-heartbeat";
 
 function ProtectedRoute({
   component: Component,
@@ -123,6 +126,7 @@ function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <SidebarProvider style={sidebarStyle as React.CSSProperties}>
       <div className="flex h-screen w-full">
+        <ActivityHeartbeat />
         <AppSidebar />
         <SidebarInset className="flex flex-col flex-1">
           <header className="flex h-14 items-center justify-between gap-4 border-b px-4 lg:px-6">
@@ -196,13 +200,19 @@ function Router() {
 
       <Route path="/">
         <AppLayout>
-          <ProtectedRoute component={InDevelopmentPage} />
+          <ProtectedRoute component={CustomizableDashboard} />
         </AppLayout>
       </Route>
 
       <Route path="/dashboard">
         <AppLayout>
-          <ProtectedRoute component={InDevelopmentPage} />
+          <ProtectedRoute component={CustomizableDashboard} />
+        </AppLayout>
+      </Route>
+
+      <Route path="/activity">
+        <AppLayout>
+          <ProtectedRoute component={ActivityPage} />
         </AppLayout>
       </Route>
 
@@ -359,6 +369,12 @@ function Router() {
       <Route path="/admin/roles">
         <AppLayout>
           <ProtectedRoute component={RolesPage} />
+        </AppLayout>
+      </Route>
+
+      <Route path="/admin/onboarding">
+        <AppLayout>
+          <ProtectedRoute component={OnboardingAdminPage} />
         </AppLayout>
       </Route>
 

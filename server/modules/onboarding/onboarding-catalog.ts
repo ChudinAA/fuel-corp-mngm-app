@@ -9,6 +9,8 @@ export interface OnboardingStep {
   target: string;
   title: string;
   description: string;
+  requiredPermission?: string;
+  requiredPermissions?: string[];
 }
 
 export interface OnboardingScenario {
@@ -233,6 +235,7 @@ export function buildOnboardingScenario(
       target: `[data-tour="${group.target}"]`,
       title: group.title,
       description: `${group.summary} Доступные вам пункты: ${visibleItems.join("; ")}. Выберите нужную ссылку в этом разделе.`,
+      requiredPermissions: group.items.map((item) => `${item.permission}.view`),
     });
   }
 

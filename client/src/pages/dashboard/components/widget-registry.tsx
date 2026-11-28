@@ -10,6 +10,7 @@ const WarehouseAlertsWidget = lazy(() => import("./widgets/warehouse-alerts-widg
 const RecentOperationsWidget = lazy(() => import("./widgets/recent-operations-widget"));
 const WarehouseBalancesWidget = lazy(() => import("./widgets/warehouse-balances-widget"));
 const WeekStatsWidget = lazy(() => import("./widgets/week-stats-widget"));
+const SalesSummaryWidget = lazy(() => import("./widgets/sales-summary-widget"));
 
 // Widget registry mapping widget keys to components
 export const WIDGET_REGISTRY: Record<string, React.ComponentType<WidgetProps>> = {
@@ -20,6 +21,8 @@ export const WIDGET_REGISTRY: Record<string, React.ComponentType<WidgetProps>> =
   recent_operations: RecentOperationsWidget,
   warehouse_balances: WarehouseBalancesWidget,
   week_stats: WeekStatsWidget,
+  opt_summary: SalesSummaryWidget,
+  refueling_summary: SalesSummaryWidget,
 };
 
 // Get widget component by key
