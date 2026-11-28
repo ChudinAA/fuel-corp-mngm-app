@@ -5,11 +5,13 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { freePort, withTemporaryPostgres } from "./lib/temporary-postgres.mjs";
+import { startAssistantMockOllama } from "./lib/assistant-mock-ollama.mjs";
 import { runStockRestorationSuite } from "./lib/stock-restoration-suite.mjs";
 
 const { Pool } = pg;
 const projectRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 let appProcess;
+let assistantMock;
 
 function startApp(env) {
   const child = spawn(
@@ -74,6 +76,11 @@ async function main({ createDatabase, run }) {
   };
 
   try {
+    if (process.argv.includes("--only-assistant") || process.argv.length === 2) {
+      assistantMock = await startAssistantMockOllama();
+      appEnv.OLLAMA_BASE_URL = assistantMock.baseUrl;
+      appEnv.OLLAMA_MODEL = "assistant-test-model";
+    }
     console.log("Applying the current schema to the isolated app database...");
     await run("npx", ["drizzle-kit", "push", "--force"], appEnv);
     const migrationPool = new Pool({ connectionString: appEnv.DATABASE_URL });
@@ -111,6 +118,16 @@ async function main({ createDatabase, run }) {
       );
       await stopApp();
       console.log("Role onboarding API test passed.");
+      return;
+    }
+    if (process.argv.includes("--only-assistant")) {
+      await run(
+        process.execPath,
+        ["--test", "tests/assistant-analytics.test.mjs"],
+        appEnv,
+      );
+      await stopApp();
+      console.log("Assistant analytics integration test passed.");
       return;
     }
     if (process.argv.includes("--only-activity")) {
@@ -203,6 +220,11 @@ async function main({ createDatabase, run }) {
       ["--test", "tests/ui-core-pages.test.mjs"],
       appEnv,
     );
+    await run(
+      process.execPath,
+      ["--test", "tests/assistant-analytics.test.mjs"],
+      appEnv,
+    );
     await stopApp();
 
     console.log("Running the existing stock restoration suite in a second disposable database...");
@@ -211,6 +233,7 @@ async function main({ createDatabase, run }) {
     console.log("Critical user-flow and stock-restoration tests passed.");
   } finally {
     await stopApp();
+    await assistantMock?.close();
   }
 }
 
