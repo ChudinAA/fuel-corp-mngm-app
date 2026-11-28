@@ -22,6 +22,18 @@ async function api(path, init = {}) {
   return { response, body };
 }
 
+function shiftDate(date, days) {
+  const value = new Date(`${date}T00:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+function mondayOf(date) {
+  const value = new Date(`${date}T00:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() - ((value.getUTCDay() + 6) % 7));
+  return value.toISOString().slice(0, 10);
+}
+
 test("activity heartbeat is deduplicated and reports are role-protected", async (t) => {
   t.after(async () => {
     if (userId && originalRoleId) {
@@ -74,6 +86,10 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
   assert.equal(personal.body.days.length, 1);
   assert.ok(personal.body.weeks.length >= 1);
   assert.match(personal.body.intervals[0].startedAt, /Z$/);
+  const currentWeek = personal.body.weeks.find((week) => week.isCurrentWeek);
+  assert.ok(currentWeek);
+  assert.equal(currentWeek.comparisonPeriod, "current_week_partial");
+  assert.equal(currentWeek.isPartial, true);
 
   const manager = await api(`/api/activity/users?${query}`);
   assert.equal(manager.response.status, 200);
@@ -81,6 +97,77 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
   const detail = await api(`/api/activity/users/${userId}?${query}`);
   assert.equal(detail.response.status, 200);
   assert.equal(detail.body.timeZone, timeZone);
+
+  const targetWeek = shiftDate(mondayOf(today), -7);
+  const previousWeek = shiftDate(targetWeek, -7);
+  const targetIntervalClientId = randomUUID();
+  const previousIntervalClientId = randomUUID();
+  await pool.query(
+    `INSERT INTO user_activity_intervals
+       (user_id, client_id, started_at, last_heartbeat_at, ended_at, end_reason)
+     VALUES
+       ($1, $2, $3, $4, $5, 'client_closed'),
+       ($1, $6, $7, $8, $9, 'client_closed')`,
+    [
+      userId,
+      targetIntervalClientId,
+      `${targetWeek} 10:00:00.000`,
+      `${targetWeek} 11:30:00.000`,
+      `${targetWeek} 11:30:00.000`,
+      previousIntervalClientId,
+      `${previousWeek} 10:00:00.000`,
+      `${previousWeek} 10:20:00.000`,
+      `${previousWeek} 10:20:00.000`,
+    ],
+  );
+  const targetQuery = new URLSearchParams({
+    from: targetWeek,
+    to: shiftDate(targetWeek, 6),
+    timeZone: "UTC",
+  }).toString();
+  const comparedReport = await api(`/api/activity/me?${targetQuery}`);
+  assert.equal(comparedReport.response.status, 200);
+  const comparedWeek = comparedReport.body.weeks.find((week) => week.weekStart === targetWeek);
+  assert.equal(comparedWeek.seconds, 5_400);
+  assert.equal(comparedWeek.previousWeekStart, previousWeek);
+  assert.equal(comparedWeek.previousSeconds, 1_200);
+  assert.equal(comparedWeek.changeSeconds, 4_200);
+  assert.equal(comparedWeek.comparisonPeriod, "full_week");
+  const teamCompared = await api(`/api/activity/users?${targetQuery}`);
+  const comparedUser = teamCompared.body.find((entry) => entry.id === userId);
+  assert.equal(comparedUser.weeks.find((week) => week.weekStart === targetWeek).previousSeconds, 1_200);
+
+  const emptyWeek = shiftDate(targetWeek, -14);
+  const emptyWeekQuery = new URLSearchParams({
+    from: emptyWeek,
+    to: shiftDate(emptyWeek, 6),
+    timeZone: "UTC",
+  }).toString();
+  const emptyBaselineReport = await api(`/api/activity/me?${emptyWeekQuery}`);
+  const emptyBaselineWeek = emptyBaselineReport.body.weeks.find((week) => week.weekStart === emptyWeek);
+  assert.equal(emptyBaselineWeek.previousSeconds, 0);
+  assert.equal(emptyBaselineWeek.changeSeconds, 0);
+
+  await pool.query(
+    `INSERT INTO user_activity_intervals
+       (user_id, client_id, started_at, last_heartbeat_at, ended_at, end_reason)
+     VALUES
+       ($1, $2, '2026-03-09 14:00:00.000', '2026-03-09 14:30:00.000',
+        '2026-03-09 14:30:00.000', 'client_closed'),
+       ($1, $3, '2026-03-02 15:00:00.000', '2026-03-02 15:20:00.000',
+        '2026-03-02 15:20:00.000', 'client_closed')`,
+    [userId, randomUUID(), randomUUID()],
+  );
+  const dstQuery = new URLSearchParams({
+    from: "2026-03-09",
+    to: "2026-03-15",
+    timeZone: "America/New_York",
+  }).toString();
+  const dstReport = await api(`/api/activity/me?${dstQuery}`);
+  const dstWeek = dstReport.body.weeks.find((week) => week.weekStart === "2026-03-09");
+  assert.equal(dstWeek.seconds, 1_800);
+  assert.equal(dstWeek.previousSeconds, 1_200);
+  assert.equal(dstWeek.changeSeconds, 600);
 
   const csvResponse = await fetch(new URL(`/api/activity/users/export?${query}`, baseUrl), {
     headers: { Cookie: sessionCookie },
@@ -144,6 +231,7 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [temporaryRoleId, userId]);
   assert.equal((await api(`/api/activity/users?${query}`)).response.status, 403);
   assert.equal((await api(`/api/activity/users/export?${query}`)).response.status, 403);
+  assert.equal((await api(`/api/activity/users/${userId}?${query}`)).response.status, 403);
   const deniedAudit = await pool.query(
     "SELECT COUNT(*)::int AS count FROM audit_log WHERE entity_type = 'user_activity_report' AND user_id = $1",
     [userId],

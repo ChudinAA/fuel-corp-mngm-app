@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { activityHeartbeatSchema, activityRangeSchema } from "./activity-contract";
-import { aggregateActivityWeeks, mergeActivityIntervals } from "./services/activity-service";
+import {
+  aggregateActivityWeeks,
+  buildActivityWeekComparisonWindows,
+  mergeActivityIntervals,
+} from "./services/activity-service";
 
 test("heartbeat accepts only a UUID and does not accept client-supplied identity", () => {
   assert.equal(activityHeartbeatSchema.safeParse({ clientId: "54f89f5a-fab4-4de4-9a19-2220cfeeefff" }).success, true);
@@ -64,4 +68,35 @@ test("activity reports include zero-activity days and weekly totals", () => {
     { weekStart: "2026-11-23", seconds: 180 },
     { weekStart: "2026-11-30", seconds: 30 },
   ]);
+});
+
+test("weekly comparisons use the same local calendar days in the previous week", () => {
+  const window = buildActivityWeekComparisonWindows(
+    [{ weekStart: "2026-03-09", seconds: 600 }],
+    "2026-03-09",
+    "2026-03-15",
+    "America/New_York",
+    Date.parse("2026-03-11T12:00:00.000Z"),
+  )[0];
+
+  assert.deepEqual(window, {
+    weekStart: "2026-03-09",
+    previousWeekStart: "2026-03-02",
+    comparisonFrom: "2026-03-02",
+    comparisonToExclusive: "2026-03-05",
+    period: "current_week_partial",
+    isPartial: true,
+    isCurrentWeek: true,
+  });
+
+  const selectedDays = buildActivityWeekComparisonWindows(
+    [{ weekStart: "2026-11-23", seconds: 600 }],
+    "2026-11-25",
+    "2026-11-26",
+    "UTC",
+    Date.parse("2026-12-01T12:00:00.000Z"),
+  )[0];
+  assert.equal(selectedDays.comparisonFrom, "2026-11-18");
+  assert.equal(selectedDays.comparisonToExclusive, "2026-11-20");
+  assert.equal(selectedDays.period, "selected_days");
 });

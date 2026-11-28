@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { ActivityWeekComparison } from "./activity-week-comparison";
+import { ActivityWeekComparisonRow } from "./activity-week-comparison-row";
 
 interface DayEntry {
   date: string;
@@ -21,7 +23,7 @@ interface PersonalReport {
   estimated: boolean;
   timeZone: string;
   days: DayEntry[];
-  weeks: Array<{ weekStart: string; seconds: number }>;
+  weeks: ActivityWeekComparison[];
   intervals: Array<{ startedAt: string; endedAt: string }>;
 }
 
@@ -32,7 +34,7 @@ interface UserReport {
   totalSeconds: number;
   timeZone: string;
   days: DayEntry[];
-  weeks: Array<{ weekStart: string; seconds: number }>;
+  weeks: ActivityWeekComparison[];
 }
 
 function dateInput(value: Date) {
@@ -144,7 +146,7 @@ export default function ActivityPage() {
     <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-6">
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-semibold"><Activity className="h-6 w-6" />Активность на платформе</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Время считается только при открытой вкладке и недавнем взаимодействии с приложением.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Оценка времени в приложении, не показатель продуктивности и не табель. Время считается только при открытой вкладке и недавнем взаимодействии.</p>
         <Badge variant="outline" className="mt-2">Учёт включён для активной сессии</Badge>
       </div>
 
@@ -184,10 +186,7 @@ export default function ActivityPage() {
                 <p className="mb-2 text-sm font-medium">Итоги по неделям</p>
                 <div className="divide-y">
                   {personalQuery.data?.weeks.map((week) => (
-                    <div key={week.weekStart} className="flex justify-between py-2 text-sm">
-                      <span>Неделя с {dayLabel(week.weekStart)}</span>
-                      <span className="font-medium">{durationLabel(week.seconds)}</span>
-                    </div>
+                    <ActivityWeekComparisonRow key={week.weekStart} week={week} currentDuration={durationLabel(week.seconds)} />
                   ))}
                 </div>
               </div>
@@ -255,10 +254,7 @@ export default function ActivityPage() {
                       <p className="mb-2 text-sm font-medium">Итоги по неделям</p>
                       <div className="divide-y">
                         {selectedUser.weeks.map((week) => (
-                          <div key={week.weekStart} className="flex justify-between py-2 text-sm">
-                            <span>Неделя с {dayLabel(week.weekStart)}</span>
-                            <span>{durationLabel(week.seconds)}</span>
-                          </div>
+                          <ActivityWeekComparisonRow key={week.weekStart} week={week} currentDuration={durationLabel(week.seconds)} />
                         ))}
                       </div>
                     </div>
@@ -266,7 +262,7 @@ export default function ActivityPage() {
                 )}
               </>
             )}
-            <div className="flex gap-2 rounded-md bg-muted/50 p-3 text-xs text-muted-foreground"><Info className="h-4 w-4 shrink-0" /><span>Не собираются нажатия клавиш, содержимое страниц или снимки экрана. Время приблизительное и не предназначено для начисления зарплаты.</span></div>
+            <div className="flex gap-2 rounded-md bg-muted/50 p-3 text-xs text-muted-foreground"><Info className="h-4 w-4 shrink-0" /><span>Не собираются нажатия клавиш, содержимое страниц или снимки экрана. Время приблизительное, не является показателем продуктивности и не предназначено для начисления зарплаты.</span></div>
           </CardContent>
         </Card>
       )}

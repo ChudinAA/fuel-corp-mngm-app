@@ -11,6 +11,21 @@ import {
 
 const IDLE_TIMEOUT_MS = activityLimits.idleTimeoutSeconds * 1000;
 
+type ActivityWeekPeriod = "full_week" | "selected_days" | "current_week_partial";
+
+type ActivityWeekReport = {
+  weekStart: string;
+  seconds: number;
+  previousWeekStart: string;
+  previousSeconds: number;
+  changeSeconds: number;
+  comparisonFrom: string;
+  comparisonTo: string;
+  comparisonPeriod: ActivityWeekPeriod;
+  isPartial: boolean;
+  isCurrentWeek: boolean;
+};
+
 function storedTimestampToEpoch(value: string): number {
   const timestamp = value.trim().replace(" ", "T");
   const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp);
@@ -96,6 +111,66 @@ function rangeDates(from: string, to: string, timeZone: string) {
   };
 }
 
+function addCalendarDays(date: string, days: number): string {
+  const value = new Date(`${date}T00:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+function weekStartFor(date: string): string {
+  const value = new Date(`${date}T00:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() - ((value.getUTCDay() + 6) % 7));
+  return value.toISOString().slice(0, 10);
+}
+
+function getWeeksInRange(from: string, to: string) {
+  const weeks: Array<{ weekStart: string; seconds: number }> = [];
+  const lastWeekStart = weekStartFor(to);
+  for (let weekStart = weekStartFor(from); weekStart <= lastWeekStart; weekStart = addCalendarDays(weekStart, 7)) {
+    weeks.push({ weekStart, seconds: 0 });
+  }
+  return weeks;
+}
+
+export function buildActivityWeekComparisonWindows(
+  weeks: Array<{ weekStart: string; seconds: number }>,
+  from: string,
+  to: string,
+  timeZone: string,
+  now = Date.now(),
+) {
+  const today = activityDateInTimeZone(now, timeZone);
+  const currentWeekStart = weekStartFor(today);
+  const dayAfterTo = addCalendarDays(to, 1);
+
+  return weeks.map((week) => {
+    const weekEnd = addCalendarDays(week.weekStart, 7);
+    const selectedStart = from > week.weekStart ? from : week.weekStart;
+    const selectedEnd = dayAfterTo < weekEnd ? dayAfterTo : weekEnd;
+    const isCurrentWeek = week.weekStart === currentWeekStart;
+    const currentEnd = isCurrentWeek
+      ? [selectedEnd, addCalendarDays(today, 1)].sort()[0]
+      : selectedEnd;
+    const safeCurrentEnd = currentEnd < selectedStart ? selectedStart : currentEnd;
+    const isFullWeek = selectedStart === week.weekStart && safeCurrentEnd === weekEnd;
+    const period = isCurrentWeek
+      ? "current_week_partial" as const
+      : isFullWeek
+        ? "full_week" as const
+        : "selected_days" as const;
+
+    return {
+      weekStart: week.weekStart,
+      previousWeekStart: addCalendarDays(week.weekStart, -7),
+      comparisonFrom: addCalendarDays(selectedStart, -7),
+      comparisonToExclusive: addCalendarDays(safeCurrentEnd, -7),
+      period,
+      isPartial: period !== "full_week",
+      isCurrentWeek,
+    };
+  });
+}
+
 function addMergedDailyTotals(
   intervals: Array<{ start: number; end: number }>,
   rangeStart: number,
@@ -164,6 +239,47 @@ export function aggregateActivityWeeks(days: Array<{ date: string; seconds: numb
     .map(([weekStart, seconds]) => ({ weekStart, seconds }));
 }
 
+function addPreviousWeekComparisons(
+  weeks: Array<{ weekStart: string; seconds: number }>,
+  rows: typeof userActivityIntervals.$inferSelect[],
+  from: string,
+  to: string,
+  timeZone: string,
+  now: number,
+): ActivityWeekReport[] {
+  const windows = buildActivityWeekComparisonWindows(weeks, from, to, timeZone, now);
+  if (!windows.length) return [];
+  const queryFrom = windows.reduce(
+    (earliest, window) => window.comparisonFrom < earliest ? window.comparisonFrom : earliest,
+    from,
+  );
+  const { start: queryStart } = rangeDates(queryFrom, to, timeZone);
+  const { end: queryEnd } = rangeDates(from, to, timeZone);
+  const intervals = prepareIntervals(rows, now, queryStart, queryEnd)
+    .map(({ start, end }) => ({ start, end }));
+
+  return weeks.map((week) => {
+    const window = windows.find((candidate) => candidate.weekStart === week.weekStart)!;
+    const previousStart = activityLocalDayStart(window.comparisonFrom, timeZone);
+    const previousEnd = activityLocalDayStart(window.comparisonToExclusive, timeZone);
+    const previousDays = previousEnd > previousStart
+      ? addMergedDailyTotals(intervals, previousStart, previousEnd, timeZone)
+      : [];
+    const previousSeconds = previousDays.reduce((sum, day) => sum + day.seconds, 0);
+    return {
+      ...week,
+      previousWeekStart: window.previousWeekStart,
+      previousSeconds,
+      changeSeconds: week.seconds - previousSeconds,
+      comparisonFrom: window.comparisonFrom,
+      comparisonTo: addCalendarDays(window.comparisonToExclusive, -1),
+      comparisonPeriod: window.period,
+      isPartial: window.isPartial,
+      isCurrentWeek: window.isCurrentWeek,
+    };
+  });
+}
+
 async function getIntervalRows(userIds: string[], from: string, to: string, timeZone: string) {
   if (!userIds.length) return [];
   const { start, end } = rangeDates(from, to, timeZone);
@@ -205,8 +321,15 @@ export async function getUserActivityReport(
   timeZone = "Europe/Moscow",
 ) {
   const { start, end } = rangeDates(from, to, timeZone);
-  const rows = await getIntervalRows([userId], from, to, timeZone);
-  const intervals = prepareIntervals(rows, Date.now(), start, end);
+  const reportWeeks = getWeeksInRange(from, to);
+  const windows = buildActivityWeekComparisonWindows(reportWeeks, from, to, timeZone);
+  const queryFrom = windows.reduce(
+    (earliest, window) => window.comparisonFrom < earliest ? window.comparisonFrom : earliest,
+    from,
+  );
+  const rows = await getIntervalRows([userId], queryFrom, to, timeZone);
+  const now = Date.now();
+  const intervals = prepareIntervals(rows, now, start, end);
   const days = addMergedDailyTotals(
     intervals.map(({ start: intervalStart, end: intervalEnd }) => ({ start: intervalStart, end: intervalEnd })),
     start,
@@ -221,7 +344,7 @@ export async function getUserActivityReport(
     estimated: true,
     totalSeconds: days.reduce((sum, day) => sum + day.seconds, 0),
     days,
-    weeks: aggregateActivityWeeks(days),
+    weeks: addPreviousWeekComparisons(aggregateActivityWeeks(days), rows, from, to, timeZone, now),
     intervals: intervals.map((interval) => ({
       startedAt: interval.rawStart,
       endedAt: interval.rawEnd,
@@ -235,8 +358,14 @@ export async function getActivityReportsForUsers(
   to: string,
   timeZone = "Europe/Moscow",
 ) {
+  const reportWeeks = getWeeksInRange(from, to);
+  const windows = buildActivityWeekComparisonWindows(reportWeeks, from, to, timeZone);
+  const queryFrom = windows.reduce(
+    (earliest, window) => window.comparisonFrom < earliest ? window.comparisonFrom : earliest,
+    from,
+  );
   const { start, end } = rangeDates(from, to, timeZone);
-  const rows = await getIntervalRows(userIds, from, to, timeZone);
+  const rows = await getIntervalRows(userIds, queryFrom, to, timeZone);
   const byUser = new Map<string, typeof rows>();
   for (const row of rows) {
     const group = byUser.get(row.userId) ?? [];
@@ -247,11 +376,12 @@ export async function getActivityReportsForUsers(
   const reports = new Map<string, {
     totalSeconds: number;
     days: Array<{ date: string; seconds: number }>;
-    weeks: Array<{ weekStart: string; seconds: number }>;
+    weeks: ActivityWeekReport[];
     timeZone: string;
   }>();
   for (const userId of userIds) {
-    const intervals = prepareIntervals(byUser.get(userId) ?? [], now, start, end);
+    const userRows = byUser.get(userId) ?? [];
+    const intervals = prepareIntervals(userRows, now, start, end);
     const days = addMergedDailyTotals(
       intervals.map(({ start: intervalStart, end: intervalEnd }) => ({ start: intervalStart, end: intervalEnd })),
       start,
@@ -261,7 +391,14 @@ export async function getActivityReportsForUsers(
     reports.set(userId, {
       totalSeconds: days.reduce((sum, day) => sum + day.seconds, 0),
       days,
-      weeks: aggregateActivityWeeks(days),
+      weeks: addPreviousWeekComparisons(
+        aggregateActivityWeeks(days),
+        userRows,
+        from,
+        to,
+        timeZone,
+        now,
+      ),
       timeZone,
     });
   }
