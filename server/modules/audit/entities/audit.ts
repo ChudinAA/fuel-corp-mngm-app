@@ -82,6 +82,7 @@ export const ENTITY_TYPES = {
   PAYMENT_CALENDAR: 'payment_calendar',
   PRICE_CALCULATION: 'price_calculations',
   USER: 'users',
+  USER_ACTIVITY_REPORT: 'user_activity_report',
   ROLE: 'roles',
   EXCHANGE_RATE: 'exchange_rates',
   STORAGE_CARD: 'storage_cards',

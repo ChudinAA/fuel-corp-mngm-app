@@ -56,15 +56,85 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
   const count = await pool.query("SELECT COUNT(*)::int AS count FROM user_activity_intervals WHERE user_id = $1", [userId]);
   assert.equal(count.rows[0].count, 1);
 
-  const today = new Date().toISOString().slice(0, 10);
-  const personal = await api(`/api/activity/me?from=${today}&to=${today}`);
+  const timeZone = "Europe/Moscow";
+  const dateParts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const datePart = Object.fromEntries(dateParts.map((part) => [part.type, part.value]));
+  const today = `${datePart.year}-${datePart.month}-${datePart.day}`;
+  const query = new URLSearchParams({ from: today, to: today, timeZone }).toString();
+  const personal = await api(`/api/activity/me?${query}`);
   assert.equal(personal.response.status, 200);
   assert.equal(personal.body.estimated, true);
   assert.equal(personal.body.intervals.length, 1);
+  assert.equal(personal.body.timeZone, timeZone);
+  assert.equal(personal.body.days.length, 1);
+  assert.ok(personal.body.weeks.length >= 1);
+  assert.match(personal.body.intervals[0].startedAt, /Z$/);
 
-  const manager = await api(`/api/activity/users?from=${today}&to=${today}`);
+  const manager = await api(`/api/activity/users?${query}`);
   assert.equal(manager.response.status, 200);
-  assert.ok(manager.body.some((entry) => entry.id === userId));
+  assert.ok(manager.body.some((entry) => entry.id === userId && entry.timeZone === timeZone));
+  const detail = await api(`/api/activity/users/${userId}?${query}`);
+  assert.equal(detail.response.status, 200);
+  assert.equal(detail.body.timeZone, timeZone);
+
+  const csvResponse = await fetch(new URL(`/api/activity/users/export?${query}`, baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(csvResponse.status, 200);
+  assert.match(csvResponse.headers.get("content-type") ?? "", /text\/csv/);
+  assert.match(csvResponse.headers.get("content-disposition") ?? "", /activity_.*\.csv/);
+  const csv = await csvResponse.text();
+  assert.match(csv, /Europe\/Moscow/);
+  assert.match(csv, /не табель рабочего времени/);
+  assert.match(csv, /Activity/);
+  assert.match(csv, /Итого/);
+  assert.match(csv, /Неделя/);
+
+  const reportAudit = await pool.query(
+    "SELECT COUNT(*)::int AS count FROM audit_log WHERE entity_type = 'user_activity_report' AND user_id = $1",
+    [userId],
+  );
+  assert.ok(reportAudit.rows[0].count >= 3);
+  const exportAudit = await pool.query(
+    `SELECT new_data ->> 'timeZone' AS time_zone, new_data ->> 'scope' AS scope
+     FROM audit_log
+     WHERE entity_type = 'user_activity_report' AND user_id = $1
+     ORDER BY created_at DESC LIMIT 1`,
+    [userId],
+  );
+  assert.equal(exportAudit.rows[0].time_zone, timeZone);
+  assert.equal(exportAudit.rows[0].scope, "team_export");
+
+  const staleClientId = randomUUID();
+  assert.equal((await api("/api/activity/heartbeat", {
+    method: "POST",
+    body: JSON.stringify({ clientId: staleClientId }),
+  })).response.status, 204);
+  await pool.query(
+    `UPDATE user_activity_intervals
+     SET started_at = NOW() - INTERVAL '10 minutes',
+         last_heartbeat_at = NOW() - INTERVAL '10 minutes'
+     WHERE user_id = $1 AND client_id = $2 AND ended_at IS NULL`,
+    [userId, staleClientId],
+  );
+  assert.equal((await api("/api/activity/heartbeat", {
+    method: "POST",
+    body: JSON.stringify({ clientId: staleClientId }),
+  })).response.status, 204);
+  const expired = await pool.query(
+    `SELECT end_reason, COUNT(*)::int AS count
+     FROM user_activity_intervals
+     WHERE user_id = $1 AND client_id = $2
+     GROUP BY end_reason`,
+    [userId, staleClientId],
+  );
+  assert.ok(expired.rows.some((row) => row.end_reason === "idle_timeout" && row.count === 1));
+  assert.ok(expired.rows.some((row) => row.end_reason === null && row.count === 1));
 
   const role = await pool.query(
     "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
@@ -72,6 +142,15 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
   );
   temporaryRoleId = role.rows[0].id;
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [temporaryRoleId, userId]);
-  assert.equal((await api(`/api/activity/users?from=${today}&to=${today}`)).response.status, 403);
-  assert.equal((await api(`/api/activity/me?from=${today}&to=${today}`)).response.status, 200);
+  assert.equal((await api(`/api/activity/users?${query}`)).response.status, 403);
+  assert.equal((await api(`/api/activity/users/export?${query}`)).response.status, 403);
+  const deniedAudit = await pool.query(
+    "SELECT COUNT(*)::int AS count FROM audit_log WHERE entity_type = 'user_activity_report' AND user_id = $1",
+    [userId],
+  );
+  assert.equal(deniedAudit.rows[0].count, reportAudit.rows[0].count);
+  assert.equal((await api(`/api/activity/me?${query}`)).response.status, 200);
+  await pool.query("UPDATE users SET role_id = NULL WHERE id = $1", [userId]);
+  assert.equal((await api(`/api/activity/users?${query}`)).response.status, 403);
+  assert.equal((await api(`/api/activity/me?${query}`)).response.status, 200);
 });

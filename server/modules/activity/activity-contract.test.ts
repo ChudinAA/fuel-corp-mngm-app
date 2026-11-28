@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { activityHeartbeatSchema, activityRangeSchema } from "./activity-contract";
-import { mergeActivityIntervals } from "./services/activity-service";
+import { aggregateActivityWeeks, mergeActivityIntervals } from "./services/activity-service";
 
 test("heartbeat accepts only a UUID and does not accept client-supplied identity", () => {
   assert.equal(activityHeartbeatSchema.safeParse({ clientId: "54f89f5a-fab4-4de4-9a19-2220cfeeefff" }).success, true);
@@ -12,6 +12,11 @@ test("activity report dates are ordered and limited to 31 days", () => {
   assert.equal(activityRangeSchema.safeParse({ from: "2026-11-01", to: "2026-11-30" }).success, true);
   assert.equal(activityRangeSchema.safeParse({ from: "2026-11-03", to: "2026-11-01" }).success, false);
   assert.equal(activityRangeSchema.safeParse({ from: "2026-10-01", to: "2026-11-01" }).success, false);
+  assert.equal(activityRangeSchema.safeParse({
+    from: "2026-11-01",
+    to: "2026-11-02",
+    timeZone: "Mars/Olympus",
+  }).success, false);
 });
 
 test("overlapping tabs and devices count as one active interval", () => {
@@ -22,4 +27,41 @@ test("overlapping tabs and devices count as one active interval", () => {
     { start: midnight + 1_000, end: midnight + 60_000 },
     { start: midnight + 30_000, end: midnight + 90_000 },
   ], from, to), [{ date: from, seconds: 89 }]);
+});
+
+test("activity totals split by the selected local timezone and handle daylight-saving days", () => {
+  assert.deepEqual(mergeActivityIntervals([
+    {
+      start: Date.parse("2026-11-28T20:30:00.000Z"),
+      end: Date.parse("2026-11-28T21:30:00.000Z"),
+    },
+  ], "2026-11-28", "2026-11-29", "Europe/Moscow"), [
+    { date: "2026-11-28", seconds: 1800 },
+    { date: "2026-11-29", seconds: 1800 },
+  ]);
+
+  assert.deepEqual(mergeActivityIntervals([
+    {
+      start: Date.parse("2026-03-08T06:30:00.000Z"),
+      end: Date.parse("2026-03-08T07:30:00.000Z"),
+    },
+  ], "2026-03-08", "2026-03-08", "America/New_York"), [
+    { date: "2026-03-08", seconds: 3600 },
+  ]);
+});
+
+test("activity reports include zero-activity days and weekly totals", () => {
+  assert.deepEqual(mergeActivityIntervals([], "2026-11-28", "2026-11-30", "UTC"), [
+    { date: "2026-11-28", seconds: 0 },
+    { date: "2026-11-29", seconds: 0 },
+    { date: "2026-11-30", seconds: 0 },
+  ]);
+  assert.deepEqual(aggregateActivityWeeks([
+    { date: "2026-11-27", seconds: 120 },
+    { date: "2026-11-29", seconds: 60 },
+    { date: "2026-11-30", seconds: 30 },
+  ]), [
+    { weekStart: "2026-11-23", seconds: 180 },
+    { weekStart: "2026-11-30", seconds: 30 },
+  ]);
 });

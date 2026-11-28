@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Clock3, Info } from "lucide-react";
+import { Activity, Clock3, Download, Info } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,17 +19,26 @@ interface DayEntry {
 interface PersonalReport {
   totalSeconds: number;
   estimated: boolean;
+  timeZone: string;
   days: DayEntry[];
+  weeks: Array<{ weekStart: string; seconds: number }>;
+  intervals: Array<{ startedAt: string; endedAt: string }>;
 }
 
-interface UserReport extends PersonalReport {
+interface UserReport {
   id: string;
   firstName: string;
   lastName: string;
+  totalSeconds: number;
+  timeZone: string;
+  days: DayEntry[];
+  weeks: Array<{ weekStart: string; seconds: number }>;
 }
 
 function dateInput(value: Date) {
-  return value.toISOString().slice(0, 10);
+  return new Date(value.getTime() - value.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 10);
 }
 
 function getInitialRange() {
@@ -44,24 +55,50 @@ function durationLabel(seconds: number) {
   return `${hours} ч ${rest.toString().padStart(2, "0")} мин`;
 }
 
+function dayLabel(date: string) {
+  return new Date(`${date}T00:00:00.000Z`).toLocaleDateString("ru-RU", {
+    dateStyle: "medium",
+    timeZone: "UTC",
+  });
+}
+
+function timestampLabel(value: string, timeZone: string) {
+  return new Intl.DateTimeFormat("ru-RU", {
+    dateStyle: "short",
+    timeStyle: "short",
+    timeZone,
+  }).format(new Date(value));
+}
+
 export default function ActivityPage() {
   const { hasPermission } = useAuth();
+  const { toast } = useToast();
   const canViewTeam = hasPermission("activity", "view");
+  const timeZone = useMemo(
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    [],
+  );
   const [range, setRange] = useState(getInitialRange);
   const [selectedUserId, setSelectedUserId] = useState("");
+  const [isExporting, setIsExporting] = useState(false);
+  const queryParams = new URLSearchParams({
+    from: range.from,
+    to: range.to,
+    timeZone,
+  }).toString();
 
   const personalQuery = useQuery<PersonalReport>({
-    queryKey: ["/api/activity/me", range.from, range.to],
+    queryKey: ["/api/activity/me", range.from, range.to, timeZone],
     queryFn: async () => {
-      const response = await fetch(`/api/activity/me?from=${range.from}&to=${range.to}`, { credentials: "include" });
+      const response = await fetch(`/api/activity/me?${queryParams}`, { credentials: "include" });
       if (!response.ok) throw new Error("Не удалось загрузить личную активность");
       return response.json();
     },
   });
   const teamQuery = useQuery<UserReport[]>({
-    queryKey: ["/api/activity/users", range.from, range.to],
+    queryKey: ["/api/activity/users", range.from, range.to, timeZone],
     queryFn: async () => {
-      const response = await fetch(`/api/activity/users?from=${range.from}&to=${range.to}`, { credentials: "include" });
+      const response = await fetch(`/api/activity/users?${queryParams}`, { credentials: "include" });
       if (!response.ok) throw new Error("Не удалось загрузить сводку сотрудников");
       return response.json();
     },
@@ -76,18 +113,46 @@ export default function ActivityPage() {
     if (!selectedUserId && teamQuery.data?.length) setSelectedUserId(teamQuery.data[0].id);
   }, [selectedUserId, teamQuery.data]);
 
+  const exportTeamReport = async () => {
+    setIsExporting(true);
+    try {
+      const response = await fetch(`/api/activity/users/export?${queryParams}`, {
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Не удалось выгрузить отчёт");
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `activity_${range.from}_${range.to}.csv`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    } catch (error) {
+      toast({
+        title: "Ошибка выгрузки",
+        description: error instanceof Error ? error.message : "Не удалось выгрузить отчёт активности.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-6">
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-semibold"><Activity className="h-6 w-6" />Активность на платформе</h1>
         <p className="mt-1 text-sm text-muted-foreground">Время считается только при открытой вкладке и недавнем взаимодействии с приложением.</p>
+        <Badge variant="outline" className="mt-2">Учёт включён для активной сессии</Badge>
       </div>
 
       <Card>
         <CardContent className="grid gap-4 p-4 md:grid-cols-[1fr_1fr_auto] md:items-end">
           <div className="space-y-2"><Label htmlFor="activity-from">С</Label><Input id="activity-from" type="date" value={range.from} onChange={(event) => setRange((current) => ({ ...current, from: event.target.value }))} /></div>
           <div className="space-y-2"><Label htmlFor="activity-to">По</Label><Input id="activity-to" type="date" value={range.to} onChange={(event) => setRange((current) => ({ ...current, to: event.target.value }))} /></div>
-          <Badge variant="outline" className="w-fit"><Clock3 className="mr-1 h-3 w-3" />Период до 31 дня</Badge>
+          <Badge variant="outline" className="w-fit"><Clock3 className="mr-1 h-3 w-3" />До 31 дня · {timeZone}</Badge>
         </CardContent>
       </Card>
 
@@ -102,16 +167,46 @@ export default function ActivityPage() {
           ) : (
             <>
               <p className="text-3xl font-semibold">{durationLabel(personalQuery.data?.totalSeconds ?? 0)}</p>
-              <p className="mt-2 text-xs text-muted-foreground">Оценка активности, не табель рабочего времени.</p>
+              <p className="mt-2 text-xs text-muted-foreground">Оценка активности, не табель рабочего времени. Часовой пояс: {personalQuery.data?.timeZone ?? timeZone}.</p>
               <div className="mt-4 divide-y">
                 {personalQuery.data?.days.map((day) => (
                   <div key={day.date} className="flex justify-between py-2 text-sm">
-                    <span>{new Date(`${day.date}T00:00:00`).toLocaleDateString("ru-RU", { dateStyle: "medium" })}</span>
+                    <span>{dayLabel(day.date)}</span>
                     <span className="font-medium">{durationLabel(day.seconds)}</span>
                   </div>
                 ))}
                 {!personalQuery.data?.days.length && <p className="py-4 text-sm text-muted-foreground">За выбранный период активности пока нет.</p>}
               </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Нулевой день означает, что система не получила heartbeat. Это может быть связано со скрытой вкладкой, долгим отсутствием активности или потерей сети.
+              </p>
+              <div className="mt-4 rounded-md border p-3">
+                <p className="mb-2 text-sm font-medium">Итоги по неделям</p>
+                <div className="divide-y">
+                  {personalQuery.data?.weeks.map((week) => (
+                    <div key={week.weekStart} className="flex justify-between py-2 text-sm">
+                      <span>Неделя с {dayLabel(week.weekStart)}</span>
+                      <span className="font-medium">{durationLabel(week.seconds)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <details className="mt-4 rounded-md border px-3 py-2">
+                <summary className="cursor-pointer text-sm font-medium">
+                  Интервалы активности ({personalQuery.data?.intervals.length ?? 0})
+                </summary>
+                <div className="mt-2 max-h-64 divide-y overflow-y-auto">
+                  {personalQuery.data?.intervals.map((interval, index) => (
+                    <div key={`${interval.startedAt}-${index}`} className="grid gap-1 py-2 text-xs sm:grid-cols-2">
+                      <span><span className="text-muted-foreground">Начало: </span>{timestampLabel(interval.startedAt, personalQuery.data.timeZone)}</span>
+                      <span><span className="text-muted-foreground">Окончание: </span>{timestampLabel(interval.endedAt, personalQuery.data.timeZone)}</span>
+                    </div>
+                  ))}
+                  {!personalQuery.data?.intervals.length && (
+                    <p className="py-2 text-xs text-muted-foreground">За выбранный период интервалов нет.</p>
+                  )}
+                </div>
+              </details>
             </>
           )}
         </CardContent>
@@ -137,6 +232,10 @@ export default function ActivityPage() {
                     </SelectContent>
                   </Select>
                 </div>
+                <Button onClick={exportTeamReport} variant="outline" disabled={isExporting}>
+                  <Download className="mr-2 h-4 w-4" />
+                  {isExporting ? "Готовим файл…" : "Выгрузить CSV"}
+                </Button>
                 {selectedUser && (
                   <div className="rounded-lg border p-4">
                     <div className="flex items-center justify-between gap-3">
@@ -146,11 +245,22 @@ export default function ActivityPage() {
                     <div className="mt-3 divide-y">
                       {selectedUser.days.map((day) => (
                         <div key={day.date} className="flex justify-between py-2 text-sm">
-                          <span>{new Date(`${day.date}T00:00:00`).toLocaleDateString("ru-RU", { dateStyle: "medium" })}</span>
+                          <span>{dayLabel(day.date)}</span>
                           <span>{durationLabel(day.seconds)}</span>
                         </div>
                       ))}
                       {!selectedUser.days.length && <p className="py-3 text-sm text-muted-foreground">За выбранный период активности нет.</p>}
+                    </div>
+                    <div className="mt-4 border-t pt-3">
+                      <p className="mb-2 text-sm font-medium">Итоги по неделям</p>
+                      <div className="divide-y">
+                        {selectedUser.weeks.map((week) => (
+                          <div key={week.weekStart} className="flex justify-between py-2 text-sm">
+                            <span>Неделя с {dayLabel(week.weekStart)}</span>
+                            <span>{durationLabel(week.seconds)}</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 )}

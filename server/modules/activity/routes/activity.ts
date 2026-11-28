@@ -8,11 +8,14 @@ import {
   getUserActivityReport,
   recordActivityHeartbeat,
 } from "../services/activity-service";
+import { buildActivityCsv } from "../services/activity-export";
+import { auditActivityReportAccess } from "../services/activity-audit";
 
 function readRange(req: Request, res: Response) {
   const parsed = activityRangeSchema.safeParse({
     from: req.query.from,
     to: req.query.to,
+    timeZone: req.query.timeZone,
   });
   if (!parsed.success) {
     res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Некорректный период" });
@@ -64,7 +67,7 @@ export function registerActivityRoutes(app: Express): void {
     const range = readRange(req, res);
     if (!range) return;
     try {
-      res.json(await getUserActivityReport(userId, range.from, range.to));
+      res.json(await getUserActivityReport(userId, range.from, range.to, range.timeZone));
     } catch {
       res.status(500).json({ message: "Не удалось загрузить отчёт активности" });
     }
@@ -74,9 +77,38 @@ export function registerActivityRoutes(app: Express): void {
     const range = readRange(req, res);
     if (!range) return;
     try {
-      res.json(await getActivityUsers(range.from, range.to));
+      await auditActivityReportAccess(req, {
+        scope: "team_summary",
+        from: range.from,
+        to: range.to,
+        timeZone: range.timeZone,
+      });
+      res.json(await getActivityUsers(range.from, range.to, range.timeZone));
     } catch {
       res.status(500).json({ message: "Не удалось загрузить сводку активности" });
+    }
+  });
+
+  app.get("/api/activity/users/export", requireAuth, requirePermission("activity", "view"), async (req, res) => {
+    const range = readRange(req, res);
+    if (!range) return;
+    try {
+      await auditActivityReportAccess(req, {
+        scope: "team_export",
+        from: range.from,
+        to: range.to,
+        timeZone: range.timeZone,
+      });
+      const users = await getActivityUsers(range.from, range.to, range.timeZone);
+      const csv = buildActivityCsv(users, range.from, range.to, range.timeZone);
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="activity_${range.from}_${range.to}.csv"`,
+      );
+      res.send(csv);
+    } catch {
+      res.status(500).json({ message: "Не удалось выгрузить отчёт активности" });
     }
   });
 
@@ -86,7 +118,14 @@ export function registerActivityRoutes(app: Express): void {
     try {
       const target = await storage.users.getUser(req.params.id);
       if (!target || target.deletedAt) return res.status(404).json({ message: "Пользователь не найден" });
-      const report = await getUserActivityReport(target.id, range.from, range.to);
+      await auditActivityReportAccess(req, {
+        scope: "user_detail",
+        from: range.from,
+        to: range.to,
+        timeZone: range.timeZone,
+        targetUserId: target.id,
+      });
+      const report = await getUserActivityReport(target.id, range.from, range.to, range.timeZone);
       res.json({
         ...report,
         firstName: target.firstName,

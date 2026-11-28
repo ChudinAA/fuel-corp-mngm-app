@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidActivityTimeZone } from "./services/activity-time-zone";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -12,6 +13,8 @@ export const activityHeartbeatSchema = z.object({
 export const activityRangeSchema = z.object({
   from: dateSchema,
   to: dateSchema,
+  timeZone: z.string().min(1).max(100).default("Europe/Moscow")
+    .refine(isValidActivityTimeZone, "Укажите существующий часовой пояс"),
 }).strict().superRefine(({ from, to }, context) => {
   if (from > to) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "Начало периода позже окончания", path: ["from"] });
