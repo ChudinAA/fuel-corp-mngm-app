@@ -48,3 +48,17 @@ export const dashboardTemplates = pgTable("dashboard_templates", {
   updatedAt: timestamp("updated_at", { mode: "string" }),
   createdBy: uuid("created_by").references(() => users.id),
 });
+
+// Personal, reusable widget definitions. Metric access is derived from the
+// server-owned metric registry rather than stored as user-editable permissions.
+export const dashboardCustomWidgets = pgTable("dashboard_custom_widgets", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  description: text("description"),
+  metricKey: text("metric_key").notNull(),
+  visualization: text("visualization").notNull(),
+  defaultConfig: jsonb("default_config").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),
+  updatedAt: timestamp("updated_at", { mode: "string" }),
+});

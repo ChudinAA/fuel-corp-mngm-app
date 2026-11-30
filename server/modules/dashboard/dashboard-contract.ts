@@ -114,6 +114,13 @@ const BUILTIN_WIDGET_PERMISSIONS: Record<string, string[]> = {
   refueling_summary: ["refueling.view"],
 };
 
+const DISABLED_BUILTIN_WIDGET_KEYS = new Set(["warehouse_alerts"]);
+
+export function isSupportedBuiltinWidgetKey(widgetKey: string) {
+  return Object.hasOwn(BUILTIN_WIDGET_PERMISSIONS, widgetKey)
+    && !DISABLED_BUILTIN_WIDGET_KEYS.has(widgetKey);
+}
+
 export function widgetRequiredPermissions(widgetKey: string, configured?: string[] | null): string[] {
   return [...new Set([...(BUILTIN_WIDGET_PERMISSIONS[widgetKey] ?? []), ...(configured ?? [])])];
 }

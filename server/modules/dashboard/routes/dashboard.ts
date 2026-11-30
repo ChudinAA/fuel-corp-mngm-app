@@ -8,6 +8,15 @@ import {
   hasWidgetPermissions,
   widgetRequiredPermissions,
 } from "../dashboard-contract";
+import {
+  CUSTOM_WIDGET_METRICS,
+  customWidgetConfigSchema,
+  customWidgetDefinitionInputSchema,
+  customWidgetPreviewInputSchema,
+  getCustomWidgetId,
+  getCustomWidgetKey,
+  getCustomWidgetMetric,
+} from "../custom-widget-contract";
 
 async function dashboardAccess(userId: string) {
   const user = await storage.users.getUser(userId);
@@ -16,13 +25,117 @@ async function dashboardAccess(userId: string) {
   if (!role) return null;
   const isSuperuser = role.name === "Админ" || role.name === "Ген.дир";
   const permissions = role.permissions ?? [];
-  const widgets = await storage.dashboard.getAvailableWidgets(permissions, isSuperuser);
+  const builtInWidgets = await storage.dashboard.getAvailableWidgets(permissions, isSuperuser);
+  const customWidgets = (await storage.dashboard.getCustomWidgetDefinitions(userId))
+    .flatMap((widget) => {
+      const metric = getCustomWidgetMetric(widget.metricKey);
+      if (!metric || !hasWidgetPermissions([...metric.requiredPermissions], permissions, isSuperuser)) {
+        return [];
+      }
+      return [{
+        id: widget.id,
+        widgetKey: getCustomWidgetKey(widget.id),
+        name: widget.name,
+        description: widget.description,
+        category: "custom",
+        defaultWidth: 6,
+        defaultHeight: 3,
+        minWidth: 3,
+        minHeight: 2,
+        requiredPermissions: [...metric.requiredPermissions],
+        configSchema: null,
+        isActive: true,
+        createdAt: widget.createdAt,
+        isCustom: true,
+        metricKey: widget.metricKey,
+        visualization: widget.visualization,
+        defaultConfig: widget.defaultConfig,
+      }];
+    });
+  const widgets = [...builtInWidgets, ...customWidgets];
   return {
     roleId: role.id,
     permissions,
     isSuperuser,
     widgets,
     widgetKeys: new Set(widgets.map((widget) => widget.widgetKey)),
+  };
+}
+
+function buildRoleDefaultConfiguration(
+  userId: string,
+  access: NonNullable<Awaited<ReturnType<typeof dashboardAccess>>>,
+  roleTemplate?: Awaited<ReturnType<typeof storage.dashboard.getTemplates>>[number],
+) {
+  if (roleTemplate) {
+    const safeTemplate = filterDashboardConfiguration(roleTemplate, access.widgetKeys);
+    const parsedTemplate = dashboardConfigurationInputSchema.safeParse({
+      layout: safeTemplate.layout,
+      widgets: safeTemplate.widgets,
+    });
+    if (parsedTemplate.success && parsedTemplate.data.widgets.length > 0) {
+      return {
+        id: `role-default-${access.roleId}`,
+        userId,
+        isDefault: true,
+        configVersion: roleTemplate.configVersion ?? 2,
+        layout: parsedTemplate.data.layout,
+        widgets: parsedTemplate.data.widgets,
+        createdAt: roleTemplate.createdAt ?? new Date().toISOString(),
+      };
+    }
+  }
+
+  const preferredWidgetKeys = [
+    "opt_summary",
+    "refueling_summary",
+    "warehouse_balances",
+    "refueling_stats",
+    "opt_stats",
+    "week_stats",
+    "profit_month",
+    "recent_operations",
+  ];
+  const widgets: Array<{
+    id: string;
+    widgetKey: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    config?: Record<string, unknown>;
+  }> = [];
+  const layout: Array<{ i: string; x: number; y: number; w: number; h: number }> = [];
+  for (const widgetKey of preferredWidgetKeys) {
+    const definition = access.widgets.find((widget) => widget.widgetKey === widgetKey);
+    if (!definition) continue;
+    const id = `default-${widgetKey}`;
+    const x = 0;
+    const y = widgets.length * 3;
+    const w = Math.min(12, Math.max(3, definition.defaultWidth));
+    const h = Math.max(2, definition.defaultHeight);
+    const widget = {
+      id,
+      widgetKey,
+      x,
+      y,
+      w,
+      h,
+      ...(widgetKey === "opt_summary" || widgetKey === "refueling_summary"
+        ? { config: { range: "month" } }
+        : {}),
+    };
+    widgets.push(widget);
+    layout.push({ i: id, x, y, w, h });
+  }
+  return {
+    id: `role-default-${access.roleId}`,
+    userId,
+    isDefault: true,
+    configVersion: 2,
+    layout,
+    widgets,
+    createdAt: new Date().toISOString(),
   };
 }
 

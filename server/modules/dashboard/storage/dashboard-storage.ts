@@ -8,12 +8,23 @@ import {
   suppliers,
   customers,
 } from "@shared/schema";
-import { widgetDefinitions, dashboardConfigurations, dashboardTemplates } from "../entities/dashboard";
+import {
+  widgetDefinitions,
+  dashboardConfigurations,
+  dashboardTemplates,
+  dashboardCustomWidgets,
+} from "../entities/dashboard";
 import { IDashboardStorage, WidgetDefinition, DashboardConfiguration, DashboardLayout, DashboardWidget } from "./types";
 import { MOVEMENT_TYPE, SOURCE_TYPE } from "@shared/constants";
 import { formatTonnes } from "@shared/units";
 import { optMassTonnesSql } from "../../opt/opt-mass-sql";
-import { hasWidgetPermissions, widgetRequiredPermissions } from "../dashboard-contract";
+import {
+  hasWidgetPermissions,
+  isSupportedBuiltinWidgetKey,
+  widgetRequiredPermissions,
+} from "../dashboard-contract";
+import { getCustomWidgetKey } from "../custom-widget-contract";
+import { queryCustomWidgetMetric } from "../custom-widget-data";
 
 export class DashboardStorage implements IDashboardStorage {
   private readonly dashboardConfigVersion = 2;
@@ -294,7 +305,7 @@ export class DashboardStorage implements IDashboardStorage {
 
     // Фильтрация виджетов по правам пользователя
     return allWidgets.filter(widget => {
-      if (widget.widgetKey === "warehouse_alerts") return false;
+      if (!isSupportedBuiltinWidgetKey(widget.widgetKey)) return false;
       return hasWidgetPermissions(
         widgetRequiredPermissions(widget.widgetKey, widget.requiredPermissions),
         userPermissions,
@@ -311,6 +322,106 @@ export class DashboardStorage implements IDashboardStorage {
       ))
       .limit(1);
     return widget;
+  }
+
+  async getCustomWidgetDefinitions(ownerId: string) {
+    return db.select().from(dashboardCustomWidgets)
+      .where(eq(dashboardCustomWidgets.ownerId, ownerId));
+  }
+
+  async getCustomWidgetDefinition(ownerId: string, widgetId: string) {
+    const [widget] = await db.select().from(dashboardCustomWidgets)
+      .where(and(
+        eq(dashboardCustomWidgets.id, widgetId),
+        eq(dashboardCustomWidgets.ownerId, ownerId),
+      ))
+      .limit(1);
+    return widget;
+  }
+
+  async createCustomWidgetDefinition(ownerId: string, data: {
+    name: string;
+    description?: string | null;
+    metricKey: string;
+    visualization: string;
+    defaultConfig: Record<string, unknown>;
+  }) {
+    const [widget] = await db.insert(dashboardCustomWidgets)
+      .values({ ...data, ownerId })
+      .returning();
+    return widget;
+  }
+
+  async updateCustomWidgetDefinition(ownerId: string, widgetId: string, data: {
+    name: string;
+    description?: string | null;
+    metricKey: string;
+    visualization: string;
+    defaultConfig: Record<string, unknown>;
+  }) {
+    const [widget] = await db.update(dashboardCustomWidgets)
+      .set({ ...data, updatedAt: new Date().toISOString() })
+      .where(and(
+        eq(dashboardCustomWidgets.id, widgetId),
+        eq(dashboardCustomWidgets.ownerId, ownerId),
+      ))
+      .returning();
+    return widget;
+  }
+
+  async customWidgetIsInUse(ownerId: string, widgetId: string) {
+    const widgetKey = getCustomWidgetKey(widgetId);
+    const [dashboard] = await db.select({ widgets: dashboardConfigurations.widgets })
+      .from(dashboardConfigurations)
+      .where(eq(dashboardConfigurations.userId, ownerId))
+      .limit(1);
+    if (dashboard?.widgets?.some((widget: { widgetKey?: string }) => widget.widgetKey === widgetKey)) {
+      return true;
+    }
+
+    const templates = await db.select({ widgets: dashboardTemplates.widgets })
+      .from(dashboardTemplates)
+      .where(and(
+        eq(dashboardTemplates.category, "user"),
+        eq(dashboardTemplates.createdBy, ownerId),
+      ));
+    return templates.some((template) =>
+      template.widgets.some((widget: { widgetKey?: string }) => widget.widgetKey === widgetKey),
+    );
+  }
+
+  async deleteCustomWidgetDefinition(ownerId: string, widgetId: string) {
+    const [deleted] = await db.delete(dashboardCustomWidgets)
+      .where(and(
+        eq(dashboardCustomWidgets.id, widgetId),
+        eq(dashboardCustomWidgets.ownerId, ownerId),
+      ))
+      .returning({ id: dashboardCustomWidgets.id });
+    return Boolean(deleted);
+  }
+
+  async getCustomWidgetData(
+    widget: { name: string; description?: string | null; metricKey: string; visualization: string },
+    config: {
+      range?: "week" | "month" | "quarter" | "custom";
+      from?: string;
+      to?: string;
+      basisId?: string;
+      groupBy?: "day" | "week" | "month";
+    },
+  ) {
+    const result = await queryCustomWidgetMetric(widget.metricKey, config);
+    return {
+      title: widget.name,
+      description: widget.description,
+      visualization: widget.visualization,
+      metricLabel: result.metric.label,
+      unit: result.metric.unit,
+      startDate: result.startDate,
+      endDate: result.endDate,
+      value: result.series.reduce((total, item) => total + item.value, 0),
+      series: result.series,
+    };
   }
 
   // Admin: Widget definitions management

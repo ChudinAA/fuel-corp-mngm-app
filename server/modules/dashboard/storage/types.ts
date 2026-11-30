@@ -68,4 +68,11 @@ export interface IDashboardStorage {
   getUserDashboard(userId: string): Promise<DashboardConfiguration | null>;
   saveDashboardConfiguration(userId: string, layout: DashboardLayout[], widgets: DashboardWidget[]): Promise<DashboardConfiguration>;
   getWidgetData(widgetKey: string, config?: any): Promise<any>;
+  getCustomWidgetDefinitions(ownerId: string): Promise<any[]>;
+  getCustomWidgetDefinition(ownerId: string, widgetId: string): Promise<any | undefined>;
+  createCustomWidgetDefinition(ownerId: string, data: any): Promise<any>;
+  updateCustomWidgetDefinition(ownerId: string, widgetId: string, data: any): Promise<any | undefined>;
+  customWidgetIsInUse(ownerId: string, widgetId: string): Promise<boolean>;
+  deleteCustomWidgetDefinition(ownerId: string, widgetId: string): Promise<boolean>;
+  getCustomWidgetData(widget: any, config: any): Promise<any>;
 }
