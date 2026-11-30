@@ -13,6 +13,10 @@ export const assistantModules = {
     title: "Аналитика заправок", permission: "refueling.view", reportUrl: "/reports/analytics",
     metrics: "количество операций, выручка, прибыль, объём в тоннах и средняя маржа",
   },
+  abroad: {
+    title: "Зарубежные заправки", permission: "abroad.view", reportUrl: "/abroad",
+    metrics: "количество операций, выручка и прибыль в долларах США, объём в тоннах и средняя маржа",
+  },
   cashflow: {
     title: "Денежный поток", permission: "finance.view", reportUrl: "/finance/cashflow",
     metrics: "количество операций, поступления, расходы и чистый денежный поток",
@@ -48,7 +52,7 @@ export const assistantQuestionSchema = z.object({
 }).strict();
 
 export const analyticsSummaryToolInputSchema = z.object({
-  module: z.enum(["opt", "refueling", "cashflow", "warehouse", "planning", "budget", "exchange"]),
+  module: z.enum(["opt", "refueling", "abroad", "cashflow", "warehouse", "planning", "budget", "exchange"]),
   startDate: z.string().refine(isRealIsoDate, "Укажите существующую дату в формате ГГГГ-ММ-ДД"),
   endDate: z.string().refine(isRealIsoDate, "Укажите существующую дату в формате ГГГГ-ММ-ДД"),
 }).strict().superRefine((value, context) => {

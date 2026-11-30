@@ -30,6 +30,11 @@ test("assistant analytics tool accepts only real dates and supported modules", (
     startDate: "2026-01-01",
     endDate: "2026-01-31",
   }).success, true);
+  assert.equal(analyticsSummaryToolInputSchema.safeParse({
+    module: "abroad",
+    startDate: "2026-01-01",
+    endDate: "2026-01-31",
+  }).success, true);
   for (const module of ["cashflow", "warehouse", "planning", "budget"] as const) {
     assert.equal(analyticsSummaryToolInputSchema.safeParse({
       module,
@@ -61,12 +66,15 @@ test("assistant analytics tool rejects reversed and overlong periods", () => {
 test("assistant tools are limited to the user's report modules", () => {
   assert.deepEqual(getPermittedAssistantModules("Менеджер", ["opt.view", "reports.view"]), ["opt"]);
   assert.deepEqual(getPermittedAssistantModules("Оператор", ["refueling.view"]), ["refueling"]);
+  assert.deepEqual(getPermittedAssistantModules("Зарубежный оператор", ["abroad.view"]), ["abroad"]);
   assert.deepEqual(getPermittedAssistantModules("Финансист", ["finance.view"]), ["cashflow"]);
   assert.deepEqual(getPermittedAssistantModules("Склад", ["warehouses.view"]), ["warehouse"]);
   assert.deepEqual(getPermittedAssistantModules("Планировщик", ["planning.view"]), ["planning"]);
   assert.deepEqual(getPermittedAssistantModules("Бюджетчик", ["budget.view"]), ["budget"]);
   assert.deepEqual(getPermittedAssistantModules("Биржа", ["exchange-deals.view"]), ["exchange"]);
   assert.deepEqual(getPermittedAssistantModules("Биржа", ["exchange.view"]), []);
+  assert.deepEqual(getPermittedAssistantModules("Менеджер", ["refueling.view"]), ["refueling"]);
+  assert.deepEqual(getPermittedAssistantModules("Менеджер", ["abroad.view"]), ["abroad"]);
   assert.deepEqual(getPermittedAssistantModules("Админ", []), Object.keys(assistantModules));
   assert.deepEqual(getPermittedAssistantModules("Ген.дир", []), Object.keys(assistantModules));
   assert.deepEqual(getPermittedAssistantModules("Менеджер", ["reports.view"]), []);

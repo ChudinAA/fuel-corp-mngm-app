@@ -5,6 +5,7 @@ import {
   opt, aircraftRefueling, savedReports, suppliers, customers, warehouseTransactions, bases,
   cashflowTransactions, planEntries, budgetIncomeExpense, exchangeDeals,
 } from "@shared/schema";
+import { refuelingAbroad } from "../../refueling-abroad/entities/refueling-abroad";
 import { IAnalyticsStorage, AnalyticsData, AnalyticsSummary, AssistantAnalyticsSummary } from "./types";
 import type { SavedReport } from "../../reports/storage/types";
 import { optMassTonnesSql } from "../../opt/opt-mass-sql";
@@ -61,7 +62,7 @@ export class AnalyticsStorage implements IAnalyticsStorage {
   async getAssistantAnalyticsSummary(
     startDate: string,
     endDate: string,
-    module: "opt" | "refueling" | "cashflow" | "warehouse" | "planning" | "budget" | "exchange",
+    module: "opt" | "refueling" | "abroad" | "cashflow" | "warehouse" | "planning" | "budget" | "exchange",
     basisId?: string,
   ): Promise<AssistantAnalyticsSummary> {
     const endExclusive = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
@@ -181,6 +182,31 @@ export class AnalyticsStorage implements IAnalyticsStorage {
         totalVolumeTonnes,
         totalAmount,
         averagePricePerTon: totalVolumeTonnes > 0 ? totalAmount / totalVolumeTonnes : 0,
+      };
+    }
+
+    if (module === "abroad") {
+      const [row] = await db.select({
+        operationCount: sql<number>`COUNT(*)`,
+        totalRevenueUsd: sql<string>`COALESCE(SUM(CAST(${refuelingAbroad.saleAmountUsd} AS NUMERIC)), 0)::text`,
+        totalProfitUsd: sql<string>`COALESCE(SUM(CAST(${refuelingAbroad.profitUsd} AS NUMERIC)), 0)::text`,
+        totalVolumeTonnes: sql<string>`COALESCE(SUM(CAST(${refuelingAbroad.quantityTonnes} AS NUMERIC)), 0)::text`,
+      })
+        .from(refuelingAbroad)
+        .where(and(
+          gte(refuelingAbroad.refuelingDate, startDate),
+          lt(refuelingAbroad.refuelingDate, endExclusive),
+          isNull(refuelingAbroad.deletedAt),
+          eq(refuelingAbroad.isDraft, false),
+        ));
+      const totalRevenueUsd = Number(row?.totalRevenueUsd ?? 0);
+      const totalProfitUsd = Number(row?.totalProfitUsd ?? 0);
+      return {
+        operationCount: Number(row?.operationCount ?? 0),
+        totalRevenueUsd,
+        totalProfitUsd,
+        totalVolumeTonnes: Number(row?.totalVolumeTonnes ?? 0),
+        averageMargin: totalRevenueUsd > 0 ? (totalProfitUsd / totalRevenueUsd) * 100 : 0,
       };
     }
 

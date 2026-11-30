@@ -86,6 +86,15 @@ async function seedSummaryRows(userId) {
     [supplierId, buyerId],
   );
   await pool.query(
+    `INSERT INTO refueling_abroad
+       (refueling_date, quantity_tonnes, sale_amount_usd, profit_usd, is_draft, deleted_at)
+     VALUES ('2026-01-01 10:00:00', 1.25, 500, 50, false, NULL),
+            ('2026-01-31 23:59:59', 2.75, 1500, 250, false, NULL),
+            ('2026-01-31 12:00:00', 9, 9000, 900, false, NOW()),
+            ('2026-01-20 12:00:00', 90, 90000, 9000, true, NULL),
+            ('2026-02-01 00:00:00', 50, 50000, 5000, false, NULL)`,
+  );
+  await pool.query(
     `INSERT INTO cashflow_transactions (transaction_date, category, amount, deleted_at)
      VALUES ('2026-01-01 10:00:00', 'income', 1000, NULL),
             ('2026-01-31 23:59:59', 'expense', -250, NULL),
@@ -200,6 +209,23 @@ test("assistant summaries match isolated PostgreSQL fixtures and enforce access"
     totalVolumeTonnes: 3,
     averageMargin: 15,
   });
+
+  const deniedAbroad = await requestSummary("abroad");
+  assert.ok(deniedAbroad.some((event) => event.event === "error"));
+  assert.equal(deniedAbroad.some((event) => event.event === "sources"), false);
+
+  await setRole(user.id, ["reports.view", "abroad.view"]);
+  const abroadEvents = await requestSummary("abroad");
+  const abroadSource = abroadEvents.find((event) => event.event === "sources")?.data.sources[0];
+  assert.deepEqual(abroadSource?.metrics, {
+    operationCount: 2,
+    totalRevenueUsd: 2000,
+    totalProfitUsd: 300,
+    totalVolumeTonnes: 4,
+    averageMargin: 15,
+  });
+  assert.equal(abroadSource?.title, "Зарубежные заправки");
+  assert.equal(abroadSource?.reportUrl, "/abroad");
 
   const roleCases = [
     {
