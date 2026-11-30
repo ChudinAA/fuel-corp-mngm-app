@@ -492,6 +492,7 @@ export default function OnboardingAdminPage() {
                     <th scope="col" className="px-3 py-2 font-medium">Сотрудник</th>
                     <th scope="col" className="px-3 py-2 font-medium">Роль</th>
                     <th scope="col" className="px-3 py-2 font-medium">Статус</th>
+                    <th scope="col" className="px-3 py-2 font-medium">Обновлено</th>
                     <th scope="col" className="px-3 py-2 font-medium">Версия</th>
                     <th scope="col" className="px-3 py-2 font-medium">Завершено</th>
                   </tr>
@@ -512,6 +513,11 @@ export default function OnboardingAdminPage() {
                           <Badge variant={employee.status === "completed" ? "default" : "secondary"}>
                             {statusLabel}
                           </Badge>
+                        </td>
+                        <td className="px-3 py-3 text-muted-foreground">
+                          {employee.updatedAt
+                            ? new Date(employee.updatedAt).toLocaleString("ru-RU")
+                            : "—"}
                         </td>
                         <td className="px-3 py-3 text-muted-foreground">
                           {employee.version === null ? "—" : employee.version}
