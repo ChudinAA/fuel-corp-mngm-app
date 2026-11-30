@@ -13,6 +13,10 @@ let sessionCookie = "";
 let userId = "";
 let originalRoleId = null;
 let temporaryRoleId = null;
+let scopedRoleId = null;
+let outsideRoleId = null;
+let peerUserId = null;
+let outsideUserId = null;
 
 async function api(path, init = {}) {
   const headers = new Headers(init.headers);
@@ -31,9 +35,17 @@ test("onboarding API filters by role and persists resumable, versioned progress"
     if (userId) {
       await pool.query("DELETE FROM onboarding_progress WHERE user_id = $1", [userId]);
     }
+    for (const id of [peerUserId, outsideUserId]) {
+      if (id) {
+        await pool.query("DELETE FROM onboarding_progress WHERE user_id = $1", [id]);
+        await pool.query("DELETE FROM users WHERE id = $1", [id]);
+      }
+    }
     if (temporaryRoleId) {
       await pool.query("DELETE FROM roles WHERE id = $1", [temporaryRoleId]);
     }
+    if (scopedRoleId) await pool.query("DELETE FROM roles WHERE id = $1", [scopedRoleId]);
+    if (outsideRoleId) await pool.query("DELETE FROM roles WHERE id = $1", [outsideRoleId]);
     await pool.end();
   });
 
@@ -305,4 +317,76 @@ test("onboarding API filters by role and persists resumable, versioned progress"
   assert.equal(restoredAccess.body.progress, null);
   assert.equal(restoredAccess.body.shouldAutoStart, true);
   assert.equal(restoredAccess.body.scenario.steps.some((step) => step.id === "opt-step"), true);
+
+  const scopedRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`role-onboarding-scope-${randomUUID()}`, ["admin.view"]],
+  );
+  scopedRoleId = scopedRole.rows[0].id;
+  const outsideRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`role-onboarding-outside-${randomUUID()}`, ["opt.view"]],
+  );
+  outsideRoleId = outsideRole.rows[0].id;
+  const peer = await pool.query(
+    `INSERT INTO users (email, password, first_name, last_name, role_id, is_active)
+     VALUES ($1, 'test-only', 'Peer', 'Onboarding', $2, true) RETURNING id`,
+    [`onboarding-peer-${randomUUID()}@example.test`, scopedRoleId],
+  );
+  peerUserId = peer.rows[0].id;
+  const outside = await pool.query(
+    `INSERT INTO users (email, password, first_name, last_name, role_id, is_active)
+     VALUES ($1, 'test-only', 'Outside', 'Onboarding', $2, true) RETURNING id`,
+    [`onboarding-outside-${randomUUID()}@example.test`, outsideRoleId],
+  );
+  outsideUserId = outside.rows[0].id;
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [outsideRoleId, userId]);
+  const unauthorizedSummary = await api("/api/admin/onboarding/progress");
+  assert.equal(unauthorizedSummary.response.status, 403);
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [scopedRoleId, userId]);
+
+  const scopedOnboarding = await api("/api/onboarding");
+  assert.equal(scopedOnboarding.response.status, 200);
+  const ownProgressVersion = scopedOnboarding.body.scenario.version;
+  const ownProgressSignature = scopedOnboarding.body.accessSignature;
+  await pool.query(
+    `INSERT INTO onboarding_progress
+      (user_id, tour_key, version, access_signature, status, current_step_id, completed_at, updated_at)
+     VALUES ($1, $2, $3, $4, 'in_progress', $5, NULL, NOW())`,
+    [userId, scopedOnboarding.body.scenario.tourKey, ownProgressVersion, ownProgressSignature, scopedOnboarding.body.scenario.steps[0].id],
+  );
+
+  const peerOldProgress = await pool.query(
+    `INSERT INTO onboarding_progress
+      (user_id, tour_key, version, access_signature, status, completed_at, updated_at)
+     VALUES ($1, $2, $3, $4, 'completed', NOW(), NOW())`,
+    [peerUserId, scopedOnboarding.body.scenario.tourKey, ownProgressVersion - 1, ownProgressSignature],
+  );
+  assert.equal(peerOldProgress.rowCount, 1);
+  await pool.query(
+    `INSERT INTO onboarding_progress
+      (user_id, tour_key, version, access_signature, status, completed_at, updated_at)
+     VALUES ($1, $2, $3, $4, 'completed', NOW(), NOW())`,
+    [peerUserId, scopedOnboarding.body.scenario.tourKey, ownProgressVersion, "0123456789abcdef0123456789abcdef"],
+  );
+
+  const scopedSummary = await api("/api/admin/onboarding/progress");
+  assert.equal(scopedSummary.response.status, 200);
+  assert.equal(scopedSummary.body.some((employee) => employee.userId === outsideUserId), false);
+  assert.equal(scopedSummary.body.find((employee) => employee.userId === peerUserId).status, "not_started");
+
+  await pool.query(
+    `INSERT INTO onboarding_progress
+      (user_id, tour_key, version, access_signature, status, completed_at, updated_at)
+     VALUES ($1, $2, $3, $4, 'completed', NOW(), NOW())`,
+    [peerUserId, scopedOnboarding.body.scenario.tourKey, ownProgressVersion, ownProgressSignature],
+  );
+  const currentSummary = await api("/api/admin/onboarding/progress");
+  assert.equal(currentSummary.body.find((employee) => employee.userId === peerUserId).status, "completed");
+  assert.equal(currentSummary.body.find((employee) => employee.userId === userId).status, "in_progress");
+
+  const attemptedOtherUserRead = await api(`/api/onboarding?userId=${peerUserId}`);
+  assert.equal(attemptedOtherUserRead.response.status, 200);
+  assert.equal(attemptedOtherUserRead.body.progress.status, "in_progress");
+  assert.equal("userId" in attemptedOtherUserRead.body, false);
 });

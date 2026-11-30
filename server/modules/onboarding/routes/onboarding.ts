@@ -1,11 +1,12 @@
 import type { Express, Request, Response } from "express";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { db } from "../../../db";
 import { storage } from "../../../storage/index";
 import { requireAuth, requirePermission } from "../../../middleware/middleware";
 import { onboardingProgress } from "../entities/onboarding-progress";
 import { onboardingScenarios } from "../entities/onboarding-scenario";
+import { users } from "../../users/entities/users";
 import {
   onboardingProgressInputSchema,
   onboardingScenarioInputSchema,
@@ -18,10 +19,7 @@ import {
   ONBOARDING_TOUR_KEY,
 } from "../onboarding-catalog";
 
-async function loadScenario(userId: string) {
-  const user = await storage.users.getUser(userId);
-  if (!user) return null;
-  const role = user.roleId ? await storage.roles.getRole(user.roleId) : undefined;
+async function loadScenarioForRole(role: Awaited<ReturnType<typeof storage.roles.getRole>>) {
   const [customScenario] = role?.id
     ? await db.select().from(onboardingScenarios).where(eq(onboardingScenarios.roleId, role.id)).limit(1)
     : [];
@@ -53,6 +51,13 @@ async function loadScenario(userId: string) {
     scenario,
     accessSignature,
   };
+}
+
+async function loadScenario(userId: string) {
+  const user = await storage.users.getUser(userId);
+  if (!user) return null;
+  const role = user.roleId ? await storage.roles.getRole(user.roleId) : undefined;
+  return loadScenarioForRole(role);
 }
 
 export function registerOnboardingRoutes(app: Express): void {
@@ -194,6 +199,88 @@ export function registerOnboardingRoutes(app: Express): void {
       res.status(500).json({ message: "Не удалось сохранить прогресс обучения" });
     }
   });
+
+  app.get(
+    "/api/admin/onboarding/progress",
+    requirePermission("admin", "view"),
+    async (req, res) => {
+      try {
+        const viewerId = req.session.userId;
+        if (!viewerId) return res.status(401).json({ message: "Необходима авторизация" });
+        const viewer = await storage.users.getUser(viewerId);
+        if (!viewer?.roleId) return res.status(403).json({ message: "Нет назначенной роли" });
+        const viewerRole = await storage.roles.getRole(viewer.roleId);
+        if (!viewerRole) return res.status(403).json({ message: "Роль не найдена" });
+
+        const canViewAllRoles = viewerRole.name === "Админ" || viewerRole.name === "Ген.дир";
+        const staff = await db.select({
+          id: users.id,
+          firstName: users.firstName,
+          lastName: users.lastName,
+          roleId: users.roleId,
+        }).from(users).where(and(
+          isNull(users.deletedAt),
+          eq(users.isActive, true),
+          ...(canViewAllRoles ? [] : [eq(users.roleId, viewerRole.id)]),
+        ));
+        if (!staff.length) return res.json([]);
+
+        const roles = await storage.roles.getAllRoles();
+        const rolesById = new Map(roles.map((role) => [role.id, role]));
+        const scenariosByRole = new Map<string, Awaited<ReturnType<typeof loadScenarioForRole>>>();
+        for (const roleId of new Set(staff.map((user) => user.roleId).filter((id): id is string => Boolean(id)))) {
+          const role = rolesById.get(roleId);
+          if (role) scenariosByRole.set(roleId, await loadScenarioForRole(role));
+        }
+
+        const currentVersions = new Map<string, { version: number; accessSignature: string }>();
+        for (const user of staff) {
+          if (!user.roleId) continue;
+          const loaded = scenariosByRole.get(user.roleId);
+          if (loaded) currentVersions.set(user.id, {
+            version: loaded.scenario.version,
+            accessSignature: loaded.accessSignature,
+          });
+        }
+        const progressRows = await db.select().from(onboardingProgress).where(and(
+          eq(onboardingProgress.tourKey, ONBOARDING_TOUR_KEY),
+          inArray(onboardingProgress.userId, staff.map((user) => user.id)),
+        ));
+        const progressByUser = new Map<string, typeof progressRows[number]>();
+        for (const row of progressRows) {
+          const current = currentVersions.get(row.userId);
+          if (
+            current
+            && row.version === current.version
+            && row.accessSignature === current.accessSignature
+          ) {
+            progressByUser.set(row.userId, row);
+          }
+        }
+
+        res.json(staff.map((user) => {
+          const role = user.roleId ? rolesById.get(user.roleId) : undefined;
+          const current = currentVersions.get(user.id);
+          const progress = progressByUser.get(user.id);
+          return {
+            userId: user.id,
+            firstName: user.firstName,
+            lastName: user.lastName,
+            roleName: role?.name ?? "Без роли",
+            version: current?.version ?? null,
+            status: progress?.status ?? "not_started",
+            completedAt: progress?.completedAt ?? null,
+            updatedAt: progress?.updatedAt ?? null,
+          };
+        }).sort((a, b) =>
+          a.lastName.localeCompare(b.lastName, "ru")
+          || a.firstName.localeCompare(b.firstName, "ru"),
+        ));
+      } catch {
+        res.status(500).json({ message: "Не удалось загрузить сводку обучения" });
+      }
+    },
+  );
 
   app.get(
     "/api/admin/onboarding/scenarios",

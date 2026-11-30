@@ -41,8 +41,20 @@ interface RoleScenario {
   isCustomized: boolean;
 }
 
+interface OnboardingProgressSummary {
+  userId: string;
+  firstName: string;
+  lastName: string;
+  roleName: string;
+  version: number | null;
+  status: "completed" | "in_progress" | "skipped" | "not_started";
+  completedAt: string | null;
+  updatedAt: string | null;
+}
+
 const SCENARIOS_QUERY_KEY = ["/api/admin/onboarding/scenarios"];
 const EDITOR_CATALOG_QUERY_KEY = ["/api/admin/onboarding/editor-catalog"];
+const PROGRESS_QUERY_KEY = ["/api/admin/onboarding/progress"];
 
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { credentials: "include" });
@@ -76,6 +88,10 @@ export default function OnboardingAdminPage() {
   const catalogQuery = useQuery<OnboardingEditorCatalog>({
     queryKey: EDITOR_CATALOG_QUERY_KEY,
     queryFn: () => getJson("/api/admin/onboarding/editor-catalog"),
+  });
+  const progressQuery = useQuery<OnboardingProgressSummary[]>({
+    queryKey: PROGRESS_QUERY_KEY,
+    queryFn: () => getJson("/api/admin/onboarding/progress"),
   });
   const scenarios = scenariosQuery.data ?? [];
   const catalog = catalogQuery.data;
@@ -277,6 +293,72 @@ export default function OnboardingAdminPage() {
           Соберите понятный маршрут по разделам приложения. В каждом шаге выбирайте цель из каталога, а не вводите CSS-селектор.
         </p>
       </header>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Прохождение обучения</CardTitle>
+          <CardDescription>
+            Показан статус по актуальной версии сценария и текущим правам сотрудников в вашей области доступа.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {progressQuery.isLoading ? (
+            <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground" aria-label="Загрузка сводки обучения">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Загружаем статусы сотрудников…
+            </div>
+          ) : progressQuery.error ? (
+            <p role="alert" className="py-3 text-sm text-destructive">
+              Не удалось загрузить сводку. Проверьте права доступа и обновите страницу.
+            </p>
+          ) : progressQuery.data?.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[620px] text-left text-sm">
+                <thead>
+                  <tr className="border-b text-muted-foreground">
+                    <th scope="col" className="px-3 py-2 font-medium">Сотрудник</th>
+                    <th scope="col" className="px-3 py-2 font-medium">Роль</th>
+                    <th scope="col" className="px-3 py-2 font-medium">Статус</th>
+                    <th scope="col" className="px-3 py-2 font-medium">Версия</th>
+                    <th scope="col" className="px-3 py-2 font-medium">Завершено</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {progressQuery.data.map((employee) => {
+                    const statusLabel = {
+                      completed: "Завершено",
+                      in_progress: "В процессе",
+                      skipped: "Пропущено",
+                      not_started: "Не начато",
+                    }[employee.status];
+                    return (
+                      <tr key={employee.userId} className="border-b last:border-0">
+                        <td className="px-3 py-3 font-medium">{employee.lastName} {employee.firstName}</td>
+                        <td className="px-3 py-3 text-muted-foreground">{employee.roleName}</td>
+                        <td className="px-3 py-3">
+                          <Badge variant={employee.status === "completed" ? "default" : "secondary"}>
+                            {statusLabel}
+                          </Badge>
+                        </td>
+                        <td className="px-3 py-3 text-muted-foreground">
+                          {employee.version === null ? "—" : employee.version}
+                        </td>
+                        <td className="px-3 py-3 text-muted-foreground">
+                          {employee.completedAt
+                            ? new Date(employee.completedAt).toLocaleString("ru-RU")
+                            : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="py-3 text-sm text-muted-foreground">В вашей области доступа пока нет активных сотрудников.</p>
+          )}
+        </CardContent>
+      </Card>
 
       <Card className="border-primary/20 bg-primary/[0.025]">
         <CardHeader className="pb-3">
