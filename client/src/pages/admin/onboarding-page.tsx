@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpenCheck, Loader2, Plus, RotateCcw, Save } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -25,9 +25,15 @@ import { apiRequest } from "@/lib/queryClient";
 import { OnboardingPreview } from "./components/onboarding-preview";
 import { OnboardingStepCard } from "./components/onboarding-step-card";
 import {
+  clearOnboardingEditorDraft,
+  createOnboardingEditorDraft,
   getStepCatalogError,
+  readOnboardingEditorDraft,
+  type OnboardingDraftStorage,
   type OnboardingEditorCatalog,
+  type OnboardingEditorDraft,
   type OnboardingStepDraft,
+  writeOnboardingEditorDraft,
 } from "./onboarding-editor-model";
 
 interface RoleScenario {
@@ -62,6 +68,14 @@ async function getJson<T>(url: string): Promise<T> {
   return response.json();
 }
 
+function getBrowserOnboardingDraftStorage(): OnboardingDraftStorage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 function createStepId() {
   const uniquePart = globalThis.crypto?.randomUUID?.()
     ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
@@ -73,13 +87,17 @@ export default function OnboardingAdminPage() {
   const { toast } = useToast();
   const { showError, ErrorModalComponent } = useErrorModal();
   const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [editorRoleId, setEditorRoleId] = useState("");
   const [title, setTitle] = useState("");
   const [intro, setIntro] = useState("");
   const [steps, setSteps] = useState<OnboardingStepDraft[]>([]);
+  const [recoveryDraft, setRecoveryDraft] = useState<OnboardingEditorDraft | null>(null);
+  const [draftPersistenceBlockedRoleId, setDraftPersistenceBlockedRoleId] = useState<string | null>(null);
   const [pendingRoleId, setPendingRoleId] = useState<string | null>(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [showAddStep, setShowAddStep] = useState(false);
   const [newStepTarget, setNewStepTarget] = useState("");
+  const storageWarningShown = useRef(false);
 
   const scenariosQuery = useQuery<RoleScenario[]>({
     queryKey: SCENARIOS_QUERY_KEY,
@@ -106,14 +124,46 @@ export default function OnboardingAdminPage() {
 
   useEffect(() => {
     if (!selectedScenario) return;
-    setTitle(selectedScenario.title);
-    setIntro(selectedScenario.intro);
-    setSteps(selectedScenario.steps.map((step) => ({
+    const serverSteps = selectedScenario.steps.map((step) => ({
       ...step,
       requiredPermissions: step.requiredPermissions
         ? [...step.requiredPermissions]
         : undefined,
-    })));
+    }));
+    setEditorRoleId(selectedScenario.roleId);
+    setTitle(selectedScenario.title);
+    setIntro(selectedScenario.intro);
+    setSteps(serverSteps);
+    setDraftPersistenceBlockedRoleId(null);
+    const storage = getBrowserOnboardingDraftStorage();
+    if (!storage) {
+      setRecoveryDraft(null);
+      return;
+    }
+    try {
+      const savedDraft = readOnboardingEditorDraft(storage, selectedScenario.roleId);
+      if (!savedDraft) {
+        setRecoveryDraft(null);
+        return;
+      }
+      const matchesSavedScenario = JSON.stringify({
+        title: savedDraft.title,
+        intro: savedDraft.intro,
+        steps: savedDraft.steps,
+      }) === JSON.stringify({
+        title: selectedScenario.title,
+        intro: selectedScenario.intro,
+        steps: serverSteps,
+      });
+      if (matchesSavedScenario) {
+        clearOnboardingEditorDraft(storage, selectedScenario.roleId);
+        setRecoveryDraft(null);
+      } else {
+        setRecoveryDraft(savedDraft);
+      }
+    } catch {
+      setRecoveryDraft(null);
+    }
   }, [selectedScenario]);
 
   const isDirty = useMemo(() => {
@@ -125,6 +175,55 @@ export default function OnboardingAdminPage() {
         steps: selectedScenario.steps,
       });
   }, [intro, selectedScenario, steps, title]);
+
+  useEffect(() => {
+    if (!selectedScenario || editorRoleId !== selectedRoleId) return;
+    if (draftPersistenceBlockedRoleId === selectedRoleId) return;
+    if (recoveryDraft?.roleId === selectedRoleId) return;
+
+    try {
+      const storage = getBrowserOnboardingDraftStorage();
+      if (!storage) throw new Error("Browser storage is unavailable");
+      if (isDirty) {
+        const saved = writeOnboardingEditorDraft(storage, createOnboardingEditorDraft(
+          selectedRoleId,
+          title,
+          intro,
+          steps,
+        ));
+        if (!saved && !storageWarningShown.current) {
+          storageWarningShown.current = true;
+          toast({
+            title: "Черновик не сохранён на этом устройстве",
+            description: "Хранилище браузера недоступно. Сохраните сценарий вручную.",
+            variant: "destructive",
+          });
+        }
+      } else {
+        clearOnboardingEditorDraft(storage, selectedRoleId);
+      }
+    } catch {
+      if (!storageWarningShown.current) {
+        storageWarningShown.current = true;
+        toast({
+          title: "Черновик не сохранён на этом устройстве",
+          description: "Хранилище браузера недоступно. Сохраните сценарий вручную.",
+          variant: "destructive",
+        });
+      }
+    }
+  }, [
+    draftPersistenceBlockedRoleId,
+    editorRoleId,
+    intro,
+    isDirty,
+    recoveryDraft,
+    selectedRoleId,
+    selectedScenario,
+    steps,
+    title,
+    toast,
+  ]);
 
   useEffect(() => {
     if (!isDirty) return;
@@ -146,6 +245,10 @@ export default function OnboardingAdminPage() {
       return response.json();
     },
     onSuccess: () => {
+      const storage = getBrowserOnboardingDraftStorage();
+      if (storage) clearOnboardingEditorDraft(storage, selectedRoleId);
+      setRecoveryDraft(null);
+      setDraftPersistenceBlockedRoleId(selectedRoleId);
       queryClient.invalidateQueries({ queryKey: SCENARIOS_QUERY_KEY });
       toast({
         title: "Сценарий сохранён",
@@ -159,6 +262,10 @@ export default function OnboardingAdminPage() {
     mutationFn: async () => apiRequest("DELETE", `/api/admin/onboarding/scenarios/${selectedRoleId}`),
     onSuccess: () => {
       setShowResetConfirm(false);
+      const storage = getBrowserOnboardingDraftStorage();
+      if (storage) clearOnboardingEditorDraft(storage, selectedRoleId);
+      setRecoveryDraft(null);
+      setDraftPersistenceBlockedRoleId(selectedRoleId);
       queryClient.invalidateQueries({ queryKey: SCENARIOS_QUERY_KEY });
       toast({ title: "Восстановлен стандартный сценарий" });
     },
@@ -194,18 +301,84 @@ export default function OnboardingAdminPage() {
   };
 
   const confirmRoleChange = () => {
+    if (selectedScenario && editorRoleId === selectedRoleId && isDirty) {
+      const storage = getBrowserOnboardingDraftStorage();
+      const saved = storage && writeOnboardingEditorDraft(storage, createOnboardingEditorDraft(
+          selectedRoleId,
+          title,
+          intro,
+          steps,
+        ));
+      if (!saved) {
+        toast({
+          title: "Черновик не сохранён на этом устройстве",
+          description: "Хранилище браузера недоступно. Сохраните сценарий вручную перед переходом.",
+          variant: "destructive",
+        });
+        setPendingRoleId(null);
+        return;
+      }
+    }
     if (pendingRoleId) setSelectedRoleId(pendingRoleId);
     setPendingRoleId(null);
   };
 
   const discardDraft = () => {
     if (!selectedScenario) return;
+    const storage = getBrowserOnboardingDraftStorage();
+    if (storage) clearOnboardingEditorDraft(storage, selectedScenario.roleId);
+    setRecoveryDraft(null);
     setTitle(selectedScenario.title);
     setIntro(selectedScenario.intro);
     setSteps(selectedScenario.steps.map((step) => ({
       ...step,
       requiredPermissions: step.requiredPermissions ? [...step.requiredPermissions] : undefined,
     })));
+  };
+
+  const continueRecoveredDraft = () => {
+    if (!recoveryDraft || recoveryDraft.roleId !== selectedRoleId) return;
+    setTitle(recoveryDraft.title);
+    setIntro(recoveryDraft.intro);
+    setSteps(recoveryDraft.steps.map((step) => ({
+      ...step,
+      requiredPermissions: step.requiredPermissions ? [...step.requiredPermissions] : undefined,
+    })));
+    setRecoveryDraft(null);
+  };
+
+  const discardRecoveredDraft = () => {
+    if (!selectedScenario) return;
+    const storage = getBrowserOnboardingDraftStorage();
+    if (storage) clearOnboardingEditorDraft(storage, selectedScenario.roleId);
+    setRecoveryDraft(null);
+    setTitle(selectedScenario.title);
+    setIntro(selectedScenario.intro);
+    setSteps(selectedScenario.steps.map((step) => ({
+      ...step,
+      requiredPermissions: step.requiredPermissions ? [...step.requiredPermissions] : undefined,
+    })));
+  };
+
+  const replaceRecoveredDraft = () => {
+    if (!selectedScenario || !isDirty) return;
+    const storage = getBrowserOnboardingDraftStorage();
+    const saved = storage && writeOnboardingEditorDraft(storage, createOnboardingEditorDraft(
+        selectedScenario.roleId,
+        title,
+        intro,
+        steps,
+      ));
+    if (!saved) {
+      toast({
+        title: "Не удалось заменить черновик",
+        description: "Хранилище браузера недоступно. Попробуйте сохранить сценарий вручную.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setRecoveryDraft(null);
+    toast({ title: "Черновик заменён", description: "Новые изменения сохранены только на этом устройстве." });
   };
 
   const updateStep = (index: number, update: Partial<OnboardingStepDraft>) => {
@@ -437,6 +610,40 @@ export default function OnboardingAdminPage() {
             </Button>
           </div>
 
+          {recoveryDraft?.roleId === selectedRoleId && editorRoleId === selectedRoleId && (
+            <div role="status" className="space-y-3 rounded-md border border-primary/30 bg-primary/[0.04] p-3 text-sm">
+              <div>
+                <p className="font-medium">Найден локальный черновик для роли «{selectedScenario?.roleName}»</p>
+                <p className="mt-1 text-muted-foreground">
+                  Изменения сохранены только в этом браузере и не видны пользователям. Обновлено{" "}
+                  {new Date(recoveryDraft.updatedAt).toLocaleString("ru-RU")}.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" onClick={continueRecoveredDraft}>
+                  Продолжить черновик
+                </Button>
+                <Button type="button" size="sm" variant="outline" onClick={discardRecoveredDraft}>
+                  Отбросить
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={replaceRecoveredDraft}
+                  disabled={!isDirty}
+                >
+                  Заменить текущими правками
+                </Button>
+              </div>
+              {!isDirty && (
+                <p className="text-xs text-muted-foreground">
+                  Чтобы заменить найденный черновик, сначала внесите новые изменения в сценарий.
+                </p>
+              )}
+            </div>
+          )}
+
           {isDirty && (
             <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
               <span>Есть несохранённые изменения. Они не появятся у пользователей, пока вы не сохраните сценарий.</span>
@@ -601,14 +808,16 @@ export default function OnboardingAdminPage() {
       <AlertDialog open={pendingRoleId !== null} onOpenChange={(open) => { if (!open) setPendingRoleId(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Отбросить несохранённые изменения?</AlertDialogTitle>
+            <AlertDialogTitle>Перейти к другой роли?</AlertDialogTitle>
             <AlertDialogDescription>
-              При переходе к другой роли текущий черновик будет потерян. Сохраните его или подтвердите переход.
+              {recoveryDraft?.roleId === selectedRoleId
+                ? "Текущие правки заменят найденный черновик этой роли. Новые изменения останутся только в браузере и не будут опубликованы. Продолжить?"
+                : "Текущие изменения останутся локальным черновиком этой роли и не будут опубликованы. Продолжить переход?"}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Остаться здесь</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmRoleChange}>Перейти без сохранения</AlertDialogAction>
+            <AlertDialogAction onClick={confirmRoleChange}>Перейти к другой роли</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
