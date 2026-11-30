@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from "express";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { requireAuth, requirePermission } from "../../../middleware/middleware";
 import { storage } from "../../../storage/index";
@@ -12,6 +13,32 @@ import {
 } from "../services/activity-service";
 import { buildActivityCsv } from "../services/activity-export";
 import { auditActivityReportAccess } from "../services/activity-audit";
+
+function activityErrorCode(error: unknown): string {
+  if (typeof error === "object" && error !== null) {
+    const code = "code" in error ? error.code : undefined;
+    if (typeof code === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(code)) return code;
+    const name = "name" in error ? error.name : undefined;
+    if (typeof name === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(name)) return name;
+  }
+  return "unknown";
+}
+
+function respondWithActivityError(
+  res: Response,
+  operation: string,
+  message: string,
+  error: unknown,
+) {
+  const requestId = randomUUID();
+  console.error("[Activity] request failed", {
+    requestId,
+    operation,
+    errorCode: activityErrorCode(error),
+  });
+  res.setHeader("X-Request-Id", requestId);
+  return res.status(500).json({ message, requestId });
+}
 
 function readRange(req: Request, res: Response) {
   const parsed = activityRangeSchema.safeParse({
@@ -59,8 +86,8 @@ export function registerActivityRoutes(app: Express): void {
     try {
       await recordActivityHeartbeat(userId, parsed.data.clientId);
       res.status(204).end();
-    } catch {
-      res.status(500).json({ message: "Не удалось сохранить активность" });
+    } catch (error) {
+      respondWithActivityError(res, "heartbeat", "Не удалось сохранить активность", error);
     }
   });
 
@@ -72,8 +99,8 @@ export function registerActivityRoutes(app: Express): void {
     try {
       await closeActivityClient(userId, parsed.data.clientId);
       res.status(204).end();
-    } catch {
-      res.status(500).json({ message: "Не удалось завершить интервал активности" });
+    } catch (error) {
+      respondWithActivityError(res, "close", "Не удалось завершить интервал активности", error);
     }
   });
 
@@ -84,8 +111,8 @@ export function registerActivityRoutes(app: Express): void {
     if (!range) return;
     try {
       res.json(await getUserActivityReport(userId, range.from, range.to, range.timeZone));
-    } catch {
-      res.status(500).json({ message: "Не удалось загрузить отчёт активности" });
+    } catch (error) {
+      respondWithActivityError(res, "personal_report", "Не удалось загрузить отчёт активности", error);
     }
   });
 
@@ -103,16 +130,16 @@ export function registerActivityRoutes(app: Express): void {
         roleIds,
       });
       res.json(await getActivityUsers(range.from, range.to, range.timeZone, roleIds));
-    } catch {
-      res.status(500).json({ message: "Не удалось загрузить сводку активности" });
+    } catch (error) {
+      respondWithActivityError(res, "team_summary", "Не удалось загрузить сводку активности", error);
     }
   });
 
   app.get("/api/activity/roles", requireAuth, requirePermission("activity", "view"), async (req, res) => {
     try {
       res.json(await getActivityRoles());
-    } catch {
-      res.status(500).json({ message: "Не удалось загрузить список ролей" });
+    } catch (error) {
+      respondWithActivityError(res, "roles", "Не удалось загрузить список ролей", error);
     }
   });
 
@@ -137,8 +164,8 @@ export function registerActivityRoutes(app: Express): void {
         `attachment; filename="activity_${range.from}_${range.to}.csv"`,
       );
       res.send(csv);
-    } catch {
-      res.status(500).json({ message: "Не удалось выгрузить отчёт активности" });
+    } catch (error) {
+      respondWithActivityError(res, "team_export", "Не удалось выгрузить отчёт активности", error);
     }
   });
 
@@ -161,8 +188,8 @@ export function registerActivityRoutes(app: Express): void {
         firstName: target.firstName,
         lastName: target.lastName,
       });
-    } catch {
-      res.status(500).json({ message: "Не удалось загрузить отчёт активности" });
+    } catch (error) {
+      respondWithActivityError(res, "user_detail", "Не удалось загрузить отчёт активности", error);
     }
   });
 }

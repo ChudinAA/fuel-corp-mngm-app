@@ -135,6 +135,23 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
   assert.equal(currentWeek.comparisonPeriod, "current_week_partial");
   assert.equal(currentWeek.isPartial, true);
 
+  const reversedRange = new URLSearchParams({
+    from: shiftDate(today, 1),
+    to: today,
+    timeZone,
+  });
+  const reversedPersonal = await api(`/api/activity/me?${reversedRange}`);
+  assert.equal(reversedPersonal.response.status, 400);
+  assert.match(reversedPersonal.body.message, /раньше|позже|начала|окончания/i);
+  const overlongRange = new URLSearchParams({
+    from: shiftDate(today, -31),
+    to: today,
+    timeZone,
+  });
+  const overlongTeam = await api(`/api/activity/users?${overlongRange}`);
+  assert.equal(overlongTeam.response.status, 400);
+  assert.match(overlongTeam.body.message, /31/);
+
   const manager = await api(`/api/activity/users?${query}`);
   assert.equal(manager.response.status, 200);
   assert.ok(manager.body.some((entry) => entry.id === userId && entry.timeZone === timeZone));

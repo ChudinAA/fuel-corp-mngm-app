@@ -2171,6 +2171,38 @@ test("authenticated browser can load the core business pages", async () => {
       );
       await delay(500);
 
+      if (route === "/activity") {
+        const clickedPreset = await cdp.evaluate(`(() => {
+          const button = [...document.querySelectorAll("button")]
+            .find((element) => element.textContent?.trim() === "Прошлый месяц");
+          if (!button) return false;
+          button.click();
+          return true;
+        })()`);
+        assert.equal(clickedPreset, true, "activity page should show the previous-month preset");
+        const selectedPeriod = await waitForExpression(
+          cdp,
+          `(() => {
+            const from = document.querySelector("#activity-from")?.value;
+            const to = document.querySelector("#activity-to")?.value;
+            const now = new Date();
+            const first = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+            const last = new Date(now.getFullYear(), now.getMonth(), 0);
+            const toInput = (date) => {
+              const year = date.getFullYear();
+              const month = String(date.getMonth() + 1).padStart(2, "0");
+              const day = String(date.getDate()).padStart(2, "0");
+              return year + "-" + month + "-" + day;
+            };
+            return from === toInput(first) && to === toInput(last)
+              ? { from, to }
+              : null;
+          })()`,
+          "the previous-month quick period",
+        );
+        assert.ok(selectedPeriod.from < selectedPeriod.to);
+      }
+
       if (route === "/admin/settings") {
         const retentionSettings = await waitForExpression(
           cdp,

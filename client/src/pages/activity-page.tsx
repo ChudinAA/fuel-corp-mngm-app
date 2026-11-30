@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, Clock3, Download, Info } from "lucide-react";
+import { format, subDays } from "date-fns";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +14,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ActivityWeekComparison } from "./activity-week-comparison";
 import { ActivityWeekComparisonRow } from "./activity-week-comparison-row";
+import { ensureActivityResponseOk, parseActivityResponse } from "./activity-api";
+import {
+  getActivityPeriod,
+  getActivityPeriodError,
+  type ActivityPeriodPreset,
+} from "./activity-period";
 
 interface DayEntry {
   date: string;
@@ -44,16 +51,36 @@ interface ActivityRole {
 }
 
 function dateInput(value: Date) {
-  return new Date(value.getTime() - value.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 10);
+  return format(value, "yyyy-MM-dd");
 }
 
 function getInitialRange() {
   const to = new Date();
-  const from = new Date(to);
-  from.setDate(from.getDate() - 6);
+  const from = subDays(to, 6);
   return { from: dateInput(from), to: dateInput(to) };
+}
+
+const periodPresets: Array<{ value: ActivityPeriodPreset; label: string }> = [
+  { value: "last7Days", label: "7 дней" },
+  { value: "thisWeek", label: "Эта неделя" },
+  { value: "lastWeek", label: "Прошлая неделя" },
+  { value: "thisMonth", label: "Этот месяц" },
+  { value: "lastMonth", label: "Прошлый месяц" },
+];
+
+function ActivityQueryError({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+      <span>{message}</span>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>Повторить</Button>
+    </div>
+  );
 }
 
 function durationLabel(seconds: number) {
@@ -87,9 +114,11 @@ export default function ActivityPage() {
     [],
   );
   const [range, setRange] = useState(getInitialRange);
+  const [activePreset, setActivePreset] = useState<ActivityPeriodPreset | null>("last7Days");
   const [selectedUserId, setSelectedUserId] = useState("");
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
   const [isExporting, setIsExporting] = useState(false);
+  const rangeError = getActivityPeriodError(range);
   const queryParams = new URLSearchParams({
     from: range.from,
     to: range.to,
@@ -110,8 +139,7 @@ export default function ActivityPage() {
     queryKey: ["/api/activity/roles"],
     queryFn: async () => {
       const response = await fetch("/api/activity/roles", { credentials: "include" });
-      if (!response.ok) throw new Error("Не удалось загрузить список ролей");
-      return response.json();
+      return parseActivityResponse<ActivityRole[]>(response, "Не удалось загрузить список ролей.");
     },
     enabled: canViewTeam,
   });
@@ -119,18 +147,17 @@ export default function ActivityPage() {
     queryKey: ["/api/activity/me", range.from, range.to, timeZone],
     queryFn: async () => {
       const response = await fetch(`/api/activity/me?${queryParams}`, { credentials: "include" });
-      if (!response.ok) throw new Error("Не удалось загрузить личную активность");
-      return response.json();
+      return parseActivityResponse<PersonalReport>(response, "Не удалось загрузить личный отчёт.");
     },
+    enabled: !rangeError,
   });
   const teamQuery = useQuery<UserReport[]>({
     queryKey: ["/api/activity/users", range.from, range.to, timeZone, sortedRoleIds],
     queryFn: async () => {
       const response = await fetch(`/api/activity/users?${teamQueryParams}`, { credentials: "include" });
-      if (!response.ok) throw new Error("Не удалось загрузить сводку сотрудников");
-      return response.json();
+      return parseActivityResponse<UserReport[]>(response, "Не удалось загрузить сводку сотрудников.");
     },
-    enabled: canViewTeam,
+    enabled: canViewTeam && !rangeError,
   });
   const selectedUser = useMemo(
     () => teamQuery.data?.find((user) => user.id === selectedUserId),
@@ -149,7 +176,7 @@ export default function ActivityPage() {
       const response = await fetch(`/api/activity/users/export?${teamQueryParams}`, {
         credentials: "include",
       });
-      if (!response.ok) throw new Error("Не удалось выгрузить отчёт");
+      await ensureActivityResponseOk(response, "Не удалось выгрузить отчёт активности.");
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -179,10 +206,33 @@ export default function ActivityPage() {
       </div>
 
       <Card>
-        <CardContent className="grid gap-4 p-4 md:grid-cols-[1fr_1fr_auto] md:items-end">
-          <div className="space-y-2"><Label htmlFor="activity-from">С</Label><Input id="activity-from" type="date" value={range.from} onChange={(event) => setRange((current) => ({ ...current, from: event.target.value }))} /></div>
-          <div className="space-y-2"><Label htmlFor="activity-to">По</Label><Input id="activity-to" type="date" value={range.to} onChange={(event) => setRange((current) => ({ ...current, to: event.target.value }))} /></div>
-          <Badge variant="outline" className="w-fit"><Clock3 className="mr-1 h-3 w-3" />До 31 дня · {timeZone}</Badge>
+        <CardContent className="space-y-4 p-4">
+          <div>
+            <p className="mb-2 text-sm font-medium">Быстрый выбор периода</p>
+            <div className="flex flex-wrap gap-2">
+              {periodPresets.map((preset) => (
+                <Button
+                  key={preset.value}
+                  type="button"
+                  size="sm"
+                  variant={activePreset === preset.value ? "default" : "outline"}
+                  aria-pressed={activePreset === preset.value}
+                  onClick={() => {
+                    setRange(getActivityPeriod(preset.value));
+                    setActivePreset(preset.value);
+                  }}
+                >
+                  {preset.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <div className="grid gap-4 md:grid-cols-[1fr_1fr_auto] md:items-end">
+            <div className="space-y-2"><Label htmlFor="activity-from">С</Label><Input id="activity-from" type="date" value={range.from} onChange={(event) => { setRange((current) => ({ ...current, from: event.target.value })); setActivePreset(null); }} /></div>
+            <div className="space-y-2"><Label htmlFor="activity-to">По</Label><Input id="activity-to" type="date" value={range.to} onChange={(event) => { setRange((current) => ({ ...current, to: event.target.value })); setActivePreset(null); }} /></div>
+            <Badge variant="outline" className="w-fit"><Clock3 className="mr-1 h-3 w-3" />До 31 дня · {timeZone}</Badge>
+          </div>
+          {rangeError && <p role="alert" className="text-sm text-destructive">{rangeError} Запросы не отправляются, пока период не исправлен.</p>}
         </CardContent>
       </Card>
 
@@ -192,8 +242,11 @@ export default function ActivityPage() {
           <CardDescription>Суммарная длительность без двойного учёта пересекающихся вкладок и устройств.</CardDescription>
         </CardHeader>
         <CardContent>
-          {personalQuery.isLoading ? <Skeleton className="h-10 w-40" /> : personalQuery.error ? (
-            <p role="alert" className="text-sm text-destructive">Не удалось загрузить отчёт. Проверьте период и повторите запрос.</p>
+          {rangeError ? <p className="text-sm text-muted-foreground">Исправьте период выше, чтобы загрузить отчёт.</p> : personalQuery.isLoading ? <Skeleton className="h-10 w-40" /> : personalQuery.error ? (
+            <ActivityQueryError
+              message={personalQuery.error instanceof Error ? personalQuery.error.message : "Не удалось загрузить отчёт."}
+              onRetry={() => void personalQuery.refetch()}
+            />
           ) : (
             <>
               <p className="text-3xl font-semibold">{durationLabel(personalQuery.data?.totalSeconds ?? 0)}</p>
@@ -256,7 +309,10 @@ export default function ActivityPage() {
                 )}
               </div>
               {rolesQuery.isLoading ? <Skeleton className="h-8 w-full" /> : rolesQuery.error ? (
-                <p role="alert" className="text-sm text-destructive">Не удалось загрузить роли для фильтра.</p>
+                <ActivityQueryError
+                  message={rolesQuery.error instanceof Error ? rolesQuery.error.message : "Не удалось загрузить роли для фильтра."}
+                  onRetry={() => void rolesQuery.refetch()}
+                />
               ) : rolesQuery.data?.length ? (
                 <div className="grid gap-2 rounded-md border p-3 sm:grid-cols-2">
                   {rolesQuery.data.map((role) => (
@@ -280,8 +336,11 @@ export default function ActivityPage() {
                 Если роли не выбраны, в сводку попадут сотрудники всех ролей.
               </p>
             </div>
-            {teamQuery.isLoading ? <Skeleton className="h-10 w-full" /> : teamQuery.error ? (
-              <p role="alert" className="text-sm text-destructive">Не удалось загрузить сводку сотрудников.</p>
+            {rangeError ? <p className="text-sm text-muted-foreground">Исправьте период выше, чтобы загрузить сводку сотрудников.</p> : teamQuery.isLoading ? <Skeleton className="h-10 w-full" /> : teamQuery.error ? (
+              <ActivityQueryError
+                message={teamQuery.error instanceof Error ? teamQuery.error.message : "Не удалось загрузить сводку сотрудников."}
+                onRetry={() => void teamQuery.refetch()}
+              />
             ) : (
               <>
                 {teamQuery.data?.length ? (
@@ -299,7 +358,7 @@ export default function ActivityPage() {
                     Сотрудников с выбранными ролями нет.
                   </p>
                 )}
-                <Button onClick={exportTeamReport} variant="outline" disabled={isExporting}>
+                <Button onClick={exportTeamReport} variant="outline" disabled={isExporting || !!rangeError}>
                   <Download className="mr-2 h-4 w-4" />
                   {isExporting ? "Готовим файл…" : "Выгрузить CSV"}
                 </Button>

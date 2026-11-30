@@ -24,4 +24,10 @@ echo "Applying DB schema changes..."
 # Destructive changes (column drops) still require manual review before merging.
 npx drizzle-kit push --force
 
+echo "Applying dashboard summary configuration migration..."
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0127_dashboard_summary_filters_and_config_v2.sql
+
+echo "Applying activity retention defaults and index..."
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0128_activity_interval_retention_index.sql
+
 echo "=== Post-merge setup complete ==="
