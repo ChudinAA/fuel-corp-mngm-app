@@ -73,6 +73,14 @@ test("onboarding API filters by role and persists resumable, versioned progress"
   const roleScenarios = await api("/api/admin/onboarding/scenarios");
   assert.equal(roleScenarios.response.status, 200);
   assert.ok(roleScenarios.body.some((scenario) => scenario.roleId === temporaryRoleId));
+  const temporaryRoleScenario = roleScenarios.body.find((scenario) => scenario.roleId === temporaryRoleId);
+  assert.deepEqual(temporaryRoleScenario.rolePermissions, ["opt.view", "opt.create"]);
+  const editorCatalog = await api("/api/admin/onboarding/editor-catalog");
+  assert.equal(editorCatalog.response.status, 200);
+  const operationsTarget = editorCatalog.body.targets.find((target) => target.label === "Операции");
+  assert.ok(operationsTarget);
+  assert.equal(operationsTarget.permissions.some((permission) => permission.label === "ОПТ"), true);
+  assert.equal(editorCatalog.body.targets.some((target) => target.target === "body"), false);
   const invalidScenario = await api(`/api/admin/onboarding/scenarios/${temporaryRoleId}`, {
     method: "PUT",
     body: JSON.stringify({
@@ -82,6 +90,49 @@ test("onboarding API filters by role and persists resumable, versioned progress"
     }),
   });
   assert.equal(invalidScenario.response.status, 400);
+  const removedTargetScenario = await api(`/api/admin/onboarding/scenarios/${temporaryRoleId}`, {
+    method: "PUT",
+    body: JSON.stringify({
+      title: "Недоступная цель",
+      intro: "Сценарий для проверки",
+      steps: [{
+        id: "removed",
+        target: '[data-tour="removed-section"]',
+        title: "Раздел",
+        description: "Старый селектор.",
+      }],
+    }),
+  });
+  assert.equal(removedTargetScenario.response.status, 400);
+  const mismatchedPermissionScenario = await api(`/api/admin/onboarding/scenarios/${temporaryRoleId}`, {
+    method: "PUT",
+    body: JSON.stringify({
+      title: "Чужое условие",
+      intro: "Сценарий для проверки",
+      steps: [{
+        id: "wrong-permission",
+        target: '[data-tour="group-operations"]',
+        title: "Операции",
+        description: "Старое условие доступа.",
+        requiredPermissions: ["reports.view"],
+      }],
+    }),
+  });
+  assert.equal(mismatchedPermissionScenario.response.status, 400);
+  const ungatedSectionScenario = await api(`/api/admin/onboarding/scenarios/${temporaryRoleId}`, {
+    method: "PUT",
+    body: JSON.stringify({
+      title: "Раздел без фильтра",
+      intro: "Сценарий для проверки",
+      steps: [{
+        id: "ungated-section",
+        target: '[data-tour="group-operations"]',
+        title: "Операции",
+        description: "Раздел без права.",
+      }],
+    }),
+  });
+  assert.equal(ungatedSectionScenario.response.status, 400);
   const savedScenario = await api(`/api/admin/onboarding/scenarios/${temporaryRoleId}`, {
     method: "PUT",
     body: JSON.stringify({

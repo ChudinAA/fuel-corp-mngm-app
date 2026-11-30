@@ -2391,6 +2391,46 @@ test("authenticated browser can load the core business pages", async () => {
         assert.ok(selectedPeriod.from < selectedPeriod.to);
       }
 
+      if (route === "/admin/onboarding") {
+        await waitForExpression(
+          cdp,
+          `document.querySelector('[data-testid="button-save-onboarding"]')
+            && document.querySelector('[data-testid="onboarding-role-select"]')
+            && !document.body.innerText.includes('[data-tour="')`,
+          "the guided role-based onboarding editor without raw selectors",
+        );
+        await clickButtonWithText(cdp, "Добавить шаг");
+        await waitForExpression(
+          cdp,
+          `document.querySelector('[role="dialog"][data-state="open"]')
+            ?.innerText.includes("Добавить шаг")`,
+          "the add-onboarding-step dialog",
+        );
+        await selectComboboxOption(
+          cdp,
+          "select-new-onboarding-target",
+          "Разделы меню · Операции",
+        );
+        await clickTestId(cdp, "button-confirm-add-onboarding-step");
+        await waitForExpression(
+          cdp,
+          `document.querySelector('[data-testid="onboarding-step-1"]')
+            && document.body.innerText.includes("Есть несохранённые изменения")
+            && document.body.innerText.includes("Предпросмотр для роли")`,
+          "an added goal, unsaved draft warning, and role preview",
+        );
+        const canSaveDraft = await cdp.evaluate(
+          `document.querySelector('[data-testid="button-save-onboarding"]')?.disabled === false`,
+        );
+        assert.equal(canSaveDraft, true, "a valid catalog-based draft should be saveable");
+        await clickButtonWithText(cdp, "Отменить изменения");
+        await waitForExpression(
+          cdp,
+          `!document.body.innerText.includes("Есть несохранённые изменения")`,
+          "discarding the draft and clearing its warning",
+        );
+      }
+
       if (route === "/admin/settings") {
         const retentionSettings = await waitForExpression(
           cdp,

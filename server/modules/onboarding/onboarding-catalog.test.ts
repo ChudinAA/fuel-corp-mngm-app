@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { DEFAULT_ROLES } from "@shared/schema";
 import {
   buildOnboardingScenario,
+  getOnboardingStepCatalogError,
+  ONBOARDING_EDITOR_TARGETS,
   ONBOARDING_TOUR_KEY,
   ONBOARDING_TOUR_VERSION,
 } from "./onboarding-catalog";
@@ -14,6 +17,7 @@ test("all ten default roles receive a versioned scenario with stable help target
     assert.equal(scenario.tourKey, ONBOARDING_TOUR_KEY);
     assert.equal(scenario.version, ONBOARDING_TOUR_VERSION);
     assert.ok(scenario.steps.some((step) => step.id === "home"));
+    assert.ok(scenario.steps.some((step) => step.id === "activity"));
     assert.ok(scenario.steps.some((step) => step.id === "reopen-training"));
     assert.ok(scenario.intro.length > 0);
   }
@@ -38,6 +42,55 @@ test("role tours include only sections and actions granted by permissions", () =
   assert.equal(scenario.steps.some((step) => step.id === "section-admin"), false);
 });
 
+test("editor targets use stable, unique data-tour selectors and permission names", () => {
+  const selectors = ONBOARDING_EDITOR_TARGETS.map((target) => target.target);
+  assert.equal(new Set(selectors).size, selectors.length);
+  assert.ok(selectors.every((target) => /^\[data-tour="[a-z0-9-]+"\]$/.test(target)));
+
+  const operations = ONBOARDING_EDITOR_TARGETS.find((target) => target.label === "Операции");
+  assert.deepEqual(
+    operations?.permissions.map((permission) => permission.value),
+    ["opt.view", "refueling.view", "movement.view", "rent.view", "transportation.view"],
+  );
+  assert.equal(getOnboardingStepCatalogError({
+    id: "valid",
+    target: '[data-tour="group-operations"]',
+    title: "Операции",
+    description: "Откройте подходящий раздел.",
+    requiredPermissions: ["opt.view"],
+  }), null);
+  assert.match(getOnboardingStepCatalogError({
+    id: "removed",
+    target: '[data-tour="removed-section"]',
+    title: "Удалённый раздел",
+    description: "Старый шаг.",
+  }) ?? "", /недоступна/);
+  assert.match(getOnboardingStepCatalogError({
+    id: "wrong-permission",
+    target: '[data-tour="group-operations"]',
+    title: "Операции",
+    description: "Неверное условие.",
+    requiredPermissions: ["reports.view"],
+  }) ?? "", /не подходят/);
+});
+
+test("each editor target still exists in its owning interface module", () => {
+  const source = [
+    "client/src/components/app-sidebar.tsx",
+    "client/src/components/role-onboarding.tsx",
+    "client/src/App.tsx",
+  ].map((path) => readFileSync(path, "utf8")).join("\n");
+
+  for (const target of ONBOARDING_EDITOR_TARGETS) {
+    const slug = target.target.match(/data-tour="([a-z0-9-]+)"/)?.[1];
+    assert.ok(slug, `Expected a stable target ID for ${target.label}`);
+    assert.ok(
+      source.includes(`data-tour="${slug}"`),
+      `The ${target.label} target (${slug}) must still be registered in the app.`,
+    );
+  }
+});
+
 test("administrator and CEO scenarios follow the same superuser permission rule as the app", () => {
   for (const roleName of ["Админ", "Ген.дир"]) {
     const scenario = buildOnboardingScenario(roleName, []);
@@ -46,6 +99,10 @@ test("administrator and CEO scenarios follow the same superuser permission rule 
     assert.match(
       scenario.steps.find((step) => step.id === "section-admin")?.description ?? "",
       /удаление/,
+    );
+    assert.doesNotMatch(
+      scenario.steps.find((step) => step.id === "section-admin")?.description ?? "",
+      /Виджеты/,
     );
   }
 });

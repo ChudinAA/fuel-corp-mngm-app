@@ -12,6 +12,9 @@ import {
 } from "../onboarding-contract";
 import {
   buildOnboardingScenario,
+  getOnboardingStepCatalogError,
+  ONBOARDING_EDITOR_PERMISSIONS,
+  ONBOARDING_EDITOR_TARGETS,
   ONBOARDING_TOUR_KEY,
 } from "../onboarding-catalog";
 
@@ -38,9 +41,11 @@ async function loadScenario(userId: string) {
         title: customScenario.title,
         intro: customScenario.intro,
         steps: customScenario.steps.filter((step) =>
-          step.requiredPermissions?.length
-            ? step.requiredPermissions.some((permission) => permissions.includes(permission))
-            : !step.requiredPermission || permissions.includes(step.requiredPermission),
+          role?.name === "Админ"
+            || role?.name === "Ген.дир"
+            || (step.requiredPermissions?.length
+              ? step.requiredPermissions.some((permission) => permissions.includes(permission))
+              : !step.requiredPermission || permissions.includes(step.requiredPermission)),
         ),
       }
     : generated;
@@ -208,12 +213,24 @@ export function registerOnboardingRoutes(app: Express): void {
             title: custom?.title ?? fallback.title,
             intro: custom?.intro ?? fallback.intro,
             steps: custom?.steps ?? fallback.steps,
+            rolePermissions: role.permissions ?? [],
             isCustomized: Boolean(custom),
           };
         }));
       } catch {
         res.status(500).json({ message: "Не удалось загрузить сценарии обучения" });
       }
+    },
+  );
+
+  app.get(
+    "/api/admin/onboarding/editor-catalog",
+    requirePermission("admin", "view"),
+    (_req, res) => {
+      res.json({
+        targets: ONBOARDING_EDITOR_TARGETS,
+        permissions: ONBOARDING_EDITOR_PERMISSIONS,
+      });
     },
   );
 
@@ -225,6 +242,12 @@ export function registerOnboardingRoutes(app: Express): void {
       if (!parsed.success) {
         return res.status(400).json({
           message: parsed.error.issues[0]?.message ?? "Некорректный сценарий обучения",
+        });
+      }
+      const invalidStep = parsed.data.steps.find((step) => getOnboardingStepCatalogError(step));
+      if (invalidStep) {
+        return res.status(400).json({
+          message: getOnboardingStepCatalogError(invalidStep) ?? "Некорректная цель обучения",
         });
       }
       try {

@@ -1,25 +1,34 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, BookOpenCheck, Loader2, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
+import { BookOpenCheck, Loader2, Plus, RotateCcw, Save } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
-import { useToast } from "@/hooks/use-toast";
-import { useErrorModal } from "@/hooks/use-error-modal";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
-
-interface ScenarioStep {
-  id: string;
-  target: string;
-  title: string;
-  description: string;
-  requiredPermission?: string;
-  requiredPermissions?: string[];
-}
+import { useErrorModal } from "@/hooks/use-error-modal";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
+import { OnboardingPreview } from "./components/onboarding-preview";
+import { OnboardingStepCard } from "./components/onboarding-step-card";
+import {
+  getStepCatalogError,
+  type OnboardingEditorCatalog,
+  type OnboardingStepDraft,
+} from "./onboarding-editor-model";
 
 interface RoleScenario {
   roleId: string;
@@ -27,12 +36,25 @@ interface RoleScenario {
   version: number;
   title: string;
   intro: string;
-  steps: ScenarioStep[];
+  steps: OnboardingStepDraft[];
+  rolePermissions: string[];
   isCustomized: boolean;
 }
 
-const QUERY_KEY = ["/api/admin/onboarding/scenarios"];
-const TARGET_HINT = '[data-tour="group-operations"]';
+const SCENARIOS_QUERY_KEY = ["/api/admin/onboarding/scenarios"];
+const EDITOR_CATALOG_QUERY_KEY = ["/api/admin/onboarding/editor-catalog"];
+
+async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url, { credentials: "include" });
+  if (!response.ok) throw new Error("Не удалось загрузить данные редактора");
+  return response.json();
+}
+
+function createStepId() {
+  const uniquePart = globalThis.crypto?.randomUUID?.()
+    ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+  return `custom-step-${uniquePart.toLowerCase()}`;
+}
 
 export default function OnboardingAdminPage() {
   const queryClient = useQueryClient();
@@ -41,33 +63,62 @@ export default function OnboardingAdminPage() {
   const [selectedRoleId, setSelectedRoleId] = useState("");
   const [title, setTitle] = useState("");
   const [intro, setIntro] = useState("");
-  const [steps, setSteps] = useState<ScenarioStep[]>([]);
+  const [steps, setSteps] = useState<OnboardingStepDraft[]>([]);
+  const [pendingRoleId, setPendingRoleId] = useState<string | null>(null);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [showAddStep, setShowAddStep] = useState(false);
+  const [newStepTarget, setNewStepTarget] = useState("");
 
   const scenariosQuery = useQuery<RoleScenario[]>({
-    queryKey: QUERY_KEY,
-    queryFn: async () => {
-      const response = await fetch("/api/admin/onboarding/scenarios", { credentials: "include" });
-      if (!response.ok) throw new Error("Не удалось загрузить сценарии");
-      return response.json();
-    },
+    queryKey: SCENARIOS_QUERY_KEY,
+    queryFn: () => getJson("/api/admin/onboarding/scenarios"),
   });
+  const catalogQuery = useQuery<OnboardingEditorCatalog>({
+    queryKey: EDITOR_CATALOG_QUERY_KEY,
+    queryFn: () => getJson("/api/admin/onboarding/editor-catalog"),
+  });
+  const scenarios = scenariosQuery.data ?? [];
+  const catalog = catalogQuery.data;
   const selectedScenario = useMemo(
-    () => scenariosQuery.data?.find((item) => item.roleId === selectedRoleId),
-    [scenariosQuery.data, selectedRoleId],
+    () => scenarios.find((scenario) => scenario.roleId === selectedRoleId),
+    [scenarios, selectedRoleId],
   );
 
   useEffect(() => {
-    if (!selectedRoleId && scenariosQuery.data?.length) {
-      setSelectedRoleId(scenariosQuery.data[0].roleId);
-    }
-  }, [selectedRoleId, scenariosQuery.data]);
+    if (!selectedRoleId && scenarios.length) setSelectedRoleId(scenarios[0].roleId);
+  }, [selectedRoleId, scenarios]);
 
   useEffect(() => {
     if (!selectedScenario) return;
     setTitle(selectedScenario.title);
     setIntro(selectedScenario.intro);
-    setSteps(selectedScenario.steps.map((step) => ({ ...step })));
+    setSteps(selectedScenario.steps.map((step) => ({
+      ...step,
+      requiredPermissions: step.requiredPermissions
+        ? [...step.requiredPermissions]
+        : undefined,
+    })));
   }, [selectedScenario]);
+
+  const isDirty = useMemo(() => {
+    if (!selectedScenario) return false;
+    return JSON.stringify({ title, intro, steps })
+      !== JSON.stringify({
+        title: selectedScenario.title,
+        intro: selectedScenario.intro,
+        steps: selectedScenario.steps,
+      });
+  }, [intro, selectedScenario, steps, title]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const preventAccidentalLeave = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", preventAccidentalLeave);
+    return () => window.removeEventListener("beforeunload", preventAccidentalLeave);
+  }, [isDirty]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -79,8 +130,11 @@ export default function OnboardingAdminPage() {
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEY });
-      toast({ title: "Сценарий сохранён", description: "Для пользователей этой роли обучение запустится с новой версией." });
+      queryClient.invalidateQueries({ queryKey: SCENARIOS_QUERY_KEY });
+      toast({
+        title: "Сценарий сохранён",
+        description: "Для пользователей этой роли обучение запустится с новой версии.",
+      });
     },
     onError: (error: Error) => showError(error.message),
   });
@@ -88,13 +142,57 @@ export default function OnboardingAdminPage() {
   const resetMutation = useMutation({
     mutationFn: async () => apiRequest("DELETE", `/api/admin/onboarding/scenarios/${selectedRoleId}`),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+      setShowResetConfirm(false);
+      queryClient.invalidateQueries({ queryKey: SCENARIOS_QUERY_KEY });
       toast({ title: "Восстановлен стандартный сценарий" });
     },
     onError: (error: Error) => showError(error.message),
   });
 
-  const updateStep = (index: number, update: Partial<ScenarioStep>) => {
+  const isSuperuser = selectedScenario?.roleName === "Админ" || selectedScenario?.roleName === "Ген.дир";
+  const stepErrors = steps.map((step) => getStepCatalogError(step, catalog));
+  const ids = steps.map((step) => step.id);
+  const hasDuplicateIds = new Set(ids).size !== ids.length;
+  const hasInvalidIds = steps.some((step) => !/^[a-z0-9][a-z0-9-]{0,79}$/.test(step.id));
+  const canSave = Boolean(
+    selectedScenario
+    && catalog
+    && title.trim()
+    && intro.trim()
+    && steps.length > 0
+    && steps.length <= 40
+    && !hasDuplicateIds
+    && !hasInvalidIds
+    && stepErrors.every((error) => !error)
+    && isDirty
+    && !saveMutation.isPending,
+  );
+
+  const requestRoleChange = (nextRoleId: string) => {
+    if (nextRoleId === selectedRoleId) return;
+    if (isDirty) {
+      setPendingRoleId(nextRoleId);
+      return;
+    }
+    setSelectedRoleId(nextRoleId);
+  };
+
+  const confirmRoleChange = () => {
+    if (pendingRoleId) setSelectedRoleId(pendingRoleId);
+    setPendingRoleId(null);
+  };
+
+  const discardDraft = () => {
+    if (!selectedScenario) return;
+    setTitle(selectedScenario.title);
+    setIntro(selectedScenario.intro);
+    setSteps(selectedScenario.steps.map((step) => ({
+      ...step,
+      requiredPermissions: step.requiredPermissions ? [...step.requiredPermissions] : undefined,
+    })));
+  };
+
+  const updateStep = (index: number, update: Partial<OnboardingStepDraft>) => {
     setSteps((current) => current.map((step, stepIndex) =>
       stepIndex === index ? { ...step, ...update } : step,
     ));
@@ -102,103 +200,354 @@ export default function OnboardingAdminPage() {
 
   const moveStep = (index: number, offset: -1 | 1) => {
     setSteps((current) => {
-      const target = index + offset;
-      if (target < 0 || target >= current.length) return current;
+      const targetIndex = index + offset;
+      if (targetIndex < 0 || targetIndex >= current.length) return current;
       const next = [...current];
-      [next[index], next[target]] = [next[target], next[index]];
+      [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
       return next;
     });
   };
 
-  const addStep = () => {
-    const id = `custom-step-${Date.now().toString(36)}`;
-    setSteps((current) => [...current, {
-      id,
-      target: TARGET_HINT,
-      title: "Новый шаг",
-      description: "Объясните, что пользователь может сделать в этом месте.",
-    }]);
+  const openAddStep = () => {
+    setNewStepTarget(catalog?.targets[0]?.target ?? "");
+    setShowAddStep(true);
   };
 
-  if (scenariosQuery.isLoading) {
-    return <div className="flex min-h-64 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin" /></div>;
-  }
-  if (scenariosQuery.error) {
-    return <Card><CardContent className="pt-6 text-destructive">Не удалось загрузить сценарии обучения.</CardContent></Card>;
+  const addSelectedStep = () => {
+    const target = catalog?.targets.find((item) => item.target === newStepTarget);
+    if (!target || steps.length >= 40) return;
+    setSteps((current) => [...current, {
+      id: createStepId(),
+      target: target.target,
+      title: target.label,
+      description: target.description,
+      requiredPermissions: target.permissions.map((permission) => permission.value),
+    }]);
+    setShowAddStep(false);
+  };
+
+  if (scenariosQuery.isLoading || catalogQuery.isLoading) {
+    return (
+      <div className="flex min-h-64 items-center justify-center" aria-label="Загрузка редактора обучения">
+        <Loader2 className="h-6 w-6 animate-spin" />
+      </div>
+    );
   }
 
-  return (
-    <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-6">
-      <div>
-        <h1 className="flex items-center gap-2 text-2xl font-semibold"><BookOpenCheck className="h-6 w-6" />Обучение по ролям</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Редактируйте тексты, шаги и доступные точки меню отдельно для каждой роли.</p>
+  if (scenariosQuery.error || catalogQuery.error) {
+    return (
+      <Card className="m-4">
+        <CardContent className="pt-6 text-destructive">
+          Не удалось загрузить редактор обучения. Обновите страницу; если ошибка повторится, проверьте права доступа.
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (!scenarios.length) {
+    return (
+      <div className="mx-auto max-w-3xl p-4 md:p-6">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <BookOpenCheck className="h-5 w-5" />
+              Обучение по ролям
+            </CardTitle>
+            <CardDescription>Пока нет ролей, для которых можно настроить обучение.</CardDescription>
+          </CardHeader>
+        </Card>
+        <ErrorModalComponent />
       </div>
+    );
+  }
+
+  const currentPermissionCount = catalog?.permissions.filter((permission) =>
+    !permission.deprecated
+    && (isSuperuser || selectedScenario?.rolePermissions.includes(permission.value)),
+  ).length ?? 0;
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-5 p-4 md:p-6">
+      <header>
+        <h1 className="flex items-center gap-2 text-2xl font-semibold">
+          <BookOpenCheck className="h-6 w-6" />
+          Обучение по ролям
+        </h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Соберите понятный маршрут по разделам приложения. В каждом шаге выбирайте цель из каталога, а не вводите CSS-селектор.
+        </p>
+      </header>
+
+      <Card className="border-primary/20 bg-primary/[0.025]">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Как настроить сценарий</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-3 text-sm md:grid-cols-3">
+          <div className="rounded-md border bg-background p-3">
+            <span className="font-medium">1. Выберите роль</span>
+            <p className="mt-1 text-muted-foreground">У каждого сценария свои шаги и доступные разделы.</p>
+          </div>
+          <div className="rounded-md border bg-background p-3">
+            <span className="font-medium">2. Добавьте цели</span>
+            <p className="mt-1 text-muted-foreground">Выберите страницу или действие, затем задайте текст и порядок шагов.</p>
+          </div>
+          <div className="rounded-md border bg-background p-3">
+            <span className="font-medium">3. Проверьте предпросмотр</span>
+            <p className="mt-1 text-muted-foreground">Он показывает только шаги, доступные выбранной роли по текущим правам.</p>
+          </div>
+          <p className="text-xs text-muted-foreground md:col-span-3">
+            Для разделов с ограниченным доступом выберите права-фильтры. Шаг покажется, если у пользователя есть хотя бы одно отмеченное право.
+            Сохранение создаёт новую версию сценария; изменение прав роли также обновляет ключ прогресса и доступные шаги.
+          </p>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>Сценарий роли</CardTitle>
-          <CardDescription>Изменение прав автоматически меняет ключ прогресса: пользователь увидит обучение заново, а недоступные шаги будут скрыты.</CardDescription>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <CardTitle>Сценарий роли</CardTitle>
+              <CardDescription className="mt-1">
+                Выберите роль, отредактируйте последовательность шагов и проверьте её справа.
+              </CardDescription>
+            </div>
+            {selectedScenario && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant={selectedScenario.isCustomized ? "default" : "secondary"}>
+                  {selectedScenario.isCustomized
+                    ? `Настроен · версия ${selectedScenario.version}`
+                    : "Стандартный сценарий"}
+                </Badge>
+                <Badge variant="outline">{currentPermissionCount} доступов у роли</Badge>
+              </div>
+            )}
+          </div>
         </CardHeader>
         <CardContent className="space-y-5">
           <div className="flex flex-wrap items-end gap-3">
             <div className="min-w-64 flex-1 space-y-2">
-              <Label>Роль</Label>
-              <Select value={selectedRoleId} onValueChange={setSelectedRoleId}>
-                <SelectTrigger><SelectValue placeholder="Выберите роль" /></SelectTrigger>
+              <Label htmlFor="onboarding-role">Для какой роли настраиваем</Label>
+              <Select
+                value={selectedRoleId}
+                onValueChange={requestRoleChange}
+                disabled={saveMutation.isPending}
+              >
+                <SelectTrigger id="onboarding-role" data-testid="onboarding-role-select">
+                  <SelectValue placeholder="Выберите роль" />
+                </SelectTrigger>
                 <SelectContent>
-                  {scenariosQuery.data?.map((scenario) => (
-                    <SelectItem key={scenario.roleId} value={scenario.roleId}>{scenario.roleName}</SelectItem>
+                  {scenarios.map((scenario) => (
+                    <SelectItem key={scenario.roleId} value={scenario.roleId}>
+                      {scenario.roleName}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
-            {selectedScenario && (
-              <Badge variant={selectedScenario.isCustomized ? "default" : "secondary"}>
-                {selectedScenario.isCustomized ? `Настроен · версия ${selectedScenario.version}` : "Стандартный сценарий"}
-              </Badge>
-            )}
-            <Button variant="outline" disabled={!selectedScenario?.isCustomized || resetMutation.isPending} onClick={() => resetMutation.mutate()}>
-              <RotateCcw className="mr-2 h-4 w-4" />Сбросить
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!selectedScenario?.isCustomized || resetMutation.isPending}
+              onClick={() => setShowResetConfirm(true)}
+            >
+              <RotateCcw className="mr-2 h-4 w-4" />
+              Вернуть стандартный сценарий
             </Button>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2"><Label htmlFor="scenario-title">Название</Label><Input id="scenario-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} /></div>
-            <div className="space-y-2"><Label htmlFor="scenario-intro">Вступление</Label><Textarea id="scenario-intro" value={intro} onChange={(event) => setIntro(event.target.value)} maxLength={1000} rows={2} /></div>
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div><h2 className="font-medium">Шаги</h2><p className="text-xs text-muted-foreground">Цель задаётся стабильным селектором data-tour; например {TARGET_HINT}.</p></div>
-              <Button type="button" variant="outline" onClick={addStep} disabled={steps.length >= 40}><Plus className="mr-2 h-4 w-4" />Добавить шаг</Button>
+          {isDirty && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+              <span>Есть несохранённые изменения. Они не появятся у пользователей, пока вы не сохраните сценарий.</span>
+              <Button type="button" variant="ghost" size="sm" onClick={discardDraft}>
+                Отменить изменения
+              </Button>
             </div>
-            {steps.map((step, index) => (
-              <Card key={step.id}>
-                <CardContent className="grid gap-3 p-4 md:grid-cols-2">
-                  <div className="space-y-2"><Label>Короткий ID</Label><Input value={step.id} onChange={(event) => updateStep(index, { id: event.target.value })} /></div>
-                  <div className="space-y-2"><Label>Цель в интерфейсе</Label><Input value={step.target} onChange={(event) => updateStep(index, { target: event.target.value })} placeholder={TARGET_HINT} /></div>
-                  <div className="space-y-2"><Label>Заголовок</Label><Input value={step.title} onChange={(event) => updateStep(index, { title: event.target.value })} maxLength={120} /></div>
-                  <div className="space-y-2"><Label>Права для показа (любое из списка)</Label><Input value={(step.requiredPermissions ?? (step.requiredPermission ? [step.requiredPermission] : [])).join(", ")} onChange={(event) => updateStep(index, { requiredPermission: undefined, requiredPermissions: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) })} placeholder="reports.view, opt.view" /></div>
-                  <div className="space-y-2 md:col-span-2"><Label>Пояснение</Label><Textarea value={step.description} onChange={(event) => updateStep(index, { description: event.target.value })} maxLength={1000} rows={2} /></div>
-                  <div className="flex justify-end gap-1 md:col-span-2">
-                    <Button type="button" variant="ghost" size="icon" aria-label="Переместить шаг выше" disabled={index === 0} onClick={() => moveStep(index, -1)}><ArrowUp className="h-4 w-4" /></Button>
-                    <Button type="button" variant="ghost" size="icon" aria-label="Переместить шаг ниже" disabled={index === steps.length - 1} onClick={() => moveStep(index, 1)}><ArrowDown className="h-4 w-4" /></Button>
-                    <Button type="button" variant="ghost" size="sm" aria-label={`Удалить шаг ${step.title}`} onClick={() => setSteps((current) => current.filter((_, stepIndex) => stepIndex !== index))}><Trash2 className="mr-2 h-4 w-4" />Удалить шаг</Button>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-            {!steps.length && <p className="rounded border border-dashed p-5 text-center text-sm text-muted-foreground">Добавьте хотя бы один шаг.</p>}
-          </div>
+          )}
 
-          <div className="flex justify-end border-t pt-4">
-            <Button onClick={() => saveMutation.mutate()} disabled={!selectedRoleId || !title.trim() || !intro.trim() || !steps.length || saveMutation.isPending}>
-              {saveMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+          {selectedScenario && (
+            <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(320px,0.75fr)]">
+              <div className="min-w-0 space-y-5">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="scenario-title">Название обучения</Label>
+                    <Input
+                      id="scenario-title"
+                      value={title}
+                      onChange={(event) => setTitle(event.target.value)}
+                      maxLength={120}
+                    />
+                  </div>
+                  <div className="space-y-2 md:col-span-2">
+                    <Label htmlFor="scenario-intro">Вступление перед первым шагом</Label>
+                    <Textarea
+                      id="scenario-intro"
+                      value={intro}
+                      onChange={(event) => setIntro(event.target.value)}
+                      maxLength={1000}
+                      rows={2}
+                    />
+                  </div>
+                </div>
+
+                <section className="space-y-3" aria-labelledby="onboarding-steps-heading">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 id="onboarding-steps-heading" className="font-semibold">Шаги обучения</h2>
+                      <p className="text-sm text-muted-foreground">
+                        Перемещайте шаги стрелками. Все цели выбираются из списка поддерживаемых разделов.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={openAddStep}
+                      disabled={steps.length >= 40 || !catalog?.targets.length}
+                    >
+                      <Plus className="mr-2 h-4 w-4" />
+                      Добавить шаг
+                    </Button>
+                  </div>
+
+                  {steps.length ? (
+                    <div className="space-y-3">
+                      {steps.map((step, index) => (
+                        <OnboardingStepCard
+                          key={step.id}
+                          step={step}
+                          index={index}
+                          count={steps.length}
+                          catalog={catalog}
+                          rolePermissions={selectedScenario.rolePermissions}
+                          isSuperuser={isSuperuser}
+                          onChange={(update) => updateStep(index, update)}
+                          onMove={(offset) => moveStep(index, offset)}
+                          onRemove={() => setSteps((current) => current.filter((_, stepIndex) => stepIndex !== index))}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed p-8 text-center">
+                      <p className="font-medium">В сценарии пока нет шагов</p>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        Добавьте первую цель, чтобы пользователи этой роли увидели маршрут обучения.
+                      </p>
+                      <Button type="button" variant="outline" className="mt-4" onClick={openAddStep}>
+                        <Plus className="mr-2 h-4 w-4" />
+                        Добавить первый шаг
+                      </Button>
+                    </div>
+                  )}
+                  {steps.length >= 40 && (
+                    <p className="text-xs text-muted-foreground">Достигнут лимит: не более 40 шагов в одном сценарии.</p>
+                  )}
+                  {hasDuplicateIds && (
+                    <p role="alert" className="text-sm text-destructive">В сценарии повторяются идентификаторы шагов. Удалите повторяющийся шаг.</p>
+                  )}
+                  {hasInvalidIds && (
+                    <p role="alert" className="text-sm text-destructive">Один из идентификаторов сохранённого шага повреждён. Пересоздайте этот шаг.</p>
+                  )}
+                </section>
+              </div>
+
+              <OnboardingPreview
+                roleName={selectedScenario.roleName}
+                rolePermissions={selectedScenario.rolePermissions}
+                title={title}
+                intro={intro}
+                steps={steps}
+                catalog={catalog}
+              />
+            </div>
+          )}
+
+          <footer className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+            <p className="max-w-2xl text-xs text-muted-foreground">
+              Изменение сценария или прав роли запускает обучение по новой версии. Прогресс прежних версий сохраняется.
+            </p>
+            <Button
+              type="button"
+              onClick={() => saveMutation.mutate()}
+              disabled={!canSave}
+              data-testid="button-save-onboarding"
+            >
+              {saveMutation.isPending
+                ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                : <Save className="mr-2 h-4 w-4" />}
               Сохранить сценарий
             </Button>
-          </div>
+          </footer>
         </CardContent>
       </Card>
+
+      <Dialog open={showAddStep} onOpenChange={setShowAddStep}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Добавить шаг</DialogTitle>
+            <DialogDescription>
+              Выберите место в приложении. Текст и права можно будет настроить после добавления.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="new-onboarding-target">Цель шага</Label>
+            <Select value={newStepTarget} onValueChange={setNewStepTarget}>
+              <SelectTrigger id="new-onboarding-target" data-testid="select-new-onboarding-target">
+                <SelectValue placeholder="Выберите цель" />
+              </SelectTrigger>
+              <SelectContent>
+                {catalog?.targets.map((target) => (
+                  <SelectItem key={target.target} value={target.target}>
+                    {target.section} · {target.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setShowAddStep(false)}>Отмена</Button>
+            <Button
+              type="button"
+              onClick={addSelectedStep}
+              disabled={!newStepTarget}
+              data-testid="button-confirm-add-onboarding-step"
+            >
+              Добавить шаг
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={pendingRoleId !== null} onOpenChange={(open) => { if (!open) setPendingRoleId(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Отбросить несохранённые изменения?</AlertDialogTitle>
+            <AlertDialogDescription>
+              При переходе к другой роли текущий черновик будет потерян. Сохраните его или подтвердите переход.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Остаться здесь</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmRoleChange}>Перейти без сохранения</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={showResetConfirm} onOpenChange={setShowResetConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Вернуть стандартный сценарий?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Настроенный сценарий этой роли будет удалён, а вместо него появится встроенный вариант. Прогресс пользователей останется в базе, но они начнут проходить новую версию.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Отмена</AlertDialogCancel>
+            <AlertDialogAction onClick={() => resetMutation.mutate()} disabled={resetMutation.isPending}>
+              Вернуть стандартный вариант
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <ErrorModalComponent />
     </div>
   );
