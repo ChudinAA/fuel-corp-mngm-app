@@ -60,7 +60,6 @@ import {
   FileCheck,
   Briefcase,
   Table2,
-  Fullscreen,
   ChartSpline,
   Calendar1,
   ChartCandlestick,
@@ -302,12 +301,6 @@ const getAdminMenuItems = (hasPermission: (p: string) => boolean) =>
       url: "/admin/onboarding",
       icon: BookOpenCheck,
       permission: "admin.view",
-    },
-    {
-      title: "Виджеты",
-      url: "/admin/widgets",
-      icon: Fullscreen,
-      permission: "widgets.view",
     },
     {
       title: "Настройки",

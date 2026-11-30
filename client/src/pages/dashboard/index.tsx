@@ -1,105 +1,106 @@
-import { useState, Suspense, useEffect, useCallback } from "react";
-import type { ComponentType } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import GridLayout, { Layout, LayoutItem } from "react-grid-layout";
-import "react-grid-layout/css/styles.css";
-import "react-resizable/css/styles.css";
-import "./index.css";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  rectSortingStrategy,
+  sortableKeyboardCoordinates,
+} from "@dnd-kit/sortable";
+import { Loader2, Plus, RotateCcw, Save, Settings2, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Badge } from "@/components/ui/badge";
-import { Plus, Loader2, X, Save, GripVertical, RotateCcw } from "lucide-react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { getWidgetComponent } from "./components/widget-registry";
-import { WidgetSelector } from "./components/widget-selector";
-import { TemplateManager } from "./components/template-manager";
-import { DashboardConfiguration, WidgetDefinition, DashboardWidget } from "./types";
-import { useToast } from "@/hooks/use-toast";
-import { useErrorModal } from "@/hooks/use-error-modal";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-
-const DashboardGridLayout = GridLayout as ComponentType<any>;
+import { useErrorModal } from "@/hooks/use-error-modal";
+import { useToast } from "@/hooks/use-toast";
+import { SortableDashboardWidget } from "./components/sortable-dashboard-widget";
+import { TemplateManager } from "./components/template-manager";
+import { WidgetSelector } from "./components/widget-selector";
+import {
+  buildDashboardConfiguration,
+  orderDashboardWidgets,
+  resizeDashboardWidget,
+  type DashboardWidgetSize,
+} from "./dashboard-layout";
+import "./index.css";
+import type { DashboardConfiguration, DashboardLayout, DashboardWidget, WidgetDefinition } from "./types";
 
 export default function CustomizableDashboard() {
-  const [layout, setLayout] = useState<LayoutItem[]>([]);
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [showWidgetSelector, setShowWidgetSelector] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const [hoveredWidgetId, setHoveredWidgetId] = useState<string | null>(null);
   const [showCreateTemplateDialog, setShowCreateTemplateDialog] = useState(false);
   const [showResetDialog, setShowResetDialog] = useState(false);
   const [newTemplateName, setNewTemplateName] = useState("");
   const [newTemplateDescription, setNewTemplateDescription] = useState("");
   const [activeTab, setActiveTab] = useState("main");
-  const [gridWidth, setGridWidth] = useState(1200);
   const { toast } = useToast();
   const { showError, ErrorModalComponent } = useErrorModal();
   const queryClient = useQueryClient();
 
-  const { data: config, isLoading: isLoadingConfig } = useQuery<DashboardConfiguration>({
+  const {
+    data: config,
+    isLoading: isLoadingConfig,
+    isError: isConfigError,
+    refetch: refetchConfig,
+  } = useQuery<DashboardConfiguration | null>({
     queryKey: ["/api/dashboard/configuration"],
     retry: 1,
   });
 
-  // Update grid width on mount and resize
-  useEffect(() => {
-    const updateWidth = () => {
-      const container = document.querySelector('.dashboard-container');
-      if (container) {
-        setGridWidth(container.clientWidth);
-      }
-    };
-
-    updateWidth();
-    window.addEventListener('resize', updateWidth);
-    return () => window.removeEventListener('resize', updateWidth);
-  }, []);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   const saveMutation = useMutation({
-    mutationFn: async (data: { layout: LayoutItem[]; widgets: DashboardWidget[]; silent?: boolean }) => {
-      // Clean layout data before sending
-      const cleanLayout = data.layout.map(({ i, x, y, w, h, minW, minH }) => ({
-        i, x, y, w, h, minW, minH
-      }));
-
+    mutationFn: async (data: { layout: DashboardLayout[]; widgets: DashboardWidget[] }) => {
       const response = await fetch("/api/dashboard/configuration", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ layout: cleanLayout, widgets: data.widgets }),
+        body: JSON.stringify(data),
         credentials: "include",
       });
-      if (!response.ok) throw new Error("Failed to save configuration");
-      return { ...await response.json(), silent: data.silent };
+      if (!response.ok) throw new Error("Не удалось сохранить конфигурацию дашборда.");
+      return await response.json() as DashboardConfiguration;
     },
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/dashboard/configuration"] });
-      if (!data.silent) {
-        toast({
-          title: "Сохранено",
-          description: "Конфигурация дашборда успешно обновлена",
-        });
-      }
+    onSuccess: (savedConfiguration) => {
+      queryClient.setQueryData(["/api/dashboard/configuration"], savedConfiguration);
+      setWidgets(orderDashboardWidgets(savedConfiguration));
+      setIsEditing(false);
       setHasUnsavedChanges(false);
+      toast({
+        title: "Дашборд сохранён",
+        description: "Изменения применены к вашему личному дашборду.",
+      });
     },
-    onError: () => {
-      showError("Не удалось сохранить конфигурацию");
-    },
+    onError: () => showError("Не удалось сохранить конфигурацию дашборда."),
   });
 
   const createTemplateMutation = useMutation({
-    mutationFn: async (data: { name: string; description: string }) => {
-      const res = await fetch("/api/dashboard/templates", {
+    mutationFn: async (data: {
+      name: string;
+      description: string;
+      layout: DashboardLayout[];
+      widgets: DashboardWidget[];
+    }) => {
+      const response = await fetch("/api/dashboard/templates", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -107,26 +108,21 @@ export default function CustomizableDashboard() {
           name: data.name,
           description: data.description,
           category: "user",
-          layout,
-          widgets,
+          layout: data.layout,
+          widgets: data.widgets,
         }),
       });
-      if (!res.ok) throw new Error("Failed to create template");
-      return res.json();
+      if (!response.ok) throw new Error("Не удалось создать шаблон.");
+      return response.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/templates"] });
       setShowCreateTemplateDialog(false);
       setNewTemplateName("");
       setNewTemplateDescription("");
-      toast({ 
-        title: "Шаблон создан", 
-        description: "Текущая конфигурация сохранена как шаблон" 
-      });
+      toast({ title: "Шаблон создан", description: "Текущий дашборд сохранён как шаблон." });
     },
-    onError: () => {
-      showError("Не удалось создать шаблон");
-    },
+    onError: () => showError("Не удалось создать шаблон."),
   });
 
   const resetDashboardMutation = useMutation({
@@ -135,303 +131,249 @@ export default function CustomizableDashboard() {
         method: "POST",
         credentials: "include",
       });
-      if (!response.ok) throw new Error("Failed to restore role dashboard");
-      return response.json();
+      if (!response.ok) throw new Error("Не удалось восстановить шаблон роли.");
+      return await response.json() as DashboardConfiguration;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/dashboard/configuration"] });
+    onSuccess: (roleConfiguration) => {
+      queryClient.setQueryData(["/api/dashboard/configuration"], roleConfiguration);
+      setWidgets(orderDashboardWidgets(roleConfiguration));
       setShowResetDialog(false);
       setActiveTab("main");
+      setIsEditing(false);
+      setHasUnsavedChanges(false);
       toast({
         title: "Шаблон роли восстановлен",
-        description: "Настройки виджетов заменены стандартным набором для вашей роли.",
+        description: "Личный дашборд заменён шаблоном роли по вашему подтверждению.",
       });
     },
-    onError: () => showError("Не удалось восстановить шаблон роли"),
+    onError: () => showError("Не удалось восстановить шаблон роли."),
   });
 
   useEffect(() => {
-    if (config) {
-      // Clean layout data when loading
-      const cleanLayout = (config.layout || []).map((item: any) => ({
-        i: item.i,
-        x: item.x,
-        y: item.y,
-        w: item.w,
-        h: item.h,
-        minW: item.minW || 2,
-        minH: item.minH || 2
-      }));
-      setLayout(cleanLayout as LayoutItem[]);
-      setWidgets(config.widgets || []);
-      setHasUnsavedChanges(false);
-    }
-  }, [config]);
+    if (isLoadingConfig || isEditing) return;
+    setWidgets(orderDashboardWidgets(config));
+    setHasUnsavedChanges(false);
+  }, [config, isEditing, isLoadingConfig]);
 
-  useEffect(() => {
-    if (!hasUnsavedChanges) return;
-
-    const timer = setTimeout(() => {
-      handleSave(true);
-    }, 2000);
-
-    return () => clearTimeout(timer);
-  }, [layout, widgets, hasUnsavedChanges]);
-
-  const handleLayoutChange = useCallback((newLayout: LayoutItem[]) => {
-    if (!newLayout || newLayout.length === 0) return;
-    
-    const cleanLayout = newLayout.map(item => ({
-      i: item.i,
-      x: item.x,
-      y: item.y,
-      w: item.w,
-      h: item.h,
-      minW: item.minW || 2,
-      minH: item.minH || 2
-    }));
-    
-    // Only update and mark as unsaved if there's an actual change in coordinates or dimensions
-    setLayout(prev => {
-      const isDifferent = JSON.stringify(cleanLayout) !== JSON.stringify(prev);
-      if (isDifferent) {
-        setHasUnsavedChanges(true);
-        return cleanLayout;
-      }
-      return prev;
-    });
-  }, []);
-
-  const handleSave = (silent: boolean = false) => {
-    const updatedWidgets = layout.map(item => {
-      const existingWidget = widgets.find(w => w.id === item.i);
-      return {
-        id: item.i,
-        widgetKey: existingWidget?.widgetKey || item.i,
-        x: item.x,
-        y: item.y,
-        w: item.w,
-        h: item.h,
-        config: existingWidget?.config,
-      };
-    });
-
-    saveMutation.mutate({
-      layout,
-      widgets: updatedWidgets,
-      silent,
-    });
+  const startEditing = () => {
+    setWidgets(orderDashboardWidgets(config));
+    setHasUnsavedChanges(false);
+    setActiveTab("main");
+    setIsEditing(true);
   };
 
-  const handleRemoveWidget = (widgetId: string) => {
-    setLayout(prev => prev.filter(item => item.i !== widgetId));
-    setWidgets(prev => prev.filter(w => w.id !== widgetId));
+  const startEditingAndAdd = () => {
+    startEditing();
+    setShowWidgetSelector(true);
+  };
+
+  const cancelEditing = () => {
+    setWidgets(orderDashboardWidgets(config));
+    setHasUnsavedChanges(false);
+    setIsEditing(false);
+    setShowWidgetSelector(false);
+  };
+
+  const saveDashboard = () => {
+    saveMutation.mutate(buildDashboardConfiguration(widgets));
+  };
+
+  const removeWidget = (widgetId: string) => {
+    setWidgets((current) => current.filter((widget) => widget.id !== widgetId));
     setHasUnsavedChanges(true);
   };
 
-  const handleAddWidget = (widgetDef: WidgetDefinition) => {
-    const newWidgetId = `${widgetDef.widgetKey}-${Date.now()}`;
-
-    // Find a free spot in the grid using improved collision detection
-    let targetX = 0;
-    let targetY = 0;
-
-    // Check if a position overlaps with any existing widget
-    const isPositionFree = (x: number, y: number, w: number, h: number): boolean => {
-      return !layout.some(item => {
-        const horizontalOverlap = x < item.x + item.w && x + w > item.x;
-        const verticalOverlap = y < item.y + item.h && y + h > item.y;
-        return horizontalOverlap && verticalOverlap;
-      });
+  const addWidget = (widgetDefinition: WidgetDefinition) => {
+    const widget: DashboardWidget = {
+      id: `${widgetDefinition.widgetKey}-${crypto.randomUUID()}`,
+      widgetKey: widgetDefinition.widgetKey,
+      x: 0,
+      y: widgets.reduce((max, item) => Math.max(max, item.y + item.h), 0),
+      w: widgetDefinition.defaultWidth,
+      h: widgetDefinition.defaultHeight,
     };
-
-    // Try to find empty space row by row
-    let found = false;
-    for (let y = 0; y < 50 && !found; y++) {
-      for (let x = 0; x <= 12 - widgetDef.defaultWidth && !found; x++) {
-        if (isPositionFree(x, y, widgetDef.defaultWidth, widgetDef.defaultHeight)) {
-          targetX = x;
-          targetY = y;
-          found = true;
-        }
-      }
-    }
-
-    // If no free spot found, add to bottom
-    if (!found) {
-      targetX = 0;
-      targetY = layout.reduce((max, item) => Math.max(max, item.y + item.h), 0);
-    }
-
-    const newWidget: DashboardWidget = {
-      id: newWidgetId,
-      widgetKey: widgetDef.widgetKey,
-      x: targetX,
-      y: targetY,
-      w: widgetDef.defaultWidth,
-      h: widgetDef.defaultHeight,
-    };
-
-    const newLayoutItem: LayoutItem = {
-      i: newWidgetId,
-      x: targetX,
-      y: targetY,
-      w: widgetDef.defaultWidth,
-      h: widgetDef.defaultHeight,
-      minW: widgetDef.minWidth,
-      minH: widgetDef.minHeight,
-    };
-
-    setWidgets(prev => [...prev, newWidget]);
-    setLayout(prev => [...prev, newLayoutItem]);
+    setWidgets((current) => [...current, widget]);
     setShowWidgetSelector(false);
     setHasUnsavedChanges(true);
-
-    toast({
-      title: "Виджет добавлен",
-      description: `${widgetDef.name} добавлен на дашборд`,
-    });
+    toast({ title: "Блок добавлен", description: `${widgetDefinition.name} добавлен в конец дашборда.` });
   };
 
-  const handleCreateTemplate = () => {
+  const moveWidget = (widgetId: string, direction: -1 | 1) => {
+    const fromIndex = widgets.findIndex((widget) => widget.id === widgetId);
+    const toIndex = fromIndex + direction;
+    if (fromIndex < 0 || toIndex < 0 || toIndex >= widgets.length) return;
+    setWidgets((current) => arrayMove(current, fromIndex, toIndex));
+    setHasUnsavedChanges(true);
+  };
+
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    const fromIndex = widgets.findIndex((widget) => widget.id === String(active.id));
+    const toIndex = widgets.findIndex((widget) => widget.id === String(over.id));
+    if (fromIndex < 0 || toIndex < 0) return;
+    setWidgets((current) => arrayMove(current, fromIndex, toIndex));
+    setHasUnsavedChanges(true);
+  };
+
+  const resizeWidget = (widgetId: string, size: DashboardWidgetSize) => {
+    setWidgets((current) => current.map((widget) =>
+      widget.id === widgetId ? resizeDashboardWidget(widget, size) : widget,
+    ));
+    setHasUnsavedChanges(true);
+  };
+
+  const updateWidgetConfig = (widgetId: string, nextConfig: Record<string, unknown>) => {
+    setWidgets((current) => current.map((widget) =>
+      widget.id === widgetId ? { ...widget, config: nextConfig } : widget,
+    ));
+    setHasUnsavedChanges(true);
+  };
+
+  const createTemplate = () => {
     if (!newTemplateName.trim()) {
-      showError("Введите название шаблона");
+      showError("Введите название шаблона.");
       return;
     }
     createTemplateMutation.mutate({
-      name: newTemplateName,
+      name: newTemplateName.trim(),
       description: newTemplateDescription,
+      ...buildDashboardConfiguration(orderDashboardWidgets(config)),
     });
   };
 
   if (isLoadingConfig) {
     return (
-      <div className="flex items-center justify-center min-h-[400px]">
+      <div className="flex min-h-[400px] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <span className="ml-2 text-sm text-muted-foreground">Загрузка дашборда...</span>
+        <span className="ml-2 text-sm text-muted-foreground">Загрузка дашборда…</span>
       </div>
+    );
+  }
+
+  if (isConfigError) {
+    return (
+      <Card className="p-8 text-center">
+        <p className="mb-4 text-sm text-destructive">Не удалось загрузить ваш дашборд.</p>
+        <Button type="button" variant="outline" onClick={() => void refetchConfig()}>Повторить</Button>
+      </Card>
     );
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-3xl font-bold">Дашборд</h1>
-          <p className="text-muted-foreground">Настройте дашборд под свои нужды</p>
+          <h1 className="text-3xl font-bold">{isEditing ? "Настройка дашборда" : "Дашборд"}</h1>
+          <p className="text-muted-foreground">
+            {isEditing
+              ? "Добавляйте блоки, меняйте их размер и порядок, затем сохраните изменения."
+              : "Ваши показатели и разделы, выбранные для быстрого доступа."}
+          </p>
         </div>
-        {activeTab === "main" && (
-          <div className="flex gap-2">
-            <Button onClick={() => setShowResetDialog(true)} variant="outline" size="sm">
-              <RotateCcw className="h-4 w-4 mr-2" />
+        {activeTab === "main" && !isEditing && (
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => setShowResetDialog(true)}>
+              <RotateCcw className="mr-2 h-4 w-4" />
               Шаблон роли
             </Button>
-            <Button onClick={() => setShowCreateTemplateDialog(true)} variant="outline" size="sm">
-              <Save className="h-4 w-4 mr-2" />
-              Создать шаблон из текущего
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!widgets.length}
+              onClick={() => setShowCreateTemplateDialog(true)}
+            >
+              <Save className="mr-2 h-4 w-4" />
+              Сохранить как шаблон
             </Button>
-            <Button onClick={() => setShowWidgetSelector(true)} size="sm">
-              <Plus className="h-4 w-4 mr-2" />
-              Добавить виджет
+            <Button type="button" onClick={startEditing}>
+              <Settings2 className="mr-2 h-4 w-4" />
+              Настроить
+            </Button>
+          </div>
+        )}
+        {activeTab === "main" && isEditing && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={hasUnsavedChanges ? "secondary" : "outline"}>
+              {hasUnsavedChanges ? "Есть несохранённые изменения" : "Изменений пока нет"}
+            </Badge>
+            <Button type="button" variant="outline" onClick={() => setShowWidgetSelector(true)}>
+              <Plus className="mr-2 h-4 w-4" />
+              Добавить блок
+            </Button>
+            <Button type="button" variant="outline" onClick={cancelEditing} disabled={saveMutation.isPending}>
+              <X className="mr-2 h-4 w-4" />
+              Отменить
+            </Button>
+            <Button type="button" onClick={saveDashboard} disabled={!hasUnsavedChanges || saveMutation.isPending}>
+              {saveMutation.isPending
+                ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                : <Save className="mr-2 h-4 w-4" />}
+              Сохранить
             </Button>
           </div>
         )}
       </div>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+      <Tabs
+        value={activeTab}
+        onValueChange={setActiveTab}
+        className="w-full"
+      >
         <TabsList>
-          <TabsTrigger value="main">Главная</TabsTrigger>
-          <TabsTrigger value="templates">Шаблоны</TabsTrigger>
+          <TabsTrigger value="main">Мой дашборд</TabsTrigger>
+          <TabsTrigger value="templates" disabled={isEditing}>Шаблоны</TabsTrigger>
         </TabsList>
 
         <TabsContent value="main" className="mt-6">
-          <div className="dashboard-container w-full min-h-[500px]">
+          <div className="dashboard-container min-h-[300px]">
             {widgets.length > 0 ? (
-                <DashboardGridLayout
-                  className="layout"
-                  layout={layout}
-                  onLayoutChange={(l: Layout) => handleLayoutChange([...l])}
-                  onDragStop={(l: Layout) => handleLayoutChange([...l])}
-                  onResizeStop={(l: Layout) => handleLayoutChange([...l])}
-                  cols={12}
-                  rowHeight={100}
-                  width={gridWidth}
-                  isDraggable={true}
-                  isResizable={true}
-                  draggableHandle=".drag-handle"
-                  compactType="vertical"
-                  preventCollision={false}
-                  margin={[16, 16]}
-                  containerPadding={[0, 0]}
-                  useCSSTransforms={false}
-                  measureBeforeMount={false}
-                >
-                {widgets.map(widget => {
-                  const WidgetComponent = getWidgetComponent(widget.widgetKey);
-                  if (!WidgetComponent) return null;
-
-                  return (
-                    <div
-                      key={widget.id}
-                      className="dashboard-grid-item group relative"
-                      onMouseEnter={() => setHoveredWidgetId(widget.id)}
-                      onMouseLeave={() => setHoveredWidgetId(null)}
-                    >
-                      <div className="absolute top-2 right-2 z-[60] flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-auto">
-                        <button
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            handleRemoveWidget(widget.id);
-                          }}
-                          className="p-1 bg-destructive text-destructive-foreground rounded-full hover:bg-destructive/90 transition-colors"
-                          title="Удалить виджет"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                      <Suspense
-                        fallback={
-                          <Card className="h-full flex items-center justify-center">
-                            <Skeleton className="h-24 w-24" />
-                          </Card>
-                        }
-                      >
-                        <WidgetComponent
-                          widgetKey={widget.widgetKey}
-                          config={widget.config}
-                          onConfigChange={(nextConfig) => {
-                            setWidgets((current) => current.map((item) =>
-                              item.id === widget.id ? { ...item, config: nextConfig } : item,
-                            ));
-                            setHasUnsavedChanges(true);
-                          }}
-                          isEditMode={false}
-                        />
-                      </Suspense>
-                    </div>
-                  );
-                })}
-                </DashboardGridLayout>
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={handleDragEnd}
+              >
+                <SortableContext items={widgets.map((widget) => widget.id)} strategy={rectSortingStrategy}>
+                  <div className="dashboard-widget-grid">
+                    {widgets.map((widget, index) => (
+                      <SortableDashboardWidget
+                        key={widget.id}
+                        widget={widget}
+                        index={index}
+                        total={widgets.length}
+                        isEditing={isEditing}
+                        onRemove={removeWidget}
+                        onMove={moveWidget}
+                        onResize={resizeWidget}
+                        onConfigChange={updateWidgetConfig}
+                      />
+                    ))}
+                  </div>
+                </SortableContext>
+              </DndContext>
             ) : (
-              <Card className="p-12 text-center">
-                <p className="text-muted-foreground mb-4">
-                  У вас пока нет виджетов на дашборде
+              <Card className="p-8 text-center md:p-12">
+                <p className="mb-2 text-lg font-medium">
+                  {isEditing ? "Добавьте первый блок" : "На дашборде пока нет блоков"}
                 </p>
-                <Button onClick={() => setShowWidgetSelector(true)}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  Добавить первый виджет
+                <p className="mx-auto mb-4 max-w-xl text-sm text-muted-foreground">
+                  Доступные блоки зависят от ваших прав. Выберите показатели и разделы для быстрого доступа, а позже их можно будет изменить.
+                </p>
+                <Button type="button" onClick={isEditing ? () => setShowWidgetSelector(true) : startEditingAndAdd}>
+                  <Plus className="mr-2 h-4 w-4" />
+                  Добавить блок
                 </Button>
               </Card>
             )}
           </div>
 
-          <WidgetSelector
-            open={showWidgetSelector}
-            onOpenChange={setShowWidgetSelector}
-            onAddWidget={handleAddWidget}
-            currentWidgets={widgets.map(w => w.widgetKey)}
-          />
+          {isEditing && (
+            <WidgetSelector
+              open={showWidgetSelector}
+              onOpenChange={setShowWidgetSelector}
+              onAddWidget={addWidget}
+              currentWidgets={widgets.map((widget) => widget.widgetKey)}
+            />
+          )}
         </TabsContent>
 
         <TabsContent value="templates" className="mt-6">
@@ -442,9 +384,9 @@ export default function CustomizableDashboard() {
       <Dialog open={showCreateTemplateDialog} onOpenChange={setShowCreateTemplateDialog}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Создать шаблон</DialogTitle>
+            <DialogTitle>Сохранить личный шаблон</DialogTitle>
             <DialogDescription>
-              Сохраните текущую конфигурацию дашборда как шаблон
+              Создаст шаблон на основе текущей сохранённой конфигурации. Дашборд не будет изменён.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -453,7 +395,7 @@ export default function CustomizableDashboard() {
               <Input
                 id="template-name"
                 value={newTemplateName}
-                onChange={(e) => setNewTemplateName(e.target.value)}
+                onChange={(event) => setNewTemplateName(event.target.value)}
                 placeholder="Мой дашборд"
               />
             </div>
@@ -462,40 +404,42 @@ export default function CustomizableDashboard() {
               <Textarea
                 id="template-description"
                 value={newTemplateDescription}
-                onChange={(e) => setNewTemplateDescription(e.target.value)}
-                placeholder="Краткое описание шаблона..."
+                onChange={(event) => setNewTemplateDescription(event.target.value)}
+                placeholder="Краткое описание шаблона…"
               />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCreateTemplateDialog(false)}>
+            <Button type="button" variant="outline" onClick={() => setShowCreateTemplateDialog(false)}>
               Отмена
             </Button>
-            <Button onClick={handleCreateTemplate} disabled={createTemplateMutation.isPending}>
-              {createTemplateMutation.isPending && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              )}
-              Создать
+            <Button type="button" onClick={createTemplate} disabled={createTemplateMutation.isPending}>
+              {createTemplateMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Создать шаблон
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
       <Dialog open={showResetDialog} onOpenChange={setShowResetDialog}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Восстановить шаблон роли?</DialogTitle>
+            <DialogTitle>Заменить личный дашборд шаблоном роли?</DialogTitle>
             <DialogDescription>
-              Текущий набор виджетов, их размеры и фильтры будут заменены стандартными для вашей роли.
+              Текущие блоки, их размеры и фильтры будут заменены. Это действие выполняется только после подтверждения.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowResetDialog(false)}>Отмена</Button>
+            <Button type="button" variant="outline" onClick={() => setShowResetDialog(false)}>
+              Отмена
+            </Button>
             <Button
+              type="button"
               onClick={() => resetDashboardMutation.mutate()}
               disabled={resetDashboardMutation.isPending}
             >
               {resetDashboardMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Восстановить
+              Заменить дашборд
             </Button>
           </DialogFooter>
         </DialogContent>

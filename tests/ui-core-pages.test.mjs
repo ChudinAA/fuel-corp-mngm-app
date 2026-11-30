@@ -976,6 +976,190 @@ async function waitForExpression(cdp, expression, label, timeoutMs = 12_000) {
   );
 }
 
+async function clickExactButton(cdp, label) {
+  const clicked = await cdp.evaluate(`(() => {
+    const button = [...document.querySelectorAll("button")]
+      .find((element) => element.textContent?.trim() === ${JSON.stringify(label)});
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(clicked, true, `dashboard should have an enabled "${label}" button`);
+}
+
+async function verifyDashboardEditorCancel(cdp) {
+  const initial = await cdp.evaluate(`(() => ({
+    widgets: [...document.querySelectorAll(".dashboard-sortable-widget")]
+      .map((element) => ({
+        id: element.getAttribute("data-widget-id"),
+        size: element.getAttribute("data-widget-size"),
+      })),
+    widgetsMenuLink: Boolean(document.querySelector('a[href="/admin/widgets"]')),
+  }))()`);
+  assert.equal(initial.widgetsMenuLink, false, "widget catalog should no longer appear in the sidebar");
+
+  await clickExactButton(cdp, "Настроить");
+  await clickExactButton(cdp, "Добавить блок");
+  await waitForExpression(
+    cdp,
+    `(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      return dialog && [...dialog.querySelectorAll("button")]
+        .some((button) => button.textContent?.trim() === "Добавить");
+    })()`,
+    "an available widget in the dashboard selector",
+  );
+  const addedWidget = await cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    const button = [...(dialog?.querySelectorAll("button") ?? [])]
+      .find((element) => element.textContent?.trim() === "Добавить" && !element.disabled);
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(addedWidget, true, "a permitted dashboard widget should be addable");
+
+  const draftWidget = await waitForExpression(
+    cdp,
+    `(() => {
+      const elements = [...document.querySelectorAll(".dashboard-sortable-widget")];
+      return elements.length === ${initial.widgets.length + 1}
+        ? {
+            id: elements.at(-1).getAttribute("data-widget-id"),
+            size: elements.at(-1).getAttribute("data-widget-size"),
+          }
+        : null;
+    })()`,
+    "the newly added dashboard block",
+  );
+  const selectedWide = await cdp.evaluate(`(() => {
+    const widget = [...document.querySelectorAll(".dashboard-sortable-widget")]
+      .find((element) => element.getAttribute("data-widget-id") === ${JSON.stringify(draftWidget.id)});
+    const button = [...(widget?.querySelectorAll("button") ?? [])]
+      .find((element) => element.textContent?.trim() === "Широкий");
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(selectedWide, true, "each block should have explicit size presets");
+  await waitForExpression(
+    cdp,
+    `(() => document.querySelector('[data-widget-id="${draftWidget.id}"]')?.getAttribute("data-widget-size") === "wide")()`,
+    "the selected wide block size",
+  );
+  await waitForExpression(
+    cdp,
+    `(() => {
+      const widget = [...document.querySelectorAll(".dashboard-sortable-widget")]
+        .find((element) => element.getAttribute("data-widget-id") === ${JSON.stringify(draftWidget.id)});
+      return Boolean(widget?.querySelector('button[aria-label^="Удалить блок"]'));
+    })()`,
+    "the remove action on the loaded widget",
+  );
+
+  const removed = await cdp.evaluate(`(() => {
+    const widget = [...document.querySelectorAll(".dashboard-sortable-widget")]
+      .find((element) => element.getAttribute("data-widget-id") === ${JSON.stringify(draftWidget.id)});
+    const button = widget?.querySelector('button[aria-label^="Удалить блок"]');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(removed, true, "an added block should be removable before saving");
+  await waitForExpression(
+    cdp,
+    `document.querySelectorAll(".dashboard-sortable-widget").length === ${initial.widgets.length}`,
+    "the removed draft block",
+  );
+
+  await clickExactButton(cdp, "Отменить");
+  const restored = await waitForExpression(
+    cdp,
+    `(() => {
+      const elements = [...document.querySelectorAll(".dashboard-sortable-widget")];
+      if (elements.length !== ${initial.widgets.length}) return null;
+      return elements.map((element) => ({
+        id: element.getAttribute("data-widget-id"),
+        size: element.getAttribute("data-widget-size"),
+      }));
+    })()`,
+    "the original dashboard after cancel",
+  );
+  assert.deepEqual(restored, initial.widgets, "cancel should discard all draft changes");
+
+  await clickExactButton(cdp, "Настроить");
+  await clickExactButton(cdp, "Добавить блок");
+  await waitForExpression(
+    cdp,
+    `(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      return dialog && [...dialog.querySelectorAll("button")]
+        .some((button) => button.textContent?.trim() === "Добавить");
+    })()`,
+    "an available widget before saving",
+  );
+  const addedForSave = await cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    const button = [...(dialog?.querySelectorAll("button") ?? [])]
+      .find((element) => element.textContent?.trim() === "Добавить" && !element.disabled);
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(addedForSave, true);
+  const savedDraft = await waitForExpression(
+    cdp,
+    `(() => {
+      const elements = [...document.querySelectorAll(".dashboard-sortable-widget")];
+      return elements.length === ${initial.widgets.length + 1}
+        ? elements.at(-1).getAttribute("data-widget-id")
+        : null;
+    })()`,
+    "the block to save",
+  );
+  await clickExactButton(cdp, "Сохранить");
+  await waitForExpression(
+    cdp,
+    `(() => [...document.querySelectorAll("button")]
+      .some((button) => button.textContent?.trim() === "Настроить"))()`,
+    "the saved dashboard view",
+  );
+  const persisted = await cdp.evaluate(`fetch("/api/dashboard/configuration", { credentials: "include" })
+    .then(async (response) => ({ status: response.status, body: await response.json() }))`);
+  assert.equal(persisted.status, 200, "the dashboard should be readable after saving");
+  assert.equal(persisted.body.configVersion, 2);
+  assert.ok(
+    persisted.body.widgets.some((widget) => widget.id === savedDraft),
+    "the added block should be persisted by the save action",
+  );
+
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  const mobileColumns = await waitForExpression(
+    cdp,
+    `(() => {
+      const grid = document.querySelector(".dashboard-widget-grid");
+      return grid ? getComputedStyle(grid).gridTemplateColumns.split(/\\s+/).length : null;
+    })()`,
+    "the mobile single-column dashboard layout",
+  );
+  assert.equal(mobileColumns, 1);
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
+  const desktopColumns = await waitForExpression(
+    cdp,
+    `(() => {
+      const grid = document.querySelector(".dashboard-widget-grid");
+      return grid ? getComputedStyle(grid).gridTemplateColumns.split(/\\s+/).length : null;
+    })()`,
+    "the desktop dashboard grid",
+  );
+  assert.equal(desktopColumns, 12);
+}
+
 async function waitForStableExpression(
   cdp,
   expression,
@@ -2170,6 +2354,10 @@ test("authenticated browser can load the core business pages", async () => {
         `authenticated content at ${route}`,
       );
       await delay(500);
+
+      if (route === "/dashboard") {
+        await verifyDashboardEditorCancel(cdp);
+      }
 
       if (route === "/activity") {
         const clickedPreset = await cdp.evaluate(`(() => {

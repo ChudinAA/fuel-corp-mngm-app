@@ -1,14 +1,12 @@
 
-import { useQuery } from "@tanstack/react-query";
 import { ShoppingCart } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { WidgetProps } from "../../types";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useDashboardWidgetQuery } from "../../dashboard-widget-query";
 
 export default function OptStatsWidget({ isEditMode, onRemove }: WidgetProps) {
-  const { data, isLoading } = useQuery<{ value: number }>({
-    queryKey: ["/api/dashboard/widget/opt_stats"],
-  });
+  const { data, isLoading } = useDashboardWidgetQuery<{ value: number }>("opt_stats");
 
   return (
     <BaseWidget

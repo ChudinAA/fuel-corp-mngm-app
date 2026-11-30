@@ -1,14 +1,12 @@
 
-import { useQuery } from "@tanstack/react-query";
 import { Warehouse } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { WidgetProps } from "../../types";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useDashboardWidgetQuery } from "../../dashboard-widget-query";
 
 export default function WarehouseAlertsWidget({ isEditMode, onRemove }: WidgetProps) {
-  const { data, isLoading } = useQuery<{ value: number; enabled: boolean }>({
-    queryKey: ["/api/dashboard/widget/warehouse_alerts"],
-  });
+  const { data, isLoading } = useDashboardWidgetQuery<{ value: number; enabled: boolean }>("warehouse_alerts");
 
   return (
     <BaseWidget

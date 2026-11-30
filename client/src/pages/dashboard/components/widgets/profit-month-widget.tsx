@@ -1,14 +1,12 @@
 
-import { useQuery } from "@tanstack/react-query";
 import { DollarSign } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { WidgetProps } from "../../types";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useDashboardWidgetQuery } from "../../dashboard-widget-query";
 
 export default function ProfitMonthWidget({ isEditMode, onRemove }: WidgetProps) {
-  const { data, isLoading } = useQuery<{ value: number }>({
-    queryKey: ["/api/dashboard/widget/profit_month"],
-  });
+  const { data, isLoading } = useDashboardWidgetQuery<{ value: number }>("profit_month");
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('ru-RU', {

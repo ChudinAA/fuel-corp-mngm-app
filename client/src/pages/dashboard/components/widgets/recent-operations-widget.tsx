@@ -1,10 +1,10 @@
 
-import { useQuery } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { WidgetProps } from "../../types";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
+import { useDashboardWidgetQuery } from "../../dashboard-widget-query";
 
 interface Operation {
   type: string;
@@ -14,9 +14,7 @@ interface Operation {
 }
 
 export default function RecentOperationsWidget({ isEditMode, onRemove }: WidgetProps) {
-  const { data, isLoading } = useQuery<Operation[]>({
-    queryKey: ["/api/dashboard/widget/recent_operations"],
-  });
+  const { data, isLoading } = useDashboardWidgetQuery<Operation[]>("recent_operations");
 
   return (
     <BaseWidget

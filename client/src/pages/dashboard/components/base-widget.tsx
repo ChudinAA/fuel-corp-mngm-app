@@ -1,7 +1,7 @@
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { X, GripVertical } from "lucide-react";
+import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface BaseWidgetProps {
@@ -47,6 +47,8 @@ export function BaseWidget({
             size="icon"
             className="h-6 w-6 flex-shrink-0 hover:bg-destructive hover:text-destructive-foreground"
             onClick={onRemove}
+            aria-label={`Удалить блок: ${title}`}
+            title="Удалить блок"
           >
             <X className="h-4 w-4" />
           </Button>

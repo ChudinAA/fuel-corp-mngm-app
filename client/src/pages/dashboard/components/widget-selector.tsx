@@ -33,8 +33,11 @@ export function WidgetSelector({
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  const { data: widgets, isLoading } = useQuery<WidgetDefinition[]>({
+  const { data: widgets, isLoading, isError, refetch } = useQuery<WidgetDefinition[]>({
     queryKey: ["/api/dashboard/widgets/available"],
+    enabled: open,
+    staleTime: 0,
+    refetchOnMount: true,
   });
 
   // Группируем виджеты по категориям для подсчета
@@ -90,7 +93,7 @@ export function WidgetSelector({
         <DialogHeader>
           <DialogTitle>Добавить виджет</DialogTitle>
           <DialogDescription>
-            Выберите виджет для добавления на дашборд
+            Доступны только блоки, на которые у вас есть права. Новый блок появится в конце списка.
           </DialogDescription>
         </DialogHeader>
 
@@ -123,6 +126,13 @@ export function WidgetSelector({
                   <p className="text-sm text-muted-foreground col-span-2 text-center py-8">
                     Загрузка...
                   </p>
+                ) : isError ? (
+                  <div className="col-span-2 py-8 text-center">
+                    <p className="mb-2 text-sm text-destructive">Не удалось загрузить доступные блоки.</p>
+                    <Button type="button" variant="outline" onClick={() => void refetch()}>
+                      Повторить
+                    </Button>
+                  </div>
                 ) : filteredWidgets && filteredWidgets.length > 0 ? (
                   filteredWidgets.map(widget => {
                     const isAdded = currentWidgets.includes(widget.widgetKey);

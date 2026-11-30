@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { BarChart3, ExternalLink } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import type { WidgetProps } from "../../types";
@@ -6,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatTonnes } from "@shared/units";
 import { Link } from "wouter";
+import { useDashboardWidgetFiltersQuery, useDashboardWidgetQuery } from "../../dashboard-widget-query";
 
 type Range = "week" | "month" | "quarter" | "custom";
 export interface SummaryData {
@@ -98,9 +98,7 @@ export default function SalesSummaryWidget({
   const range = (["week", "month", "quarter", "custom"].includes(config?.range) ? config.range : "month") as Range;
   const module = widgetKey === "refueling_summary" ? "refueling" : "opt";
   const title = module === "opt" ? "Сводка по ОПТ" : "Сводка по заправкам";
-  const filters = useQuery<BasisOption[]>({
-    queryKey: [`/api/dashboard/widget/${widgetKey}/filters`],
-  });
+  const filters = useDashboardWidgetFiltersQuery<BasisOption[]>(widgetKey);
   const params = new URLSearchParams();
   if (range === "custom") {
     if (config?.from) params.set("from", config.from);
@@ -111,14 +109,19 @@ export default function SalesSummaryWidget({
   }
   if (config?.basisId) params.set("basisId", config.basisId);
   const hasCompleteCustomPeriod = range !== "custom" || Boolean(config?.from && config?.to);
-  const { data, isLoading, error } = useQuery<SummaryData>({
-    queryKey: [`/api/dashboard/widget/${widgetKey}?${params.toString()}`],
-    enabled: hasCompleteCustomPeriod,
-  });
+  const { data, isLoading, error } = useDashboardWidgetQuery<SummaryData>(
+    widgetKey,
+    params,
+    hasCompleteCustomPeriod,
+  );
   const detailPath = module === "opt" ? "/opt" : "/refueling";
-  const description = range === "custom" && config?.from && config?.to
+  const selectedBasisName = filters.data?.find((basis) => basis.id === config?.basisId)?.name;
+  const periodDescription = range === "custom" && config?.from && config?.to
     ? `Агрегаты с ${config.from} по ${config.to}`
     : `Агрегаты за ${rangeLabels[range].toLowerCase()}`;
+  const description = selectedBasisName
+    ? `${periodDescription} · ${selectedBasisName}`
+    : periodDescription;
 
   const changeRange = (value: Range) => {
     if (value === "custom") {
@@ -145,56 +148,60 @@ export default function SalesSummaryWidget({
       onRemove={onRemove}
     >
       <div className="space-y-3">
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Select value={range} onValueChange={(value: Range) => changeRange(value)}>
-            <SelectTrigger aria-label="Период сводки" className="h-8"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {Object.entries(rangeLabels).map(([value, label]) => (
-                <SelectItem key={value} value={value}>{label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            value={config?.basisId ?? "all"}
-            onValueChange={(value) => onConfigChange?.({ ...config, basisId: value === "all" ? undefined : value })}
-          >
-            <SelectTrigger aria-label="Фильтр по базису" className="h-8"><SelectValue placeholder="Все базисы" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Все базисы</SelectItem>
-              {(filters.data ?? []).map((basis) => (
-                <SelectItem key={basis.id} value={basis.id}>{basis.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {filters.error && (
-          <p role="alert" className="text-xs text-destructive">Не удалось загрузить список базисов.</p>
-        )}
-        {range === "custom" && (
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="space-y-1 text-xs text-muted-foreground">
-              С
-              <input
-                type="date"
-                value={config?.from ?? ""}
-                max={config?.to}
-                onChange={(event) => onConfigChange?.({ ...config, range: "custom", from: event.target.value })}
-                className="h-8 w-full rounded-md border bg-background px-2 text-sm text-foreground"
-                aria-label="Дата начала сводки"
-              />
-            </label>
-            <label className="space-y-1 text-xs text-muted-foreground">
-              По
-              <input
-                type="date"
-                value={config?.to ?? ""}
-                min={config?.from}
-                onChange={(event) => onConfigChange?.({ ...config, range: "custom", to: event.target.value })}
-                className="h-8 w-full rounded-md border bg-background px-2 text-sm text-foreground"
-                aria-label="Дата окончания сводки"
-              />
-            </label>
-          </div>
+        {isEditMode && (
+          <>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Select value={range} onValueChange={(value: Range) => changeRange(value)}>
+                <SelectTrigger aria-label="Период сводки" className="h-8"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {Object.entries(rangeLabels).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>{label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select
+                value={config?.basisId ?? "all"}
+                onValueChange={(value) => onConfigChange?.({ ...config, basisId: value === "all" ? undefined : value })}
+              >
+                <SelectTrigger aria-label="Фильтр по базису" className="h-8"><SelectValue placeholder="Все базисы" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Все базисы</SelectItem>
+                  {(filters.data ?? []).map((basis) => (
+                    <SelectItem key={basis.id} value={basis.id}>{basis.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {filters.error && (
+              <p role="alert" className="text-xs text-destructive">Не удалось загрузить список базисов.</p>
+            )}
+            {range === "custom" && (
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="space-y-1 text-xs text-muted-foreground">
+                  С
+                  <input
+                    type="date"
+                    value={config?.from ?? ""}
+                    max={config?.to}
+                    onChange={(event) => onConfigChange?.({ ...config, range: "custom", from: event.target.value })}
+                    className="h-8 w-full rounded-md border bg-background px-2 text-sm text-foreground"
+                    aria-label="Дата начала сводки"
+                  />
+                </label>
+                <label className="space-y-1 text-xs text-muted-foreground">
+                  По
+                  <input
+                    type="date"
+                    value={config?.to ?? ""}
+                    min={config?.from}
+                    onChange={(event) => onConfigChange?.({ ...config, range: "custom", to: event.target.value })}
+                    className="h-8 w-full rounded-md border bg-background px-2 text-sm text-foreground"
+                    aria-label="Дата окончания сводки"
+                  />
+                </label>
+              </div>
+            )}
+          </>
         )}
         {range === "custom" && !hasCompleteCustomPeriod ? (
           <p className="text-sm text-muted-foreground">Выберите начало и окончание периода.</p>

@@ -1,6 +1,10 @@
 import { useEffect, useRef } from "react";
 import { queryClient } from "@/lib/queryClient";
 import { CLIENT_ID } from "@/lib/client-id";
+import {
+  dashboardWidgetFilterQueryKeysForEntity,
+  dashboardWidgetQueryKeysForEntity,
+} from "@/pages/dashboard/dashboard-realtime";
 
 interface SSEEventData {
   warehouseId: string;
@@ -21,8 +25,9 @@ interface EntityChangedData {
  * Must stay in sync with onSuccess handlers in each entity's hook/page.
  *
  * Rules:
- * - /api/warehouses balance changes are handled separately by warehouse_recalculated
- *   (fired by the background recalculation worker), so we don't repeat them here.
+ * - Dashboard widget query prefixes are listed beside every entity they depend on.
+ * - /api/warehouses balance changes also arrive via warehouse_recalculated
+ *   (fired by the background recalculation worker).
  * - /api/warehouses/equipment-map IS included for equipment-movement and refueling
  *   because we want immediate invalidation, not waiting for the worker (up to 5s).
  * - Note: invalidateQueries({ queryKey: ["/api/opt"] }) uses prefix matching and
@@ -33,11 +38,25 @@ const ENTITY_QUERY_KEYS: Record<string, string[][]> = {
   opt: [
     ["/api/opt"],
     ["/api/opt/contract-used"],
+    ...dashboardWidgetQueryKeysForEntity("opt"),
   ],
   refueling: [
     ["/api/refueling"],
     ["/api/refueling/contract-used"],
     ["/api/warehouses/equipment-map"],
+    ...dashboardWidgetQueryKeysForEntity("refueling"),
+  ],
+  movement: [
+    ["/api/movement"],
+    ["/api/opt/contract-used"],
+    ...dashboardWidgetQueryKeysForEntity("movement"),
+  ],
+  "exchange-deals": [
+    ["/api/exchange-deals"],
+    ["/api/exchange-advances"],
+    ["/api/exchange-advances/by-seller"],
+    ["/api/movement"],
+    ...dashboardWidgetQueryKeysForEntity("exchange-deals"),
   ],
   "refueling-abroad": [
     ["/api/refueling-abroad"],
@@ -45,24 +64,15 @@ const ENTITY_QUERY_KEYS: Record<string, string[][]> = {
     ["/api/storage-cards/advances"],
     ["/api/settings/beneficiary"],
   ],
-  movement: [
-    ["/api/movement"],
-    ["/api/opt/contract-used"],
-  ],
   transportation: [
     ["/api/transportation"],
-  ],
-  "exchange-deals": [
-    ["/api/exchange-deals"],
-    ["/api/exchange-advances"],
-    ["/api/exchange-advances/by-seller"],
-    ["/api/movement"],
   ],
   "equipment-movement": [
     ["/api/equipment-movement"],
     ["/api/warehouses/equipment-map"],
     ["/api/warehouses/lik"],
     ["/api/warehouses-equipment"],
+    ...dashboardWidgetQueryKeysForEntity("equipment-movement"),
   ],
   prices: [
     ["/api/prices"],
@@ -74,20 +84,26 @@ const ENTITY_QUERY_KEYS: Record<string, string[][]> = {
   // Warehouse/equipment CRUD (not recalculation — that comes via warehouse_recalculated)
   "warehouses-crud": [
     ["/api/warehouses"],
+    ...dashboardWidgetQueryKeysForEntity("warehouses-crud"),
   ],
   "warehouses-equipment-crud": [
     ["/api/warehouses-equipment"],
     ["/api/warehouses/equipment-map"],
+    ...dashboardWidgetQueryKeysForEntity("warehouses-equipment-crud"),
   ],
   // Reference directories
   customers: [
     ["/api/customers"],
+    ...dashboardWidgetQueryKeysForEntity("customers"),
   ],
   suppliers: [
     ["/api/suppliers"],
+    ...dashboardWidgetQueryKeysForEntity("suppliers"),
   ],
   bases: [
     ["/api/bases"],
+    ...dashboardWidgetFilterQueryKeysForEntity("bases"),
+    ...dashboardWidgetQueryKeysForEntity("bases"),
   ],
   "logistics-directories": [
     ["/api/logistics/carriers"],
@@ -147,6 +163,12 @@ export function useWarehouseSSE(isAuthenticated: boolean) {
         queryClient.invalidateQueries({ queryKey: ["/api/movement"] });
         queryClient.invalidateQueries({ queryKey: ["/api/equipment-movement"] });
         queryClient.invalidateQueries({ queryKey: ["/api/warehouses/equipment-map"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/warehouse_balances"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/warehouse_alerts"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/opt_summary"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/refueling_summary"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/profit_month"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/week_stats"] });
       } catch (error) {
         console.error("[SSE] Failed to parse warehouse_recalculated:", error);
       }
@@ -162,6 +184,10 @@ export function useWarehouseSSE(isAuthenticated: boolean) {
         queryClient.invalidateQueries({ queryKey: ["/api/warehouses/equipment-map"] });
         queryClient.invalidateQueries({ queryKey: ["/api/warehouses/lik"] });
         queryClient.invalidateQueries({ queryKey: ["/api/warehouses-equipment"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/warehouse_balances"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/refueling_summary"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/profit_month"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/week_stats"] });
       } catch (error) {
         console.error("[SSE] Failed to parse equipment_recalculated:", error);
       }

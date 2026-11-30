@@ -1,10 +1,10 @@
 
-import { useQuery } from "@tanstack/react-query";
 import { TrendingUp } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { WidgetProps } from "../../types";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatTonnes } from "@shared/units";
+import { useDashboardWidgetQuery } from "../../dashboard-widget-query";
 
 interface WeekStats {
   optDealsWeek: number;
@@ -14,9 +14,7 @@ interface WeekStats {
 }
 
 export default function WeekStatsWidget({ isEditMode, onRemove }: WidgetProps) {
-  const { data, isLoading } = useQuery<WeekStats>({
-    queryKey: ["/api/dashboard/widget/week_stats"],
-  });
+  const { data, isLoading } = useDashboardWidgetQuery<WeekStats>("week_stats");
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('ru-RU', {

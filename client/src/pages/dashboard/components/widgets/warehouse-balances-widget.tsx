@@ -1,10 +1,10 @@
 
-import { useQuery } from "@tanstack/react-query";
 import { Warehouse } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { WidgetProps } from "../../types";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatTonnes } from "@shared/units";
+import { useDashboardWidgetQuery } from "../../dashboard-widget-query";
 
 interface WarehouseBalance {
   name: string;
@@ -12,9 +12,7 @@ interface WarehouseBalance {
 }
 
 export default function WarehouseBalancesWidget({ isEditMode, onRemove }: WidgetProps) {
-  const { data, isLoading } = useQuery<WarehouseBalance[]>({
-    queryKey: ["/api/dashboard/widget/warehouse_balances"],
-  });
+  const { data, isLoading } = useDashboardWidgetQuery<WarehouseBalance[]>("warehouse_balances");
 
   return (
     <BaseWidget
