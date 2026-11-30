@@ -34,7 +34,7 @@ async function dashboardAccess(userId: string) {
       }
       return [{
         id: widget.id,
-        widgetKey: getCustomWidgetKey(widget.id),
+        widgetKey: getCustomWidgetKey(widget.id, metric.module),
         name: widget.name,
         description: widget.description,
         category: "custom",
@@ -139,6 +139,14 @@ function buildRoleDefaultConfiguration(
   };
 }
 
+function selectRoleTemplate(
+  templates: Awaited<ReturnType<typeof storage.dashboard.getTemplates>>,
+  roleId: string,
+) {
+  return templates.find((template) => template.roleId === roleId && template.isSystem)
+    ?? templates.find((template) => template.roleId === roleId);
+}
+
 function requireLegacyDashboardPermissions(...required: string[]) {
   return async (req: Request, res: Response, next: (error?: unknown) => void) => {
     const userId = req.session.userId;
@@ -236,6 +244,135 @@ export function registerDashboardRoutes(app: Express) {
     }
   });
 
+  app.get("/api/dashboard/widgets/custom/catalog", requireAuth, async (req, res) => {
+    try {
+      const access = await dashboardAccess(req.session.userId!);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      res.json(CUSTOM_WIDGET_METRICS
+        .filter((metric) => hasWidgetPermissions(
+          [...metric.requiredPermissions],
+          access.permissions,
+          access.isSuperuser,
+        ))
+        .map(({ key, label, module, unit }) => ({ key, label, module, unit })));
+    } catch (error) {
+      console.error("Error loading custom widget catalog:", error);
+      res.status(500).json({ message: "Не удалось загрузить каталог показателей" });
+    }
+  });
+
+  app.post("/api/dashboard/widgets/custom/preview", requireAuth, async (req, res) => {
+    try {
+      const access = await dashboardAccess(req.session.userId!);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      const parsed = customWidgetPreviewInputSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Некорректная настройка виджета" });
+      const metric = getCustomWidgetMetric(parsed.data.metricKey);
+      if (!metric) return res.status(400).json({ message: "Выбранный показатель не поддерживается" });
+      if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
+        return res.status(403).json({ message: "Недостаточно прав для этого показателя" });
+      }
+      const result = await storage.dashboard.getCustomWidgetData({
+        name: metric.label,
+        description: `Предпросмотр за выбранный период`,
+        metricKey: metric.key,
+        visualization: parsed.data.visualization,
+      }, parsed.data.config);
+      res.json(result);
+    } catch (error) {
+      console.error("Error previewing custom dashboard widget:", error);
+      res.status(500).json({ message: "Не удалось загрузить предпросмотр виджета" });
+    }
+  });
+
+  app.post("/api/dashboard/widgets/custom", requireAuth, async (req, res) => {
+    try {
+      const userId = req.session.userId!;
+      const access = await dashboardAccess(userId);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      const parsed = customWidgetDefinitionInputSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Некорректная настройка виджета" });
+      const metric = getCustomWidgetMetric(parsed.data.metricKey);
+      if (!metric) return res.status(400).json({ message: "Выбранный показатель не поддерживается" });
+      if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
+        return res.status(403).json({ message: "Недостаточно прав для этого показателя" });
+      }
+
+      const widget = await storage.dashboard.createCustomWidgetDefinition(userId, parsed.data);
+      res.status(201).json({
+        ...widget,
+        widgetKey: getCustomWidgetKey(widget.id, metric.module),
+        category: "custom",
+        defaultWidth: 6,
+        defaultHeight: 3,
+        minWidth: 3,
+        minHeight: 2,
+        requiredPermissions: [...metric.requiredPermissions],
+        isActive: true,
+        isCustom: true,
+        metricLabel: metric.label,
+        unit: metric.unit,
+      });
+    } catch (error) {
+      console.error("Error creating custom dashboard widget:", error);
+      res.status(500).json({ message: "Не удалось создать виджет" });
+    }
+  });
+
+  app.patch("/api/dashboard/widgets/custom/:id", requireAuth, async (req, res) => {
+    try {
+      const userId = req.session.userId!;
+      const access = await dashboardAccess(userId);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      const existing = await storage.dashboard.getCustomWidgetDefinition(userId, req.params.id);
+      if (!existing) return res.status(404).json({ message: "Виджет не найден" });
+      const parsed = customWidgetDefinitionInputSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Некорректная настройка виджета" });
+      const metric = getCustomWidgetMetric(parsed.data.metricKey);
+      if (!metric) return res.status(400).json({ message: "Выбранный показатель не поддерживается" });
+      if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
+        return res.status(403).json({ message: "Недостаточно прав для этого показателя" });
+      }
+
+      const widget = await storage.dashboard.updateCustomWidgetDefinition(userId, existing.id, parsed.data);
+      if (!widget) return res.status(404).json({ message: "Виджет не найден" });
+      res.json({
+        ...widget,
+        widgetKey: getCustomWidgetKey(widget.id, metric.module),
+        category: "custom",
+        defaultWidth: 6,
+        defaultHeight: 3,
+        minWidth: 3,
+        minHeight: 2,
+        requiredPermissions: [...metric.requiredPermissions],
+        isActive: true,
+        isCustom: true,
+        metricLabel: metric.label,
+        unit: metric.unit,
+      });
+    } catch (error) {
+      console.error("Error updating custom dashboard widget:", error);
+      res.status(500).json({ message: "Не удалось сохранить виджет" });
+    }
+  });
+
+  app.delete("/api/dashboard/widgets/custom/:id", requireAuth, async (req, res) => {
+    try {
+      const userId = req.session.userId!;
+      const existing = await storage.dashboard.getCustomWidgetDefinition(userId, req.params.id);
+      if (!existing) return res.status(404).json({ message: "Виджет не найден" });
+      if (await storage.dashboard.customWidgetIsInUse(userId, existing.id)) {
+        return res.status(409).json({ message: "Сначала удалите виджет из дашборда и личных шаблонов" });
+      }
+      const deleted = await storage.dashboard.deleteCustomWidgetDefinition(userId, existing.id);
+      if (!deleted) return res.status(404).json({ message: "Виджет не найден" });
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting custom dashboard widget:", error);
+      res.status(500).json({ message: "Не удалось удалить виджет" });
+    }
+  });
+
   // Получить конфигурацию дашборда пользователя
   app.get("/api/dashboard/configuration", requireAuth, async (req, res) => {
     try {
@@ -247,7 +384,13 @@ export function registerDashboardRoutes(app: Express) {
       const access = await dashboardAccess(userId);
       if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
       const config = await storage.dashboard.getUserDashboard(userId);
-      res.json(sanitizeConfig(config, access.widgetKeys));
+      if (config) {
+        return res.json(sanitizeConfig(config, access.widgetKeys));
+      }
+
+      const roleTemplates = await storage.dashboard.getTemplates("role");
+      const roleTemplate = selectRoleTemplate(roleTemplates, access.roleId);
+      return res.json(buildRoleDefaultConfiguration(userId, access, roleTemplate));
     } catch (error) {
       console.error("Error fetching dashboard configuration:", error);
       res.status(500).json({ message: "Ошибка получения конфигурации" });
@@ -262,56 +405,21 @@ export function registerDashboardRoutes(app: Express) {
       if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
 
       const roleTemplates = await storage.dashboard.getTemplates("role");
-      const roleTemplate = roleTemplates.find((template) =>
-        template.roleId === access.roleId,
-      );
-      let layout: Array<{ i: string; x: number; y: number; w: number; h: number }> = [];
-      let widgets: Array<{ id: string; widgetKey: string; x: number; y: number; w: number; h: number; config?: Record<string, unknown> }> = [];
-
-      if (roleTemplate) {
-        const safeTemplate = filterDashboardConfiguration(roleTemplate, access.widgetKeys);
-        const parsedTemplate = dashboardConfigurationInputSchema.safeParse({
-          layout: safeTemplate.layout,
-          widgets: safeTemplate.widgets,
-        });
-        if (!parsedTemplate.success) {
-          return res.status(409).json({ message: "Шаблон роли содержит некорректные настройки" });
-        }
-        layout = parsedTemplate.data.layout;
-        widgets = parsedTemplate.data.widgets;
-      } else {
-        const preferredWidgetKeys = [
-          "opt_summary",
-          "refueling_summary",
-          "week_stats",
-          "warehouse_balances",
-        ];
-        let row = 0;
-        for (const widgetKey of preferredWidgetKeys) {
-          if (!access.widgetKeys.has(widgetKey)) continue;
-          const id = `default-${widgetKey}`;
-          const x = 0;
-          const y = row * 3;
-          const w = 6;
-          const h = 3;
-          const widget = {
-            id,
-            widgetKey,
-            x,
-            y,
-            w,
-            h,
-            ...(widgetKey === "opt_summary" || widgetKey === "refueling_summary"
-              ? { config: { range: "month" } }
-              : {}),
-          };
-          widgets.push(widget);
-          layout.push({ i: id, x, y, w, h });
-          row += 1;
-        }
+      const roleTemplate = selectRoleTemplate(roleTemplates, access.roleId);
+      const defaultConfig = buildRoleDefaultConfiguration(userId, access, roleTemplate);
+      const parsed = dashboardConfigurationInputSchema.safeParse({
+        layout: defaultConfig.layout,
+        widgets: defaultConfig.widgets,
+      });
+      if (!parsed.success) {
+        return res.status(409).json({ message: "Шаблон роли содержит некорректные настройки" });
       }
 
-      const config = await storage.dashboard.saveDashboardConfiguration(userId, layout, widgets);
+      const config = await storage.dashboard.saveDashboardConfiguration(
+        userId,
+        parsed.data.layout,
+        parsed.data.widgets,
+      );
       res.json(sanitizeConfig(config, access.widgetKeys));
     } catch (error) {
       console.error("Error resetting dashboard:", error);
@@ -354,6 +462,26 @@ export function registerDashboardRoutes(app: Express) {
       if (!userId) return res.status(401).json({ message: "Не авторизован" });
       const access = await dashboardAccess(userId);
       if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      const customWidgetId = getCustomWidgetId(req.params.widgetKey);
+      if (customWidgetId) {
+        const customWidget = await storage.dashboard.getCustomWidgetDefinition(userId, customWidgetId);
+        if (!customWidget) return res.status(404).json({ message: "Виджет не найден" });
+        const metric = getCustomWidgetMetric(customWidget.metricKey);
+        if (!metric) return res.status(404).json({ message: "Показатель виджета больше не поддерживается" });
+        if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
+          return res.status(403).json({ message: "Недостаточно прав для этого виджета" });
+        }
+        const parsedConfig = customWidgetConfigSchema.safeParse({
+          ...customWidget.defaultConfig,
+          ...req.query,
+        });
+        if (!parsedConfig.success) {
+          return res.status(400).json({ message: parsedConfig.error.issues[0]?.message ?? "Недопустимый фильтр" });
+        }
+        const data = await storage.dashboard.getCustomWidgetData(customWidget, parsedConfig.data);
+        return res.json(data);
+      }
+
       const widget = await storage.dashboard.getWidgetDefinitionByKey(req.params.widgetKey);
       if (!widget) return res.status(404).json({ message: "Виджет не найден" });
       if (!hasWidgetPermissions(

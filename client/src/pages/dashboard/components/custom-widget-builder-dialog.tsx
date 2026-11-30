@@ -1,0 +1,282 @@
+import { lazy, Suspense, useEffect, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Loader2, Play, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { useErrorModal } from "@/hooks/use-error-modal";
+import type { WidgetDefinition } from "../types";
+
+const CustomWidgetPreviewChart = lazy(() =>
+  import("./custom-widget-preview-chart").then((module) => ({ default: module.CustomWidgetPreviewChart })),
+);
+
+interface CustomMetricOption {
+  key: string;
+  label: string;
+  module: string;
+  unit: string;
+}
+
+interface CustomWidgetPreview {
+  title: string;
+  metricLabel: string;
+  unit: string;
+  visualization: Visualization;
+  value: number;
+  startDate: string;
+  endDate: string;
+  series: Array<{ label: string; value: number }>;
+}
+
+interface CustomWidgetBuilderDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (widget: WidgetDefinition) => void;
+}
+
+type Range = "week" | "month" | "quarter" | "custom";
+type Visualization = "kpi" | "line" | "bar" | "table";
+
+function defaultCustomRange() {
+  const to = new Date();
+  const from = new Date(to);
+  from.setDate(from.getDate() - 29);
+  const localDate = (date: Date) => {
+    const local = new Date(date);
+    local.setMinutes(local.getMinutes() - local.getTimezoneOffset());
+    return local.toISOString().slice(0, 10);
+  };
+  return { from: localDate(from), to: localDate(to) };
+}
+
+async function readResponse<T>(response: Response): Promise<T> {
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(body?.message || "Не удалось выполнить запрос.");
+  return body as T;
+}
+
+export function CustomWidgetBuilderDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: CustomWidgetBuilderDialogProps) {
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [metricKey, setMetricKey] = useState("");
+  const [visualization, setVisualization] = useState<Visualization>("kpi");
+  const [range, setRange] = useState<Range>("month");
+  const [groupBy, setGroupBy] = useState<"day" | "week" | "month">("day");
+  const [customDates, setCustomDates] = useState(defaultCustomRange);
+  const [preview, setPreview] = useState<CustomWidgetPreview | null>(null);
+  const { showError, ErrorModalComponent } = useErrorModal();
+
+  const catalogQuery = useQuery<CustomMetricOption[]>({
+    queryKey: ["/api/dashboard/widgets/custom/catalog"],
+    queryFn: async () => readResponse(await fetch("/api/dashboard/widgets/custom/catalog", { credentials: "include" })),
+    enabled: open,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    if (!metricKey && catalogQuery.data?.length) setMetricKey(catalogQuery.data[0].key);
+  }, [catalogQuery.data, metricKey, open]);
+
+  const buildConfig = () => ({
+    range,
+    groupBy,
+    ...(range === "custom" ? customDates : {}),
+  });
+
+  const previewMutation = useMutation({
+    mutationFn: async () => readResponse<CustomWidgetPreview>(await fetch("/api/dashboard/widgets/custom/preview", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ metricKey, visualization, config: buildConfig() }),
+    })),
+    onSuccess: setPreview,
+    onError: (error) => showError(error instanceof Error ? error.message : "Не удалось загрузить предпросмотр."),
+  });
+
+  const createMutation = useMutation({
+    mutationFn: async () => readResponse<WidgetDefinition>(await fetch("/api/dashboard/widgets/custom", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name,
+        description: description || null,
+        metricKey,
+        visualization,
+        defaultConfig: buildConfig(),
+      }),
+    })),
+    onSuccess: (widget) => {
+      onCreated(widget);
+      onOpenChange(false);
+      setName("");
+      setDescription("");
+      setPreview(null);
+    },
+    onError: (error) => showError(error instanceof Error ? error.message : "Не удалось создать виджет."),
+  });
+
+  const selectedMetric = catalogQuery.data?.find((metric) => metric.key === metricKey);
+  const canPreview = Boolean(metricKey) && (range !== "custom" || Boolean(customDates.from && customDates.to));
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Создать свой виджет</DialogTitle>
+            <DialogDescription>
+              Выберите показатель и вид отображения. Доступны только данные, разрешённые вашей роли.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="grid gap-2">
+              <Label htmlFor="custom-widget-name">Название</Label>
+              <Input
+                id="custom-widget-name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={120}
+                placeholder={selectedMetric?.label ?? "Например, выручка за месяц"}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="custom-widget-description">Описание (необязательно)</Label>
+              <Textarea
+                id="custom-widget-description"
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                maxLength={500}
+                rows={2}
+                placeholder="Кратко объясните, что показывает блок"
+              />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-2">
+                <Label>Показатель</Label>
+                <Select value={metricKey} onValueChange={(value) => { setMetricKey(value); setPreview(null); }}>
+                  <SelectTrigger aria-label="Показатель виджета">
+                    <SelectValue placeholder="Выберите показатель" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(catalogQuery.data ?? []).map((metric) => (
+                      <SelectItem key={metric.key} value={metric.key}>{metric.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {catalogQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить доступные показатели.</p>}
+                {!catalogQuery.isLoading && !catalogQuery.isError && !catalogQuery.data?.length && (
+                  <p className="text-xs text-muted-foreground">Для вашей роли пока нет доступных показателей.</p>
+                )}
+              </div>
+              <div className="grid gap-2">
+                <Label>Отображение</Label>
+                <Select value={visualization} onValueChange={(value: Visualization) => { setVisualization(value); setPreview(null); }}>
+                  <SelectTrigger aria-label="Вид отображения">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="kpi">Числовой показатель</SelectItem>
+                    <SelectItem value="line">Линейный график</SelectItem>
+                    <SelectItem value="bar">Столбчатый график</SelectItem>
+                    <SelectItem value="table">Таблица по периодам</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-2">
+                <Label>Период</Label>
+                <Select value={range} onValueChange={(value: Range) => { setRange(value); setPreview(null); }}>
+                  <SelectTrigger aria-label="Период виджета"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="week">Последние 7 дней</SelectItem>
+                    <SelectItem value="month">Текущий месяц</SelectItem>
+                    <SelectItem value="quarter">Последние 90 дней</SelectItem>
+                    <SelectItem value="custom">Выбрать даты</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-2">
+                <Label>Шаг группировки</Label>
+                <Select value={groupBy} onValueChange={(value: "day" | "week" | "month") => { setGroupBy(value); setPreview(null); }}>
+                  <SelectTrigger aria-label="Шаг группировки"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="day">По дням</SelectItem>
+                    <SelectItem value="week">По неделям</SelectItem>
+                    <SelectItem value="month">По месяцам</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            {range === "custom" && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="grid gap-2 text-sm">
+                  <span>С</span>
+                  <Input type="date" value={customDates.from} max={customDates.to} onChange={(event) => { setCustomDates((current) => ({ ...current, from: event.target.value })); setPreview(null); }} />
+                </label>
+                <label className="grid gap-2 text-sm">
+                  <span>По</span>
+                  <Input type="date" value={customDates.to} min={customDates.from} onChange={(event) => { setCustomDates((current) => ({ ...current, to: event.target.value })); setPreview(null); }} />
+                </label>
+              </div>
+            )}
+
+            {preview && (
+              <div className="rounded-lg border bg-muted/20 p-4" aria-live="polite">
+                <div className="mb-2 text-sm font-medium">Предпросмотр · {preview.startDate} — {preview.endDate}</div>
+                <div className="text-2xl font-semibold">
+                  {new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(preview.value)} {preview.unit}
+                </div>
+                {visualization === "line" && preview.series.length > 0 ? (
+                  <Suspense fallback={<div className="mt-3 h-32 animate-pulse rounded bg-muted" />}>
+                    <CustomWidgetPreviewChart visualization="line" series={preview.series} unit={preview.unit} />
+                  </Suspense>
+                ) : visualization === "bar" && preview.series.length > 0 ? (
+                  <Suspense fallback={<div className="mt-3 h-32 animate-pulse rounded bg-muted" />}>
+                    <CustomWidgetPreviewChart visualization="bar" series={preview.series} unit={preview.unit} />
+                  </Suspense>
+                ) : visualization === "table" ? (
+                  <div className="mt-3 max-h-36 overflow-y-auto text-xs text-muted-foreground">
+                    {preview.series.length
+                      ? preview.series.slice(-8).map((point) => (
+                        <div key={point.label} className="flex justify-between gap-4 border-t py-1">
+                          <span>{point.label}</span>
+                          <span>{new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(point.value)} {preview.unit}</span>
+                        </div>
+                      ))
+                      : "За выбранный период данных нет."}
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button type="button" variant="outline" onClick={() => previewMutation.mutate()} disabled={!canPreview || previewMutation.isPending}>
+              {previewMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
+              Предпросмотр
+            </Button>
+            <Button type="button" onClick={() => createMutation.mutate()} disabled={!name.trim() || !canPreview || !selectedMetric || createMutation.isPending}>
+              {createMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
+              Сохранить виджет
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <ErrorModalComponent />
+    </>
+  );
+}

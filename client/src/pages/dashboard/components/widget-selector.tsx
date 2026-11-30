@@ -14,8 +14,9 @@ import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
-import { Plus, Search } from "lucide-react";
+import { Plus, Search, WandSparkles } from "lucide-react";
 import { WidgetDefinition } from "../types";
+import { CustomWidgetBuilderDialog } from "./custom-widget-builder-dialog";
 
 interface WidgetSelectorProps {
   open: boolean;
@@ -32,6 +33,7 @@ export function WidgetSelector({
 }: WidgetSelectorProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [showCustomWidgetBuilder, setShowCustomWidgetBuilder] = useState(false);
 
   const { data: widgets, isLoading, isError, refetch } = useQuery<WidgetDefinition[]>({
     queryKey: ["/api/dashboard/widgets/available"],
@@ -76,6 +78,7 @@ export function WidgetSelector({
       warehouses: "Склады",
       finance: "Финансы",
       analytics: "Аналитика",
+      custom: "Мои виджеты",
     };
     return labels[category] || category;
   };
@@ -90,12 +93,18 @@ export function WidgetSelector({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-4xl max-h-[80vh]">
-        <DialogHeader>
-          <DialogTitle>Добавить виджет</DialogTitle>
-          <DialogDescription>
-            Доступны только блоки, на которые у вас есть права. Новый блок появится в конце списка.
-          </DialogDescription>
-        </DialogHeader>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <DialogHeader>
+            <DialogTitle>Добавить виджет</DialogTitle>
+            <DialogDescription>
+              Выберите готовый блок или создайте свой из доступных показателей.
+            </DialogDescription>
+          </DialogHeader>
+          <Button type="button" variant="outline" onClick={() => setShowCustomWidgetBuilder(true)}>
+            <WandSparkles className="mr-2 h-4 w-4" />
+            Создать виджет
+          </Button>
+        </div>
 
         <div className="relative mb-4">
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -211,6 +220,14 @@ export function WidgetSelector({
           </TabsContent>
         </Tabs>
       </DialogContent>
+      <CustomWidgetBuilderDialog
+        open={showCustomWidgetBuilder}
+        onOpenChange={setShowCustomWidgetBuilder}
+        onCreated={(widget) => {
+          onAddWidget(widget);
+          onOpenChange(false);
+        }}
+      />
     </Dialog>
   );
 }

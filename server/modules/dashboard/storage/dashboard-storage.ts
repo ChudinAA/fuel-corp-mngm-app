@@ -23,7 +23,7 @@ import {
   isSupportedBuiltinWidgetKey,
   widgetRequiredPermissions,
 } from "../dashboard-contract";
-import { getCustomWidgetKey } from "../custom-widget-contract";
+import { getCustomWidgetKey, getCustomWidgetMetric } from "../custom-widget-contract";
 import { queryCustomWidgetMetric } from "../custom-widget-data";
 
 export class DashboardStorage implements IDashboardStorage {
@@ -370,7 +370,11 @@ export class DashboardStorage implements IDashboardStorage {
   }
 
   async customWidgetIsInUse(ownerId: string, widgetId: string) {
-    const widgetKey = getCustomWidgetKey(widgetId);
+    const widget = await this.getCustomWidgetDefinition(ownerId, widgetId);
+    if (!widget) return false;
+    const metric = getCustomWidgetMetric(widget.metricKey);
+    if (!metric) return false;
+    const widgetKey = getCustomWidgetKey(widgetId, metric.module);
     const [dashboard] = await db.select({ widgets: dashboardConfigurations.widgets })
       .from(dashboardConfigurations)
       .where(eq(dashboardConfigurations.userId, ownerId))

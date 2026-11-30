@@ -13,6 +13,11 @@ export interface WidgetDefinition {
   configSchema?: any;
   isActive: boolean;
   createdAt: string;
+  isCustom?: boolean;
+  customWidgetId?: string;
+  metricKey?: string;
+  visualization?: "kpi" | "line" | "bar" | "table";
+  defaultConfig?: Record<string, unknown>;
 }
 
 export interface DashboardWidget {

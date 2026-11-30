@@ -40,6 +40,12 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.ok(sessionCookie);
 
   const testSuffix = randomUUID();
+  await pool.query(
+    `INSERT INTO widget_definitions
+       (widget_key, name, category, required_permissions, is_active)
+     VALUES ('test_w_0', 'Unsupported test widget', 'test', '[]'::jsonb, true)
+     ON CONFLICT (widget_key) DO UPDATE SET is_active = true`,
+  );
   const bases = await pool.query(
     "INSERT INTO bases (name, base_type) VALUES ($1, 'wholesale'), ($2, 'wholesale') RETURNING id, name",
     [`dashboard-base-a-${testSuffix}`, `dashboard-base-b-${testSuffix}`],
@@ -76,10 +82,29 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(available.response.status, 200);
   assert.ok(available.body.some((widget) => widget.widgetKey === "opt_summary"));
   assert.ok(available.body.some((widget) => widget.widgetKey === "refueling_summary"));
+  assert.equal(available.body.some((widget) => widget.widgetKey === "test_w_0"), false);
 
   const initial = await api("/api/dashboard/configuration");
   assert.equal(initial.response.status, 200);
-  assert.equal(initial.body, null);
+  assert.equal(initial.body.isDefault, true);
+  assert.ok(initial.body.widgets.some((item) => item.widgetKey === "opt_summary"));
+  assert.ok(initial.body.widgets.some((item) => item.widgetKey === "refueling_summary"));
+  const untouchedDefault = await pool.query(
+    "SELECT count(*)::int AS count FROM dashboard_configurations WHERE user_id = $1",
+    [registeredUser.id],
+  );
+  assert.equal(untouchedDefault.rows[0].count, 0, "viewing the role default must not create a personal configuration");
+  const registeredRole = await pool.query("SELECT role_id FROM users WHERE id = $1", [registeredUser.id]);
+  await pool.query(
+    `INSERT INTO dashboard_templates
+       (name, description, category, role_id, config_version, layout, widgets, is_system, is_active)
+     VALUES ('Test role default', 'Test fixture', 'role', $1, 2, $2::jsonb, $3::jsonb, true, true)`,
+    [registeredRole.rows[0].role_id, JSON.stringify(initial.body.layout), JSON.stringify(initial.body.widgets)],
+  );
+  const roleTemplateDefault = await api("/api/dashboard/configuration");
+  assert.equal(roleTemplateDefault.response.status, 200);
+  assert.equal(roleTemplateDefault.body.isDefault, true);
+  assert.equal(roleTemplateDefault.body.widgets.length, initial.body.widgets.length);
 
   const widget = {
     id: "opt-main",
@@ -200,6 +225,114 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.ok(reset.body.widgets.some((item) => item.widgetKey === "opt_summary"));
   assert.ok(reset.body.widgets.some((item) => item.widgetKey === "refueling_summary"));
 
+  const customCatalog = await api("/api/dashboard/widgets/custom/catalog");
+  assert.equal(customCatalog.response.status, 200);
+  assert.ok(customCatalog.body.some((item) => item.key === "opt.operation_count"));
+  assert.ok(customCatalog.body.some((item) => item.key === "refueling.profit"));
+
+  const customConfig = {
+    range: "custom",
+    from: "2026-01-01",
+    to: "2026-01-31",
+    groupBy: "day",
+  };
+  const customPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "opt.operation_count",
+      visualization: "line",
+      config: customConfig,
+    }),
+  });
+  assert.equal(customPreview.response.status, 200);
+  assert.equal(customPreview.body.value, 2);
+  assert.equal(customPreview.body.series.length, 2);
+
+  const createdCustomWidget = await api("/api/dashboard/widgets/custom", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Количество сделок по дням",
+      metricKey: "opt.operation_count",
+      visualization: "line",
+      defaultConfig: customConfig,
+    }),
+  });
+  assert.equal(createdCustomWidget.response.status, 201);
+  const customWidgetKey = createdCustomWidget.body.widgetKey;
+  assert.match(customWidgetKey, /^custom-opt-/);
+
+  const customData = await api(
+    `/api/dashboard/widget/${customWidgetKey}?range=custom&from=2026-01-01&to=2026-01-31&groupBy=day`,
+  );
+  assert.equal(customData.response.status, 200);
+  assert.equal(customData.body.value, 2);
+  const otherRegistration = await fetch(new URL("/api/auth/register", baseUrl), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: `dashboard-other-${randomUUID()}@example.test`,
+      password,
+      firstName: "Other",
+      lastName: "User",
+    }),
+  });
+  assert.equal(otherRegistration.status, 201);
+  const otherCookie = otherRegistration.headers.get("set-cookie")?.split(";", 1)[0];
+  assert.ok(otherCookie);
+  const foreignCustomData = await fetch(new URL(`/api/dashboard/widget/${customWidgetKey}`, baseUrl), {
+    headers: { Cookie: otherCookie },
+  });
+  assert.equal(foreignCustomData.status, 404, "custom widget data must be private to its owner");
+
+  const customAvailable = await api("/api/dashboard/widgets/available");
+  assert.ok(customAvailable.body.some((item) => item.widgetKey === customWidgetKey && item.isCustom));
+
+  const customInstance = {
+    id: "custom-widget-instance",
+    widgetKey: customWidgetKey,
+    x: 6,
+    y: 0,
+    w: 6,
+    h: 3,
+    config: customConfig,
+  };
+  const customLayout = [
+    { i: widget.id, x: 0, y: 0, w: 6, h: 3 },
+    { i: customInstance.id, x: 6, y: 0, w: 6, h: 3 },
+  ];
+  const customSave = await api("/api/dashboard/configuration", {
+    method: "POST",
+    body: JSON.stringify({ layout: customLayout, widgets: [widget, customInstance] }),
+  });
+  assert.equal(customSave.response.status, 200);
+  assert.ok(customSave.body.widgets.some((item) => item.widgetKey === customWidgetKey));
+
+  const customTemplate = await api("/api/dashboard/templates", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Шаблон с личным виджетом",
+      layout: customLayout,
+      widgets: [widget, customInstance],
+    }),
+  });
+  assert.equal(customTemplate.response.status, 200);
+  assert.ok(customTemplate.body.widgets.some((item) => item.widgetKey === customWidgetKey));
+  const customDeleteInUse = await api(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}`, {
+    method: "DELETE",
+  });
+  assert.equal(customDeleteInUse.response.status, 409);
+
+  const unsupportedMetric = await api("/api/dashboard/widgets/custom", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Недоступный показатель",
+      metricKey: "opt.private_table",
+      visualization: "table",
+      defaultConfig: { range: "month" },
+    }),
+  });
+  assert.equal(unsupportedMetric.response.status, 400);
+
   const restrictedRole = await pool.query(
     "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
     [`dashboard-restricted-${randomUUID()}`, ["refueling.view"]],
@@ -216,6 +349,9 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(privateOptions.response.status, 403);
   const filteredConfiguration = await api("/api/dashboard/configuration");
   assert.equal(filteredConfiguration.body.widgets.some((item) => item.widgetKey === "opt_summary"), false);
+  assert.equal(filteredConfiguration.body.widgets.some((item) => item.widgetKey === customWidgetKey), false);
+  const deniedCustomData = await api(`/api/dashboard/widget/${customWidgetKey}?range=month`);
+  assert.equal(deniedCustomData.response.status, 403);
 
   const deniedWrite = await api("/api/dashboard/configuration", {
     method: "POST",

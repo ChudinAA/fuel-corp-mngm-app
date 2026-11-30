@@ -113,11 +113,11 @@ export function getCustomWidgetMetric(metricKey: string): CustomWidgetMetric | u
   return CUSTOM_WIDGET_METRICS.find((metric) => metric.key === metricKey);
 }
 
-export function getCustomWidgetKey(id: string) {
-  return `custom-${id}`;
+export function getCustomWidgetKey(id: string, module: "opt" | "refueling") {
+  return `custom-${module}-${id}`;
 }
 
 export function getCustomWidgetId(widgetKey: string) {
-  const match = /^custom-([0-9a-f-]{36})$/i.exec(widgetKey);
+  const match = /^custom-(?:opt|refueling)-([0-9a-f-]{36})$/i.exec(widgetKey);
   return match?.[1];
 }

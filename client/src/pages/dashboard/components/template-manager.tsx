@@ -6,7 +6,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useErrorModal } from "@/hooks/use-error-modal";
-import { Trash2, Download, Upload, CheckCircle2, Loader2 } from "lucide-react";
+import { Trash2, Download, Upload, CheckCircle2, Loader2, WandSparkles } from "lucide-react";
+import { CustomWidgetBuilderDialog } from "./custom-widget-builder-dialog";
+import type { WidgetDefinition } from "../types";
 
 interface DashboardTemplate {
   id: string;
@@ -25,6 +27,7 @@ interface DashboardTemplate {
 }
 
 export function TemplateManager() {
+  const [showCustomWidgetBuilder, setShowCustomWidgetBuilder] = useState(false);
   const { toast } = useToast();
   const { showError, ErrorModalComponent } = useErrorModal();
   const queryClient = useQueryClient();
@@ -129,9 +132,13 @@ export function TemplateManager() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold">Шаблоны дашбордов</h2>
-          <p className="text-muted-foreground">Применяйте готовые шаблоны для быстрой настройки</p>
+          <p className="text-muted-foreground">Применяйте шаблоны или создайте свой блок для личного дашборда</p>
         </div>
         <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setShowCustomWidgetBuilder(true)}>
+            <WandSparkles className="mr-2 h-4 w-4" />
+            Создать виджет
+          </Button>
           <Button variant="outline" onClick={handleExport} title="Экспортировать текущую конфигурацию дашборда в JSON файл">
             <Download className="mr-2 h-4 w-4" />
             Экспорт
@@ -172,12 +179,17 @@ export function TemplateManager() {
                   <div className="text-sm text-muted-foreground">
                     Виджетов: {template.widgets.length}
                   </div>
+                  {template.widgets.length === 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      В этом шаблоне нет блоков, доступных вашей роли.
+                    </p>
+                  )}
                   <div className="flex gap-2">
                     <Button
                       size="sm"
                       className="flex-1"
                       onClick={() => applyTemplateMutation.mutate(template.id)}
-                      disabled={applyTemplateMutation.isPending}
+                      disabled={applyTemplateMutation.isPending || template.widgets.length === 0}
                     >
                       {applyTemplateMutation.isPending ? (
                         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -209,6 +221,17 @@ export function TemplateManager() {
         </Card>
       )}
       <ErrorModalComponent />
+      <CustomWidgetBuilderDialog
+        open={showCustomWidgetBuilder}
+        onOpenChange={setShowCustomWidgetBuilder}
+        onCreated={(widget: WidgetDefinition) => {
+          queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widgets/available"] });
+          toast({
+            title: "Виджет создан",
+            description: `${widget.name} доступен в каталоге блоков. Добавьте его на дашборд, затем сохраните личный шаблон.`,
+          });
+        }}
+      />
     </div>
   );
 }

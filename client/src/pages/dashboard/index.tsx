@@ -191,6 +191,9 @@ export default function CustomizableDashboard() {
       y: widgets.reduce((max, item) => Math.max(max, item.y + item.h), 0),
       w: widgetDefinition.defaultWidth,
       h: widgetDefinition.defaultHeight,
+      ...(widgetDefinition.isCustom && widgetDefinition.defaultConfig
+        ? { config: widgetDefinition.defaultConfig }
+        : {}),
     };
     setWidgets((current) => [...current, widget]);
     setShowWidgetSelector(false);

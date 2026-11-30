@@ -11,6 +11,7 @@ const RecentOperationsWidget = lazy(() => import("./widgets/recent-operations-wi
 const WarehouseBalancesWidget = lazy(() => import("./widgets/warehouse-balances-widget"));
 const WeekStatsWidget = lazy(() => import("./widgets/week-stats-widget"));
 const SalesSummaryWidget = lazy(() => import("./widgets/sales-summary-widget"));
+const CustomDashboardWidget = lazy(() => import("./widgets/custom-dashboard-widget"));
 
 // Widget registry mapping widget keys to components
 export const WIDGET_REGISTRY: Record<string, React.ComponentType<WidgetProps>> = {
@@ -27,5 +28,6 @@ export const WIDGET_REGISTRY: Record<string, React.ComponentType<WidgetProps>> =
 
 // Get widget component by key
 export function getWidgetComponent(widgetKey: string): React.ComponentType<WidgetProps> | null {
+  if (/^custom-[0-9a-f-]{36}$/i.test(widgetKey)) return CustomDashboardWidget;
   return WIDGET_REGISTRY[widgetKey] || null;
 }

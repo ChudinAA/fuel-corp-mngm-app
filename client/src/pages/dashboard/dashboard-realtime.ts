@@ -23,8 +23,12 @@ const DASHBOARD_WIDGETS_BY_ENTITY: Record<string, string[]> = {
 };
 
 export function dashboardWidgetQueryKeysForEntity(entity: string): string[][] {
-  return (DASHBOARD_WIDGETS_BY_ENTITY[entity] ?? [])
+  const keys = (DASHBOARD_WIDGETS_BY_ENTITY[entity] ?? [])
     .map((widgetKey) => [`/api/dashboard/widget/${widgetKey}`]);
+  if (entity === "opt" || entity === "refueling") {
+    keys.push(["/api/dashboard/custom-widget-data", entity]);
+  }
+  return keys;
 }
 
 export function dashboardWidgetFilterQueryKeysForEntity(entity: string): string[][] {
