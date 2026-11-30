@@ -2171,6 +2171,21 @@ test("authenticated browser can load the core business pages", async () => {
       );
       await delay(500);
 
+      if (route === "/admin/settings") {
+        const retentionSettings = await waitForExpression(
+          cdp,
+          `(() => {
+            const input = document.querySelector('[data-testid="input-activity-retention-days"]');
+            const toggle = document.querySelector('[data-testid="switch-activity-retention-enabled"]');
+            return input?.value === "90" && toggle
+              ? { retentionDays: input.value, enabled: toggle.getAttribute("aria-checked") }
+              : null;
+          })()`,
+          "the chosen 90-day policy with cleanup disabled",
+        );
+        assert.deepEqual(retentionSettings, { retentionDays: "90", enabled: "false" });
+      }
+
       assert.notEqual(
         state.heading,
         "Страница не найдена",

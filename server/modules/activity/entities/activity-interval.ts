@@ -16,6 +16,7 @@ export const userActivityIntervals = pgTable(
   (table) => [
     index("user_activity_user_started_idx").on(table.userId, table.startedAt),
     index("user_activity_open_client_idx").on(table.userId, table.clientId, table.endedAt),
+    index("user_activity_ended_at_retention_idx").on(table.endedAt),
   ],
 );
 

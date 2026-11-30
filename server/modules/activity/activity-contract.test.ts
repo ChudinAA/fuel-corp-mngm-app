@@ -6,6 +6,11 @@ import {
   buildActivityWeekComparisonWindows,
   mergeActivityIntervals,
 } from "./services/activity-service";
+import {
+  activityRetentionCutoff,
+  activityRetentionUpdateSchema,
+  parseActivityRetentionPolicy,
+} from "./services/activity-retention";
 
 test("heartbeat accepts only a UUID and does not accept client-supplied identity", () => {
   assert.equal(activityHeartbeatSchema.safeParse({ clientId: "54f89f5a-fab4-4de4-9a19-2220cfeeefff" }).success, true);
@@ -99,4 +104,34 @@ test("weekly comparisons use the same local calendar days in the previous week",
   assert.equal(selectedDays.comparisonFrom, "2026-11-18");
   assert.equal(selectedDays.comparisonToExclusive, "2026-11-20");
   assert.equal(selectedDays.period, "selected_days");
+});
+
+test("activity retention remains disabled until a valid period is configured", () => {
+  assert.deepEqual(parseActivityRetentionPolicy(null), {
+    retentionDays: null,
+    enabled: false,
+  });
+  assert.equal(activityRetentionUpdateSchema.safeParse({
+    retentionDays: null,
+    enabled: true,
+  }).success, false);
+  assert.equal(activityRetentionUpdateSchema.safeParse({
+    retentionDays: 90,
+    enabled: true,
+  }).success, true);
+  assert.equal(activityRetentionUpdateSchema.safeParse({
+    retentionDays: 0,
+    enabled: false,
+  }).success, false);
+  assert.deepEqual(parseActivityRetentionPolicy("invalid"), {
+    retentionDays: null,
+    enabled: false,
+  });
+});
+
+test("activity retention cutoff uses UTC-naive timestamps and full-day durations", () => {
+  assert.equal(
+    activityRetentionCutoff(new Date("2026-11-28T12:00:00.000Z"), 30),
+    "2026-10-29 12:00:00",
+  );
 });

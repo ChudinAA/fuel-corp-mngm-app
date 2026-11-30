@@ -26,6 +26,7 @@ import {
   Globe,
   Loader2,
 } from "lucide-react";
+import { ActivityRetentionSettingsCard } from "./activity-retention-settings-card";
 
 const profileSchema = z.object({
   firstName: z.string().min(1, "Имя обязательно"),
@@ -132,6 +133,8 @@ export default function SettingsPage() {
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-6">
+
+          <ActivityRetentionSettingsCard />
 
           {/* ── Профиль ── */}
           <Card>

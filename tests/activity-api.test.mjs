@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import pg from "pg";
+import { pool as activityDbPool } from "../server/db.ts";
+import { activityRetentionCutoff } from "../server/modules/activity/services/activity-retention.ts";
+import { runActivityRetentionCleanup } from "../server/modules/activity/services/activity-maintenance-worker.ts";
 
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -12,6 +15,8 @@ let sessionCookie = "";
 let userId = "";
 let originalRoleId = null;
 let temporaryRoleId = null;
+let originalActivityRetentionSetting;
+let activityRetentionSettingCaptured = false;
 
 async function api(path, init = {}) {
   const headers = new Headers(init.headers);
@@ -40,8 +45,20 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
       await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [originalRoleId, userId]);
       await pool.query("DELETE FROM user_activity_intervals WHERE user_id = $1", [userId]);
     }
+    if (activityRetentionSettingCaptured) {
+      if (originalActivityRetentionSetting === undefined) {
+        await pool.query("DELETE FROM app_settings WHERE key = 'activity_retention_policy'");
+      } else {
+        await pool.query(
+          `INSERT INTO app_settings (key, value) VALUES ('activity_retention_policy', $1)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          [originalActivityRetentionSetting],
+        );
+      }
+    }
     if (temporaryRoleId) await pool.query("DELETE FROM roles WHERE id = $1", [temporaryRoleId]);
     await pool.end();
+    await activityDbPool.end();
   });
 
   const anonymous = await fetch(new URL("/api/activity/me?from=2026-11-28&to=2026-11-28", baseUrl));
@@ -58,6 +75,31 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
   originalRoleId = registered.roleId;
   sessionCookie = registration.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
   assert.ok(sessionCookie);
+
+  const originalRetentionSetting = await pool.query(
+    "SELECT value FROM app_settings WHERE key = 'activity_retention_policy'",
+  );
+  activityRetentionSettingCaptured = true;
+  if (originalRetentionSetting.rowCount > 0) {
+    originalActivityRetentionSetting = originalRetentionSetting.rows[0].value;
+  }
+  const retentionSettings = await api("/api/settings/activity-retention");
+  assert.equal(retentionSettings.response.status, 200);
+  assert.equal(retentionSettings.body.retentionDays, 90);
+  assert.equal(retentionSettings.body.enabled, false);
+  assert.deepEqual(
+    (await api("/api/settings/activity-retention", {
+      method: "PUT",
+      body: JSON.stringify({ retentionDays: null, enabled: true }),
+    })).response.status,
+    400,
+  );
+  const savedRetention = await api("/api/settings/activity-retention", {
+    method: "PUT",
+    body: JSON.stringify({ retentionDays: 30, enabled: false }),
+  });
+  assert.equal(savedRetention.response.status, 200);
+  assert.deepEqual(savedRetention.body, { retentionDays: 30, enabled: false });
 
   const clientId = randomUUID();
   assert.equal((await api("/api/activity/heartbeat", { method: "POST", body: JSON.stringify({ clientId }) })).response.status, 204);
@@ -223,6 +265,60 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
   assert.ok(expired.rows.some((row) => row.end_reason === "idle_timeout" && row.count === 1));
   assert.ok(expired.rows.some((row) => row.end_reason === null && row.count === 1));
 
+  const retentionNow = new Date("2026-03-20T12:00:00.000Z");
+  const staleEnd = new Date(retentionNow.getTime() - 60 * 24 * 60 * 60 * 1000).toISOString();
+  const recentEnd = new Date(retentionNow.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const cutoff = activityRetentionCutoff(retentionNow, 30);
+  await pool.query(
+    `INSERT INTO user_activity_intervals
+       (user_id, client_id, started_at, last_heartbeat_at, ended_at, end_reason)
+     SELECT $1, 'retention-test-stale-' || n, $2, $2, $2, 'client_closed'
+     FROM generate_series(1, 501) AS n`,
+    [userId, staleEnd],
+  );
+  await pool.query(
+    `INSERT INTO user_activity_intervals
+       (user_id, client_id, started_at, last_heartbeat_at, ended_at, end_reason)
+     VALUES
+       ($1, 'retention-test-boundary', $2, $2, $2, 'client_closed'),
+       ($1, 'retention-test-recent', $3, $3, $3, 'client_closed'),
+       ($1, 'retention-test-open', $2, $4, NULL, NULL)`,
+    [userId, cutoff, recentEnd, retentionNow.toISOString()],
+  );
+  assert.equal(await runActivityRetentionCleanup(retentionNow), 0);
+  const enabledRetention = await api("/api/settings/activity-retention", {
+    method: "PUT",
+    body: JSON.stringify({ retentionDays: 30, enabled: true }),
+  });
+  assert.equal(enabledRetention.response.status, 200);
+  assert.equal(await runActivityRetentionCleanup(retentionNow), 500);
+  const firstRetentionRun = await api("/api/settings/activity-retention");
+  assert.deepEqual(firstRetentionRun.body.lastRun, {
+    at: retentionNow.toISOString(),
+    deletedCount: 500,
+  });
+  const staleAfterFirstPass = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM user_activity_intervals
+     WHERE user_id = $1 AND client_id LIKE 'retention-test-stale-%'`,
+    [userId],
+  );
+  assert.equal(staleAfterFirstPass.rows[0].count, 1);
+  assert.equal(await runActivityRetentionCleanup(retentionNow), 1);
+  assert.equal(await runActivityRetentionCleanup(retentionNow), 0);
+  const retainedIntervals = await pool.query(
+    `SELECT client_id, ended_at IS NULL AS is_open FROM user_activity_intervals
+     WHERE user_id = $1 AND client_id LIKE 'retention-test-%'`,
+    [userId],
+  );
+  assert.deepEqual(
+    retainedIntervals.rows.map((row) => [row.client_id, row.is_open]).sort(),
+    [
+      ["retention-test-boundary", false],
+      ["retention-test-open", true],
+      ["retention-test-recent", false],
+    ],
+  );
+
   const role = await pool.query(
     "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
     [`activity-viewer-${randomUUID()}`, []],
@@ -232,6 +328,11 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
   assert.equal((await api(`/api/activity/users?${query}`)).response.status, 403);
   assert.equal((await api(`/api/activity/users/export?${query}`)).response.status, 403);
   assert.equal((await api(`/api/activity/users/${userId}?${query}`)).response.status, 403);
+  assert.equal((await api("/api/settings/activity-retention")).response.status, 403);
+  assert.equal((await api("/api/settings/activity-retention", {
+    method: "PUT",
+    body: JSON.stringify({ retentionDays: 30, enabled: true }),
+  })).response.status, 403);
   const deniedAudit = await pool.query(
     "SELECT COUNT(*)::int AS count FROM audit_log WHERE entity_type = 'user_activity_report' AND user_id = $1",
     [userId],
