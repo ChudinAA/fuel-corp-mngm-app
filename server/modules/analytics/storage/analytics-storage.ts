@@ -3,7 +3,7 @@ import { eq, desc, sql, and, isNull, gte, lte, lt, between } from "drizzle-orm";
 import { db } from "server/db";
 import {
   opt, aircraftRefueling, savedReports, suppliers, customers, warehouseTransactions, bases,
-  cashflowTransactions, planEntries, budgetIncomeExpense,
+  cashflowTransactions, planEntries, budgetIncomeExpense, exchangeDeals,
 } from "@shared/schema";
 import { IAnalyticsStorage, AnalyticsData, AnalyticsSummary, AssistantAnalyticsSummary } from "./types";
 import type { SavedReport } from "../../reports/storage/types";
@@ -61,7 +61,7 @@ export class AnalyticsStorage implements IAnalyticsStorage {
   async getAssistantAnalyticsSummary(
     startDate: string,
     endDate: string,
-    module: "opt" | "refueling" | "cashflow" | "warehouse" | "planning" | "budget",
+    module: "opt" | "refueling" | "cashflow" | "warehouse" | "planning" | "budget" | "exchange",
     basisId?: string,
   ): Promise<AssistantAnalyticsSummary> {
     const endExclusive = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
@@ -151,6 +151,36 @@ export class AnalyticsStorage implements IAnalyticsStorage {
         totalRevenue: Number(row?.totalRevenue ?? 0),
         totalExpenses: Number(row?.totalExpenses ?? 0),
         netProfit: Number(row?.netProfit ?? 0),
+      };
+    }
+
+    if (module === "exchange") {
+      const effectiveWeight = sql`COALESCE(
+        NULLIF(CAST(${exchangeDeals.actualWeightTon} AS NUMERIC), 0),
+        CAST(${exchangeDeals.weightTon} AS NUMERIC),
+        0
+      )`;
+      const [row] = await db.select({
+        operationCount: sql<number>`COUNT(*)`,
+        totalVolumeTonnes: sql<string>`COALESCE(SUM(${effectiveWeight}), 0)::text`,
+        totalAmount: sql<string>`COALESCE(SUM(
+          CAST(${exchangeDeals.pricePerTon} AS NUMERIC) * ${effectiveWeight}
+        ), 0)::text`,
+      })
+        .from(exchangeDeals)
+        .where(and(
+          gte(exchangeDeals.dealDate, startDate),
+          lt(exchangeDeals.dealDate, endExclusive),
+          isNull(exchangeDeals.deletedAt),
+          sql`COALESCE(${exchangeDeals.isDraft}, false) = false`,
+        ));
+      const totalVolumeTonnes = Number(row?.totalVolumeTonnes ?? 0);
+      const totalAmount = Number(row?.totalAmount ?? 0);
+      return {
+        operationCount: Number(row?.operationCount ?? 0),
+        totalVolumeTonnes,
+        totalAmount,
+        averagePricePerTon: totalVolumeTonnes > 0 ? totalAmount / totalVolumeTonnes : 0,
       };
     }
 

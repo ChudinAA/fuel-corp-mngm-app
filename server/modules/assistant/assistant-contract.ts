@@ -29,6 +29,10 @@ export const assistantModules = {
     title: "Бюджет доходов и расходов", permission: "budget.view", reportUrl: "/reports/budget",
     metrics: "количество месяцев, объём продаж, выручка, расходы и чистая прибыль",
   },
+  exchange: {
+    title: "Сделки биржи", permission: "exchange-deals.view", reportUrl: "/exchange-deals",
+    metrics: "количество сделок, объём в тоннах, стоимость сделок и средняя цена за тонну",
+  },
 } as const;
 
 export type AssistantModule = keyof typeof assistantModules;
@@ -44,7 +48,7 @@ export const assistantQuestionSchema = z.object({
 }).strict();
 
 export const analyticsSummaryToolInputSchema = z.object({
-  module: z.enum(["opt", "refueling", "cashflow", "warehouse", "planning", "budget"]),
+  module: z.enum(["opt", "refueling", "cashflow", "warehouse", "planning", "budget", "exchange"]),
   startDate: z.string().refine(isRealIsoDate, "Укажите существующую дату в формате ГГГГ-ММ-ДД"),
   endDate: z.string().refine(isRealIsoDate, "Укажите существующую дату в формате ГГГГ-ММ-ДД"),
 }).strict().superRefine((value, context) => {

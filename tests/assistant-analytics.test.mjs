@@ -122,6 +122,14 @@ async function seedSummaryRows(userId) {
             ('2026-02-01 00:00:00', 500, '50000', '40000', '10000', $1, NULL)`,
     [userId],
   );
+  await pool.query(
+    `INSERT INTO exchange_deals
+       (deal_date, price_per_ton, weight_ton, actual_weight_ton, is_draft, deleted_at)
+     VALUES ('2026-01-01', 1000, 2, 1.5, false, NULL),
+            ('2026-01-31', 2000, 3, NULL, true, NULL),
+            ('2026-01-31', 9000, 9, NULL, false, NOW()),
+            ('2026-02-01', 50000, 50, NULL, false, NULL)`,
+  );
 }
 
 test("assistant summaries match isolated PostgreSQL fixtures and enforce access", async (t) => {
@@ -225,4 +233,23 @@ test("assistant summaries match isolated PostgreSQL fixtures and enforce access"
     assert.ok(deniedEvents.some((event) => event.event === "error"), `${module} role must not query ${forbiddenModule}`);
     assert.equal(deniedEvents.some((event) => event.event === "sources"), false);
   }
+
+  await setRole(user.id, ["reports.view", "exchange-deals.view"]);
+  const exchangeEvents = await requestSummary("exchange");
+  const exchangeSource = exchangeEvents.find((event) => event.event === "sources")?.data.sources[0];
+  assert.deepEqual(exchangeSource?.metrics, {
+    operationCount: 1,
+    totalVolumeTonnes: 1.5,
+    totalAmount: 1500,
+    averagePricePerTon: 1000,
+  });
+  assert.equal(exchangeSource?.title, "Сделки биржи");
+  assert.equal(exchangeSource?.reportUrl, "/exchange-deals");
+
+  await setRole(user.id, ["reports.view", "exchange.view"]);
+  const deniedExchange = await api("/api/assistant/chat", {
+    method: "POST",
+    body: JSON.stringify({ question: "integration test module=exchange" }),
+  });
+  assert.equal(deniedExchange.response.status, 403);
 });

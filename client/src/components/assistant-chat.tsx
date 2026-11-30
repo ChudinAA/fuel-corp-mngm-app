@@ -16,7 +16,7 @@ interface AssistantStatus {
 interface AssistantSource {
   title: string;
   period: { startDate: string; endDate: string };
-  module: "opt" | "refueling" | "cashflow" | "warehouse" | "planning" | "budget";
+  module: "opt" | "refueling" | "cashflow" | "warehouse" | "planning" | "budget" | "exchange";
   reportUrl: string;
   metrics: Record<string, number>;
 }
@@ -39,6 +39,8 @@ const assistantMetricLabels: Record<string, { label: string; unit?: string; digi
   totalProfit: { label: "Прибыль", unit: " ₽" },
   totalVolumeTonnes: { label: "Объём", unit: " т", digits: 5 },
   averageMargin: { label: "Средняя маржа", unit: "%" },
+  totalAmount: { label: "Стоимость сделок", unit: " ₽" },
+  averagePricePerTon: { label: "Средняя цена", unit: " ₽/т" },
   inflow: { label: "Поступления", unit: " ₽" },
   outflow: { label: "Расходы", unit: " ₽" },
   netCashflow: { label: "Чистый поток", unit: " ₽" },

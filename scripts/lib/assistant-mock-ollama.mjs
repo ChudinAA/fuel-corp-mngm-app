@@ -26,7 +26,7 @@ export async function startAssistantMockOllama() {
     }
 
     const question = body.messages?.find((message) => message.role === "user")?.content ?? "";
-    const requestedModule = question.match(/module=(opt|refueling|cashflow|warehouse|planning|budget)/)?.[1]
+    const requestedModule = question.match(/module=(opt|refueling|cashflow|warehouse|planning|budget|exchange)/)?.[1]
       ?? body.tools?.[0]?.function?.parameters?.properties?.module?.enum?.[0]
       ?? "opt";
     response.writeHead(200, { "Content-Type": "application/json" });

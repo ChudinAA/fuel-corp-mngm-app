@@ -27,6 +27,8 @@ export interface AssistantAnalyticsSummary {
   totalProfit?: number;
   totalVolumeTonnes?: number;
   averageMargin?: number;
+  totalAmount?: number;
+  averagePricePerTon?: number;
   inflow?: number;
   outflow?: number;
   netCashflow?: number;
@@ -59,7 +61,7 @@ export interface IAnalyticsStorage {
   getAssistantAnalyticsSummary(
     startDate: string,
     endDate: string,
-    module: "opt" | "refueling" | "cashflow" | "warehouse" | "planning" | "budget",
+    module: "opt" | "refueling" | "cashflow" | "warehouse" | "planning" | "budget" | "exchange",
     basisId?: string,
   ): Promise<AssistantAnalyticsSummary>;
   getDashboardSummaryBases(module: "opt" | "refueling"): Promise<Array<{ id: string; name: string }>>;
