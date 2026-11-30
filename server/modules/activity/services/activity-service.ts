@@ -1,6 +1,7 @@
 import { and, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db } from "../../../db";
 import { users } from "../../users/entities/users";
+import { roles } from "../../users/entities/roles";
 import { userActivityIntervals } from "../entities/activity-interval";
 import { activityLimits } from "../activity-contract";
 import {
@@ -409,17 +410,28 @@ export async function getActivityUsers(
   from: string,
   to: string,
   timeZone = "Europe/Moscow",
+  roleIds: string[] = [],
 ) {
   const activeUsers = await db.select({
     id: users.id,
     firstName: users.firstName,
     lastName: users.lastName,
-  }).from(users).where(isNull(users.deletedAt));
+  }).from(users).where(and(
+    isNull(users.deletedAt),
+    ...(roleIds.length ? [inArray(users.roleId, roleIds)] : []),
+  ));
   const reports = await getActivityReportsForUsers(activeUsers.map((user) => user.id), from, to, timeZone);
   return activeUsers.map((user) => ({
     ...user,
     ...(reports.get(user.id) ?? { totalSeconds: 0, days: [], weeks: [], timeZone }),
   }));
+}
+
+export async function getActivityRoles() {
+  return db.select({ id: roles.id, name: roles.name })
+    .from(roles)
+    .where(isNull(roles.deletedAt))
+    .orderBy(roles.name);
 }
 
 export function mergeActivityIntervals(

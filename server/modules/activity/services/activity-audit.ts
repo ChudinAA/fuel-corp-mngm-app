@@ -9,6 +9,7 @@ interface ActivityReportAudit {
   to: string;
   timeZone: string;
   targetUserId?: string;
+  roleIds?: string[];
 }
 
 export async function auditActivityReportAccess(
@@ -29,6 +30,7 @@ export async function auditActivityReportAccess(
       from: report.from,
       to: report.to,
       timeZone: report.timeZone,
+      ...(report.roleIds ? { roleIds: report.roleIds } : {}),
       ...(report.targetUserId ? { targetUserId: report.targetUserId } : {}),
     },
     context: {

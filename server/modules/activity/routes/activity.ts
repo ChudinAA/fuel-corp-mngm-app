@@ -1,9 +1,11 @@
 import type { Express, Request, Response } from "express";
+import { z } from "zod";
 import { requireAuth, requirePermission } from "../../../middleware/middleware";
 import { storage } from "../../../storage/index";
 import { activityHeartbeatSchema, activityRangeSchema } from "../activity-contract";
 import {
   closeActivityClient,
+  getActivityRoles,
   getActivityUsers,
   getUserActivityReport,
   recordActivityHeartbeat,
@@ -22,6 +24,20 @@ function readRange(req: Request, res: Response) {
     return null;
   }
   return parsed.data;
+}
+
+function readRoleIds(req: Request, res: Response): string[] | null {
+  const raw = req.query.roleId;
+  if (raw === undefined) return [];
+  const parsed = z.union([
+    z.string().uuid().transform((value) => [value]),
+    z.array(z.string().uuid()),
+  ]).safeParse(raw);
+  if (!parsed.success) {
+    res.status(400).json({ message: "Некорректный фильтр ролей" });
+    return null;
+  }
+  return [...new Set(parsed.data)].sort();
 }
 
 async function requireActiveUser(userId: string, res: Response) {
@@ -76,30 +92,44 @@ export function registerActivityRoutes(app: Express): void {
   app.get("/api/activity/users", requireAuth, requirePermission("activity", "view"), async (req, res) => {
     const range = readRange(req, res);
     if (!range) return;
+    const roleIds = readRoleIds(req, res);
+    if (!roleIds) return;
     try {
       await auditActivityReportAccess(req, {
         scope: "team_summary",
         from: range.from,
         to: range.to,
         timeZone: range.timeZone,
+        roleIds,
       });
-      res.json(await getActivityUsers(range.from, range.to, range.timeZone));
+      res.json(await getActivityUsers(range.from, range.to, range.timeZone, roleIds));
     } catch {
       res.status(500).json({ message: "Не удалось загрузить сводку активности" });
+    }
+  });
+
+  app.get("/api/activity/roles", requireAuth, requirePermission("activity", "view"), async (req, res) => {
+    try {
+      res.json(await getActivityRoles());
+    } catch {
+      res.status(500).json({ message: "Не удалось загрузить список ролей" });
     }
   });
 
   app.get("/api/activity/users/export", requireAuth, requirePermission("activity", "view"), async (req, res) => {
     const range = readRange(req, res);
     if (!range) return;
+    const roleIds = readRoleIds(req, res);
+    if (!roleIds) return;
     try {
       await auditActivityReportAccess(req, {
         scope: "team_export",
         from: range.from,
         to: range.to,
         timeZone: range.timeZone,
+        roleIds,
       });
-      const users = await getActivityUsers(range.from, range.to, range.timeZone);
+      const users = await getActivityUsers(range.from, range.to, range.timeZone, roleIds);
       const csv = buildActivityCsv(users, range.from, range.to, range.timeZone);
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader(

@@ -15,6 +15,7 @@ let sessionCookie = "";
 let userId = "";
 let originalRoleId = null;
 let temporaryRoleId = null;
+let emptyRoleId = null;
 let originalActivityRetentionSetting;
 let activityRetentionSettingCaptured = false;
 
@@ -57,6 +58,7 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
       }
     }
     if (temporaryRoleId) await pool.query("DELETE FROM roles WHERE id = $1", [temporaryRoleId]);
+    if (emptyRoleId) await pool.query("DELETE FROM roles WHERE id = $1", [emptyRoleId]);
     await pool.end();
     await activityDbPool.end();
   });
@@ -239,6 +241,80 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
   assert.equal(exportAudit.rows[0].time_zone, timeZone);
   assert.equal(exportAudit.rows[0].scope, "team_export");
 
+  const filterRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`activity-filter-${randomUUID()}`, ["activity.view"]],
+  );
+  temporaryRoleId = filterRole.rows[0].id;
+  const noMembersRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`activity-empty-${randomUUID()}`, ["activity.view"]],
+  );
+  emptyRoleId = noMembersRole.rows[0].id;
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [temporaryRoleId, userId]);
+
+  const availableRoles = await api("/api/activity/roles");
+  assert.equal(availableRoles.response.status, 200);
+  assert.ok(availableRoles.body.some((role) => role.id === temporaryRoleId));
+  const directFilteredQuery = new URLSearchParams({
+    from: today,
+    to: today,
+    timeZone,
+    roleId: temporaryRoleId,
+  }).toString();
+  const directFilteredReport = await api(`/api/activity/users?${directFilteredQuery}`);
+  assert.equal(directFilteredReport.response.status, 200);
+  assert.deepEqual(directFilteredReport.body.map((entry) => entry.id), [userId]);
+  const multiRoleQuery = new URLSearchParams({
+    from: today,
+    to: today,
+    timeZone,
+  });
+  multiRoleQuery.append("roleId", temporaryRoleId);
+  multiRoleQuery.append("roleId", emptyRoleId);
+  const multiRoleReport = await api(`/api/activity/users?${multiRoleQuery}`);
+  assert.equal(multiRoleReport.response.status, 200);
+  assert.deepEqual(multiRoleReport.body.map((entry) => entry.id), [userId]);
+  const noMembersQuery = new URLSearchParams({
+    from: today,
+    to: today,
+    timeZone,
+    roleId: emptyRoleId,
+  }).toString();
+  const noMembersReport = await api(`/api/activity/users?${noMembersQuery}`);
+  assert.equal(noMembersReport.response.status, 200);
+  assert.deepEqual(noMembersReport.body, []);
+  const summaryFilterAudit = await pool.query(
+    `SELECT new_data -> 'roleIds' AS role_ids
+     FROM audit_log
+     WHERE entity_type = 'user_activity_report' AND user_id = $1
+       AND new_data ->> 'scope' = 'team_summary'
+     ORDER BY created_at DESC LIMIT 1`,
+    [userId],
+  );
+  assert.deepEqual(summaryFilterAudit.rows[0].role_ids, [emptyRoleId]);
+  const filteredCsvResponse = await fetch(new URL(`/api/activity/users/export?${noMembersQuery}`, baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(filteredCsvResponse.status, 200);
+  assert.doesNotMatch(await filteredCsvResponse.text(), /Activity/);
+  const filteredAudit = await pool.query(
+    `SELECT new_data -> 'roleIds' AS role_ids, new_data ->> 'scope' AS scope
+     FROM audit_log
+     WHERE entity_type = 'user_activity_report' AND user_id = $1
+     ORDER BY created_at DESC LIMIT 1`,
+    [userId],
+  );
+  assert.deepEqual(filteredAudit.rows[0].role_ids, [emptyRoleId]);
+  assert.equal(filteredAudit.rows[0].scope, "team_export");
+  assert.equal((await api(`/api/activity/users?${new URLSearchParams({
+    from: today,
+    to: today,
+    timeZone,
+    roleId: "not-a-role-id",
+  })}`)).response.status, 400);
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [originalRoleId, userId]);
+
   const staleClientId = randomUUID();
   assert.equal((await api("/api/activity/heartbeat", {
     method: "POST",
@@ -319,14 +395,15 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
     ],
   );
 
-  const role = await pool.query(
-    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
-    [`activity-viewer-${randomUUID()}`, []],
+  const reportAuditBeforeDeniedRequests = await pool.query(
+    "SELECT COUNT(*)::int AS count FROM audit_log WHERE entity_type = 'user_activity_report' AND user_id = $1",
+    [userId],
   );
-  temporaryRoleId = role.rows[0].id;
+  await pool.query("UPDATE roles SET permissions = $1 WHERE id = $2", [[], temporaryRoleId]);
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [temporaryRoleId, userId]);
   assert.equal((await api(`/api/activity/users?${query}`)).response.status, 403);
   assert.equal((await api(`/api/activity/users/export?${query}`)).response.status, 403);
+  assert.equal((await api("/api/activity/roles")).response.status, 403);
   assert.equal((await api(`/api/activity/users/${userId}?${query}`)).response.status, 403);
   assert.equal((await api("/api/settings/activity-retention")).response.status, 403);
   assert.equal((await api("/api/settings/activity-retention", {
@@ -337,7 +414,7 @@ test("activity heartbeat is deduplicated and reports are role-protected", async 
     "SELECT COUNT(*)::int AS count FROM audit_log WHERE entity_type = 'user_activity_report' AND user_id = $1",
     [userId],
   );
-  assert.equal(deniedAudit.rows[0].count, reportAudit.rows[0].count);
+  assert.equal(deniedAudit.rows[0].count, reportAuditBeforeDeniedRequests.rows[0].count);
   assert.equal((await api(`/api/activity/me?${query}`)).response.status, 200);
   await pool.query("UPDATE users SET role_id = NULL WHERE id = $1", [userId]);
   assert.equal((await api(`/api/activity/users?${query}`)).response.status, 403);

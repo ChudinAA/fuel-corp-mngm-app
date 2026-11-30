@@ -6,6 +6,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -35,6 +36,11 @@ interface UserReport {
   timeZone: string;
   days: DayEntry[];
   weeks: ActivityWeekComparison[];
+}
+
+interface ActivityRole {
+  id: string;
+  name: string;
 }
 
 function dateInput(value: Date) {
@@ -82,13 +88,33 @@ export default function ActivityPage() {
   );
   const [range, setRange] = useState(getInitialRange);
   const [selectedUserId, setSelectedUserId] = useState("");
+  const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
   const [isExporting, setIsExporting] = useState(false);
   const queryParams = new URLSearchParams({
     from: range.from,
     to: range.to,
     timeZone,
   }).toString();
+  const sortedRoleIds = useMemo(() => [...selectedRoleIds].sort(), [selectedRoleIds]);
+  const teamQueryParams = useMemo(() => {
+    const params = new URLSearchParams({
+      from: range.from,
+      to: range.to,
+      timeZone,
+    });
+    sortedRoleIds.forEach((roleId) => params.append("roleId", roleId));
+    return params.toString();
+  }, [range.from, range.to, sortedRoleIds, timeZone]);
 
+  const rolesQuery = useQuery<ActivityRole[]>({
+    queryKey: ["/api/activity/roles"],
+    queryFn: async () => {
+      const response = await fetch("/api/activity/roles", { credentials: "include" });
+      if (!response.ok) throw new Error("Не удалось загрузить список ролей");
+      return response.json();
+    },
+    enabled: canViewTeam,
+  });
   const personalQuery = useQuery<PersonalReport>({
     queryKey: ["/api/activity/me", range.from, range.to, timeZone],
     queryFn: async () => {
@@ -98,9 +124,9 @@ export default function ActivityPage() {
     },
   });
   const teamQuery = useQuery<UserReport[]>({
-    queryKey: ["/api/activity/users", range.from, range.to, timeZone],
+    queryKey: ["/api/activity/users", range.from, range.to, timeZone, sortedRoleIds],
     queryFn: async () => {
-      const response = await fetch(`/api/activity/users?${queryParams}`, { credentials: "include" });
+      const response = await fetch(`/api/activity/users?${teamQueryParams}`, { credentials: "include" });
       if (!response.ok) throw new Error("Не удалось загрузить сводку сотрудников");
       return response.json();
     },
@@ -112,13 +138,15 @@ export default function ActivityPage() {
   );
 
   useEffect(() => {
-    if (!selectedUserId && teamQuery.data?.length) setSelectedUserId(teamQuery.data[0].id);
+    if (teamQuery.data && !teamQuery.data.some((user) => user.id === selectedUserId)) {
+      setSelectedUserId(teamQuery.data[0]?.id ?? "");
+    }
   }, [selectedUserId, teamQuery.data]);
 
   const exportTeamReport = async () => {
     setIsExporting(true);
     try {
-      const response = await fetch(`/api/activity/users/export?${queryParams}`, {
+      const response = await fetch(`/api/activity/users/export?${teamQueryParams}`, {
         credentials: "include",
       });
       if (!response.ok) throw new Error("Не удалось выгрузить отчёт");
@@ -218,19 +246,59 @@ export default function ActivityPage() {
             <CardDescription>Доступна только ролям с правом «Учёт активности → Просмотр».</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <Label>Роли сотрудников</Label>
+                {!!selectedRoleIds.length && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setSelectedRoleIds([])}>
+                    Сбросить
+                  </Button>
+                )}
+              </div>
+              {rolesQuery.isLoading ? <Skeleton className="h-8 w-full" /> : rolesQuery.error ? (
+                <p role="alert" className="text-sm text-destructive">Не удалось загрузить роли для фильтра.</p>
+              ) : rolesQuery.data?.length ? (
+                <div className="grid gap-2 rounded-md border p-3 sm:grid-cols-2">
+                  {rolesQuery.data.map((role) => (
+                    <label key={role.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={selectedRoleIds.includes(role.id)}
+                        onCheckedChange={(checked) => {
+                          setSelectedRoleIds((current) => checked
+                            ? [...new Set([...current, role.id])]
+                            : current.filter((id) => id !== role.id));
+                        }}
+                      />
+                      <span>{role.name}</span>
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">Нет доступных ролей.</p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Если роли не выбраны, в сводку попадут сотрудники всех ролей.
+              </p>
+            </div>
             {teamQuery.isLoading ? <Skeleton className="h-10 w-full" /> : teamQuery.error ? (
               <p role="alert" className="text-sm text-destructive">Не удалось загрузить сводку сотрудников.</p>
             ) : (
               <>
-                <div className="space-y-2">
-                  <Label>Сотрудник</Label>
-                  <Select value={selectedUserId} onValueChange={setSelectedUserId}>
-                    <SelectTrigger><SelectValue placeholder="Выберите сотрудника" /></SelectTrigger>
-                    <SelectContent>
-                      {teamQuery.data?.map((user) => <SelectItem key={user.id} value={user.id}>{user.lastName} {user.firstName}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
+                {teamQuery.data?.length ? (
+                  <div className="space-y-2">
+                    <Label>Сотрудник</Label>
+                    <Select value={selectedUserId} onValueChange={setSelectedUserId}>
+                      <SelectTrigger><SelectValue placeholder="Выберите сотрудника" /></SelectTrigger>
+                      <SelectContent>
+                        {teamQuery.data.map((user) => <SelectItem key={user.id} value={user.id}>{user.lastName} {user.firstName}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : (
+                  <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">
+                    Сотрудников с выбранными ролями нет.
+                  </p>
+                )}
                 <Button onClick={exportTeamReport} variant="outline" disabled={isExporting}>
                   <Download className="mr-2 h-4 w-4" />
                   {isExporting ? "Готовим файл…" : "Выгрузить CSV"}
