@@ -58,6 +58,19 @@ test("dashboard configurations and templates remain personal and permission-filt
             ($1, $2, '2026-01-20', $4, 3, 300, 90)`,
     [supplier.rows[0].id, buyer.rows[0].id, bases.rows[0].id, bases.rows[1].id],
   );
+  await pool.query(
+    `INSERT INTO opt (supplier_id, buyer_id, deal_date, basis_id, quantity_tonnes, sale_amount, profit)
+     VALUES ($1, $2, '2025-12-15', $3, 0.5, 50, 5),
+            ($1, $2, '2025-12-20', $4, 0, 0, 0)`,
+    [supplier.rows[0].id, buyer.rows[0].id, bases.rows[0].id, bases.rows[1].id],
+  );
+  await pool.query(
+    `INSERT INTO aircraft_refueling
+       (refueling_date, product_type, supplier_id, buyer_id, basis_id, quantity_tonnes, sale_amount, profit, is_draft)
+     VALUES ('2026-01-15', 'diesel', $1, $2, $3, 2, 200, 20, false),
+            ('2025-12-15', 'diesel', $1, $2, $3, 1, 100, 10, false)`,
+    [supplier.rows[0].id, buyer.rows[0].id, bases.rows[0].id],
+  );
 
   const available = await api("/api/dashboard/widgets/available");
   assert.equal(available.response.status, 200);
@@ -98,10 +111,43 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(customSummary.body.totalProfit, 100);
   assert.equal(customSummary.body.totalVolumeTonnes, 4);
   assert.equal(customSummary.body.averageMargin, 25);
+  assert.deepEqual(customSummary.body.previousPeriod, {
+    startDate: "2025-12-01",
+    endDate: "2025-12-31",
+    operationCount: 2,
+    totalRevenue: 50,
+    totalProfit: 5,
+    totalVolumeTonnes: 0.5,
+  });
+  assert.deepEqual(customSummary.body.changes.totalRevenue, { absolute: 350, percentage: 700 });
+  assert.deepEqual(customSummary.body.changes.totalProfit, { absolute: 95, percentage: 1900 });
+  assert.deepEqual(customSummary.body.changes.totalVolumeTonnes, { absolute: 3.5, percentage: 700 });
   const filteredSummary = await api(`/api/dashboard/widget/opt_summary?range=custom&from=2026-01-01&to=2026-01-31&basisId=${bases.rows[0].id}`);
   assert.equal(filteredSummary.response.status, 200);
   assert.equal(filteredSummary.body.operationCount, 1);
   assert.equal(filteredSummary.body.totalRevenue, 100);
+  assert.equal(filteredSummary.body.previousPeriod.totalRevenue, 50);
+  assert.equal(filteredSummary.body.changes.totalRevenue.percentage, 100);
+  const zeroBaseline = await api(`/api/dashboard/widget/opt_summary?range=custom&from=2026-01-01&to=2026-01-31&basisId=${bases.rows[1].id}`);
+  assert.equal(zeroBaseline.response.status, 200);
+  assert.equal(zeroBaseline.body.totalRevenue, 300);
+  assert.equal(zeroBaseline.body.previousPeriod.operationCount, 1);
+  assert.equal(zeroBaseline.body.previousPeriod.totalRevenue, 0);
+  assert.equal(zeroBaseline.body.changes.totalRevenue.percentage, null);
+  const refuelingSummary = await api("/api/dashboard/widget/refueling_summary?range=custom&from=2026-01-01&to=2026-01-31");
+  assert.equal(refuelingSummary.response.status, 200);
+  assert.equal(refuelingSummary.body.totalRevenue, 200);
+  assert.equal(refuelingSummary.body.totalProfit, 20);
+  assert.equal(refuelingSummary.body.totalVolumeTonnes, 2);
+  assert.equal(refuelingSummary.body.previousPeriod.totalRevenue, 100);
+  assert.equal(refuelingSummary.body.changes.totalRevenue.percentage, 100);
+  const emptyBaseline = await api("/api/dashboard/widget/opt_summary?range=custom&from=2026-03-01&to=2026-03-31");
+  assert.equal(emptyBaseline.response.status, 200);
+  assert.equal(emptyBaseline.body.operationCount, 0);
+  assert.equal(emptyBaseline.body.previousPeriod.operationCount, 0);
+  assert.equal(emptyBaseline.body.changes.totalRevenue.percentage, null);
+  assert.equal(emptyBaseline.body.changes.totalProfit.percentage, null);
+  assert.equal(emptyBaseline.body.changes.totalVolumeTonnes.percentage, null);
   const filterOptions = await api("/api/dashboard/widget/opt_summary/filters");
   assert.equal(filterOptions.response.status, 200);
   assert.deepEqual(filterOptions.body.map((item) => item.id).sort(), bases.rows.map((item) => item.id).sort());

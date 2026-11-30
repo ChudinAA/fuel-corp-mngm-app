@@ -60,6 +60,28 @@ function getSummaryPeriod(input: { range?: string; from?: string; to?: string })
   return { startDate: start.toISOString().slice(0, 10), endDate };
 }
 
+function getPreviousSummaryPeriod(period: { startDate: string; endDate: string }) {
+  const start = Date.parse(`${period.startDate}T00:00:00.000Z`);
+  const end = Date.parse(`${period.endDate}T00:00:00.000Z`);
+  const dayMs = 86_400_000;
+  const durationDays = Math.round((end - start) / dayMs) + 1;
+  const previousEnd = new Date(start - dayMs);
+  const previousStart = new Date(start - durationDays * dayMs);
+  return {
+    startDate: previousStart.toISOString().slice(0, 10),
+    endDate: previousEnd.toISOString().slice(0, 10),
+  };
+}
+
+function getSummaryMetricChange(current: number, previous: number) {
+  return {
+    absolute: current - previous,
+    percentage: previous === 0
+      ? null
+      : Number((((current - previous) / Math.abs(previous)) * 100).toFixed(2)),
+  };
+}
+
 export function registerDashboardRoutes(app: Express) {
   // Старые endpoints (для совместимости)
   app.get("/api/dashboard/stats", requireAuth, requireLegacyDashboardPermissions("opt.view", "refueling.view", "movement.view"), async (req, res) => {
@@ -236,13 +258,43 @@ export function registerDashboardRoutes(app: Express) {
           return res.status(400).json({ message: filters.error.issues[0]?.message ?? "Недопустимый фильтр" });
         }
         const { startDate, endDate } = getSummaryPeriod(filters.data);
+        const previousPeriod = getPreviousSummaryPeriod({ startDate, endDate });
         const module = req.params.widgetKey === "opt_summary" ? "opt" : "refueling";
-        data = await storage.analytics.getAssistantAnalyticsSummary(
-          startDate,
-          endDate,
-          module,
-          filters.data.basisId,
-        );
+        const [currentSummary, previousSummary] = await Promise.all([
+          storage.analytics.getAssistantAnalyticsSummary(
+            startDate,
+            endDate,
+            module,
+            filters.data.basisId,
+          ),
+          storage.analytics.getAssistantAnalyticsSummary(
+            previousPeriod.startDate,
+            previousPeriod.endDate,
+            module,
+            filters.data.basisId,
+          ),
+        ]);
+        const totalRevenue = currentSummary.totalRevenue ?? 0;
+        const totalProfit = currentSummary.totalProfit ?? 0;
+        const totalVolumeTonnes = currentSummary.totalVolumeTonnes ?? 0;
+        const previousRevenue = previousSummary.totalRevenue ?? 0;
+        const previousProfit = previousSummary.totalProfit ?? 0;
+        const previousVolumeTonnes = previousSummary.totalVolumeTonnes ?? 0;
+        data = {
+          ...currentSummary,
+          previousPeriod: {
+            ...previousPeriod,
+            operationCount: previousSummary.operationCount ?? 0,
+            totalRevenue: previousRevenue,
+            totalProfit: previousProfit,
+            totalVolumeTonnes: previousVolumeTonnes,
+          },
+          changes: {
+            totalRevenue: getSummaryMetricChange(totalRevenue, previousRevenue),
+            totalProfit: getSummaryMetricChange(totalProfit, previousProfit),
+            totalVolumeTonnes: getSummaryMetricChange(totalVolumeTonnes, previousVolumeTonnes),
+          },
+        };
       } else {
         data = await storage.dashboard.getWidgetData(req.params.widgetKey);
       }
