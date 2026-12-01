@@ -29,6 +29,17 @@ function getBucketExpression(column: SQLWrapper, groupBy: "day" | "week" | "mont
   return sql`date_trunc('day', ${column}::timestamp)`;
 }
 
+function getPreviousPeriod(startDate: string, endDate: string) {
+  const dayMs = 86_400_000;
+  const start = Date.parse(`${startDate}T00:00:00.000Z`);
+  const end = Date.parse(`${endDate}T00:00:00.000Z`);
+  const durationDays = Math.round((end - start) / dayMs) + 1;
+  return {
+    startDate: new Date(start - durationDays * dayMs).toISOString().slice(0, 10),
+    endDate: new Date(start - dayMs).toISOString().slice(0, 10),
+  };
+}
+
 export async function queryCustomWidgetMetric(metricKey: string, config: CustomWidgetConfig, userId?: string) {
   const metric = getCustomWidgetMetric(metricKey);
   if (!metric) throw new Error("Unsupported custom dashboard metric");
@@ -133,20 +144,44 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
     const valueExpression = metric.key === "logistics.delivery_count"
       ? sql`COUNT(*)`
       : sql`COALESCE(SUM(CAST(${transportation.quantityTonnes} AS NUMERIC)), 0)`;
-    const rows = await db.select({
-      label: sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`,
-      value: sql<string>`${valueExpression}::text`,
-    })
-      .from(transportation)
-      .where(and(
-        gte(transportation.dealDate, startDate),
-        lt(transportation.dealDate, endExclusive),
-        eq(transportation.isDraft, false),
-        isNull(transportation.deletedAt),
-      ))
-      .groupBy(bucket)
-      .orderBy(bucket);
-    return { metric, startDate, endDate, series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })) };
+    const previousPeriod = getPreviousPeriod(startDate, endDate);
+    const [rows, [previousTotals]] = await Promise.all([
+      db.select({
+        label: sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`,
+        value: sql<string>`${valueExpression}::text`,
+      })
+        .from(transportation)
+        .where(and(
+          gte(transportation.dealDate, startDate),
+          lt(transportation.dealDate, endExclusive),
+          eq(transportation.isDraft, false),
+          isNull(transportation.deletedAt),
+        ))
+        .groupBy(bucket)
+        .orderBy(bucket),
+      db.select({
+        value: sql<string>`COALESCE(${valueExpression}, 0)::text`,
+        operationCount: sql<string>`COUNT(*)::text`,
+      })
+        .from(transportation)
+        .where(and(
+          gte(transportation.dealDate, previousPeriod.startDate),
+          lt(transportation.dealDate, startDate),
+          eq(transportation.isDraft, false),
+          isNull(transportation.deletedAt),
+        )),
+    ]);
+    return {
+      metric,
+      startDate,
+      endDate,
+      series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })),
+      previousPeriod: {
+        ...previousPeriod,
+        value: Number(previousTotals?.value ?? 0),
+        operationCount: Number(previousTotals?.operationCount ?? 0),
+      },
+    };
   }
 
   throw new Error("Unsupported custom dashboard metric module");

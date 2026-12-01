@@ -462,6 +462,8 @@ export class DashboardStorage implements IDashboardStorage {
     userId?: string,
   ) {
     const result = await queryCustomWidgetMetric(widget.metricKey, config, userId);
+    const value = result.series.reduce((total, item) => total + item.value, 0);
+    const previousPeriod = "previousPeriod" in result ? result.previousPeriod : undefined;
     return {
       title: widget.name,
       description: widget.description,
@@ -470,8 +472,19 @@ export class DashboardStorage implements IDashboardStorage {
       unit: result.metric.unit,
       startDate: result.startDate,
       endDate: result.endDate,
-      value: result.series.reduce((total, item) => total + item.value, 0),
+      value,
       series: result.series,
+      ...(previousPeriod ? {
+        previousPeriod,
+        changes: {
+          value: {
+            absolute: value - previousPeriod.value,
+            percentage: previousPeriod.value === 0
+              ? null
+              : Number((((value - previousPeriod.value) / Math.abs(previousPeriod.value)) * 100).toFixed(2)),
+          },
+        },
+      } : {}),
     };
   }
 

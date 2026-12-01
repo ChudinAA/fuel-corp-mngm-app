@@ -110,10 +110,18 @@ test("dashboard configurations and templates remain personal and permission-filt
     ],
   );
   await pool.query(
-    `INSERT INTO transportation (buyer_id, deal_date, quantity_tonnes, is_draft)
-     VALUES ($1, '2026-01-18', 8.5, false),
-            ($1, '2026-01-25', 100, true),
-            ($1, '2025-12-18', 4, false)`,
+    `INSERT INTO transportation (buyer_id, deal_date, quantity_tonnes, is_draft, deleted_at)
+     VALUES ($1, '2026-01-01', 1.25, false, NULL),
+            ($1, '2026-01-15', 1.25, false, NULL),
+            ($1, '2026-01-18', 8.5, false, NULL),
+            ($1, '2026-01-25', 100, true, NULL),
+            ($1, '2026-01-31', 2.5, false, NULL),
+            ($1, '2026-01-10', 50, false, now()),
+            ($1, '2025-12-01', 1.5, false, NULL),
+            ($1, '2025-12-18', 4, false, NULL),
+            ($1, '2025-12-31', 2.5, false, NULL),
+            ($1, '2025-12-10', 50, false, now()),
+            ($1, '2025-11-30', 40, false, NULL)`,
     [buyer.rows[0].id],
   );
 
@@ -313,7 +321,14 @@ test("dashboard configurations and templates remain personal and permission-filt
     }),
   });
   assert.equal(logisticsCountPreview.response.status, 200);
-  assert.equal(logisticsCountPreview.body.value, 1, "only completed transportation records in the period should be counted");
+  assert.equal(logisticsCountPreview.body.value, 4, "current-period boundaries should be inclusive and drafts or deleted records should be excluded");
+  assert.deepEqual(logisticsCountPreview.body.previousPeriod, {
+    startDate: "2025-12-01",
+    endDate: "2025-12-31",
+    value: 3,
+    operationCount: 3,
+  }, "the previous period should have the same length and include both boundary dates");
+  assert.deepEqual(logisticsCountPreview.body.changes.value, { absolute: 1, percentage: 33.33 });
 
   const logisticsVolumePreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
@@ -324,7 +339,8 @@ test("dashboard configurations and templates remain personal and permission-filt
     }),
   });
   assert.equal(logisticsVolumePreview.response.status, 200);
-  assert.equal(logisticsVolumePreview.body.value, 8.5, "transportation volume should use its own module and selected period");
+  assert.equal(logisticsVolumePreview.body.value, 13.5, "transportation volume should use its own module and selected period");
+  assert.deepEqual(logisticsVolumePreview.body.changes.value, { absolute: 5.5, percentage: 68.75 });
   const createdLogisticsWidget = await api("/api/dashboard/widgets/custom", {
     method: "POST",
     body: JSON.stringify({
@@ -340,7 +356,9 @@ test("dashboard configurations and templates remain personal and permission-filt
     `/api/dashboard/widget/${createdLogisticsWidget.body.widgetKey}?range=custom&from=2026-01-01&to=2026-01-31`,
   );
   assert.equal(logisticsWidgetData.response.status, 200);
-  assert.equal(logisticsWidgetData.body.value, 1);
+  assert.equal(logisticsWidgetData.body.value, 4);
+  assert.equal(logisticsWidgetData.body.previousPeriod.value, 3);
+  assert.deepEqual(logisticsWidgetData.body.changes.value, { absolute: 1, percentage: 33.33 });
 
   const warehouseOnlyRole = await pool.query(
     "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
