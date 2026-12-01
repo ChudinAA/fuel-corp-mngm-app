@@ -10,6 +10,7 @@ type CustomWidgetConfig = {
   to?: string;
   basisId?: string;
   groupBy?: "day" | "week" | "month";
+  warehouseIds?: string[];
 };
 
 function resolvePeriod(config: CustomWidgetConfig) {
@@ -110,12 +111,14 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         .where(eq(userWarehouseAccess.userId, userId))
       : [];
     const allowedLikIds = accessRows.map((row) => row.warehouseId);
-    const warehouseScope = accessRows.length
-      ? or(
-        sql`${warehouses.equipmentType} <> 'lik'`,
-        inArray(warehouses.id, allowedLikIds),
-      )
-      : undefined;
+    const warehouseScope = !userId
+      ? sql`${warehouses.equipmentType} <> 'lik'`
+      : accessRows.length
+        ? or(
+          sql`${warehouses.equipmentType} <> 'lik'`,
+          inArray(warehouses.id, allowedLikIds),
+        )
+        : undefined;
     const balanceExpression = metric.key === "warehouse.stock_kerosene_tonnes"
       ? sql`SUM(CAST(${warehouses.currentBalanceTonnes} AS NUMERIC))`
       : metric.key === "warehouse.stock_pvkj_tonnes"
@@ -128,6 +131,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       .where(and(
         eq(warehouses.isActive, true),
         isNull(warehouses.deletedAt),
+        ...(config.warehouseIds?.length ? [inArray(warehouses.id, config.warehouseIds)] : []),
         ...(warehouseScope ? [warehouseScope] : []),
       ));
     const value = Number(row?.value ?? 0);

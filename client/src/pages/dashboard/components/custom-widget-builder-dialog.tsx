@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Loader2, Pencil, Play, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,6 +21,12 @@ interface CustomMetricOption {
   module: string;
   unit: string;
   periodType: "snapshot" | "period";
+}
+
+interface CustomWidgetWarehouseOption {
+  id: string;
+  name: string;
+  equipmentType: string;
 }
 
 interface CustomWidgetPreview {
@@ -76,6 +83,7 @@ export function CustomWidgetBuilderDialog({
   const [range, setRange] = useState<Range>("month");
   const [groupBy, setGroupBy] = useState<"day" | "week" | "month">("day");
   const [customDates, setCustomDates] = useState(defaultCustomRange);
+  const [warehouseIds, setWarehouseIds] = useState<string[]>([]);
   const [preview, setPreview] = useState<CustomWidgetPreview | null>(null);
   const { showError, ErrorModalComponent } = useErrorModal();
 
@@ -85,6 +93,15 @@ export function CustomWidgetBuilderDialog({
     enabled: open,
     staleTime: 0,
     refetchOnMount: "always",
+  });
+
+  const warehousesQuery = useQuery<CustomWidgetWarehouseOption[]>({
+    queryKey: ["/api/dashboard/widgets/custom/warehouses"],
+    queryFn: async () => readResponse(await fetch(
+      "/api/dashboard/widgets/custom/warehouses",
+      { credentials: "include" },
+    )),
+    enabled: open && metricKey.startsWith("warehouse."),
   });
 
   useEffect(() => {
@@ -101,7 +118,12 @@ export function CustomWidgetBuilderDialog({
         from: typeof config.from === "string" ? config.from : defaultCustomRange().from,
         to: typeof config.to === "string" ? config.to : defaultCustomRange().to,
       });
+      setWarehouseIds(Array.isArray(config.warehouseIds)
+        ? config.warehouseIds.filter((id): id is string => typeof id === "string")
+        : []);
       setPreview(null);
+    } else {
+      setWarehouseIds([]);
     }
   }, [open, widget]);
 
@@ -112,7 +134,7 @@ export function CustomWidgetBuilderDialog({
   }, [catalogQuery.data, metricKey, open, widget]);
 
   const buildConfig = () => selectedMetric?.periodType === "snapshot"
-    ? {}
+    ? selectedMetric.module === "warehouse" && warehouseIds.length ? { warehouseIds } : {}
     : {
       range,
       groupBy,
@@ -233,7 +255,56 @@ export function CustomWidgetBuilderDialog({
               </div>
             </div>
             {selectedMetric?.periodType === "snapshot" ? (
-              <p className="text-sm text-muted-foreground">Показатель отражает текущий остаток на сегодня.</p>
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">Показатель отражает текущий остаток на сегодня.</p>
+                {selectedMetric.module === "warehouse" && (
+                  <div className="grid gap-2">
+                    <Label>Склады</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Если ничего не выбрано, учитываются все доступные склады.
+                    </p>
+                    <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+                      {warehousesQuery.isLoading && (
+                        <p className="text-sm text-muted-foreground">Загрузка доступных складов…</p>
+                      )}
+                      {warehousesQuery.isError && (
+                        <p role="alert" className="text-sm text-destructive">Не удалось загрузить доступные склады.</p>
+                      )}
+                      {!warehousesQuery.isLoading && !warehousesQuery.isError && !warehousesQuery.data?.length && (
+                        <p className="text-sm text-muted-foreground">Нет доступных складов.</p>
+                      )}
+                      {Boolean(warehousesQuery.data?.length) && (
+                        <label className="flex cursor-pointer items-center gap-2 border-b pb-2 text-sm font-medium">
+                          <Checkbox
+                            checked={warehouseIds.length === 0}
+                            onCheckedChange={(checked) => {
+                              if (checked) {
+                                setWarehouseIds([]);
+                                setPreview(null);
+                              }
+                            }}
+                          />
+                          <span>Все доступные склады</span>
+                        </label>
+                      )}
+                      {(warehousesQuery.data ?? []).map((warehouse) => (
+                        <label key={warehouse.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={warehouseIds.includes(warehouse.id)}
+                            onCheckedChange={(checked) => {
+                              setWarehouseIds((current) => checked
+                                ? [...current, warehouse.id]
+                                : current.filter((id) => id !== warehouse.id));
+                              setPreview(null);
+                            }}
+                          />
+                          <span>{warehouse.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="grid gap-2">

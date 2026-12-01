@@ -274,6 +274,29 @@ export function registerDashboardRoutes(app: Express) {
     }
   });
 
+  app.get("/api/dashboard/widgets/custom/warehouses", requireAuth, async (req, res) => {
+    try {
+      const userId = req.session.userId!;
+      const access = await dashboardAccess(userId);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      if (!hasWidgetPermissions(["warehouses.view"], access.permissions, access.isSuperuser)) {
+        return res.status(403).json({ message: "Недостаточно прав для складов" });
+      }
+
+      const allowedLikIds = await storage.warehouses.getUserAllowedLikWarehouseIds(userId);
+      const availableWarehouses = (await storage.warehouses.getAllWarehouses())
+        .filter((warehouse) => warehouse.isActive
+          && (warehouse.equipmentType !== "lik"
+            || allowedLikIds === null
+            || allowedLikIds.includes(warehouse.id)))
+        .map(({ id, name, equipmentType }) => ({ id, name, equipmentType }));
+      res.json(availableWarehouses);
+    } catch (error) {
+      console.error("Error loading custom widget warehouse options:", error);
+      res.status(500).json({ message: "Не удалось загрузить доступные склады" });
+    }
+  });
+
   app.get("/api/dashboard/widgets/custom", requireAuth, async (req, res) => {
     try {
       const userId = req.session.userId!;

@@ -92,21 +92,24 @@ test("dashboard configurations and templates remain personal and permission-filt
      VALUES ($1, 12.5, 1.25, 'common', true),
             ($2, 100, 0, 'common', false),
             ($3, 3, 4, 'lik', true),
-            ($4, 30, 40, 'lik', true)
+            ($4, 30, 40, 'lik', true),
+            ($5, 50, 60, 'lik', false)
      RETURNING id, name`,
     [
       `dashboard-warehouse-active-${testSuffix}`,
       `dashboard-warehouse-inactive-${testSuffix}`,
       `dashboard-warehouse-allowed-lik-${testSuffix}`,
       `dashboard-warehouse-restricted-lik-${testSuffix}`,
+      `dashboard-warehouse-inactive-lik-${testSuffix}`,
     ],
   );
   await pool.query(
     `INSERT INTO user_warehouse_access (user_id, warehouse_id, created_by_id)
-     VALUES ($1, $2, $1)`,
+     VALUES ($1, $2, $1), ($1, $3, $1)`,
     [
       registeredUser.id,
       warehouseRows.rows.find((row) => row.name === `dashboard-warehouse-allowed-lik-${testSuffix}`).id,
+      warehouseRows.rows.find((row) => row.name === `dashboard-warehouse-inactive-lik-${testSuffix}`).id,
     ],
   );
   await pool.query(
@@ -286,6 +289,26 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.ok(customCatalog.body.some((item) => item.key === "logistics.delivery_count" && item.unit === "шт."));
   assert.ok(customCatalog.body.some((item) => item.key === "logistics.delivery_volume_tonnes" && item.unit === "т"));
 
+  const availableDashboardWarehouses = await api("/api/dashboard/widgets/custom/warehouses");
+  assert.equal(availableDashboardWarehouses.response.status, 200);
+  assert.ok(availableDashboardWarehouses.body.some((warehouse) => warehouse.id === warehouseRows.rows[0].id));
+  assert.ok(availableDashboardWarehouses.body.some((warehouse) => warehouse.id === warehouseRows.rows[2].id));
+  assert.equal(
+    availableDashboardWarehouses.body.some((warehouse) => warehouse.id === warehouseRows.rows[3].id),
+    false,
+    "warehouse picker must not disclose restricted LIK warehouses",
+  );
+  assert.equal(
+    availableDashboardWarehouses.body.some((warehouse) => warehouse.id === warehouseRows.rows[1].id),
+    false,
+    "warehouse picker must omit inactive warehouses",
+  );
+  assert.equal(
+    availableDashboardWarehouses.body.some((warehouse) => warehouse.id === warehouseRows.rows[4].id),
+    false,
+    "warehouse picker must omit inactive LIK warehouses even when they are assigned",
+  );
+
   const warehousePreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({
@@ -311,6 +334,56 @@ test("dashboard configurations and templates remain personal and permission-filt
     assert.equal(fuelStockPreview.body.unit, "т");
     assert.equal(fuelStockPreview.body.startDate, fuelStockPreview.body.endDate);
   }
+  const selectedWarehousePreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "warehouse.stock_kerosene_tonnes",
+      visualization: "kpi",
+      config: { warehouseIds: [warehouseRows.rows[2].id, warehouseRows.rows[3].id] },
+    }),
+  });
+  assert.equal(selectedWarehousePreview.response.status, 200);
+  assert.equal(selectedWarehousePreview.body.value, 3, "preview must restrict results to selected warehouses the user can access");
+  const selectedWarehouseWidget = await api("/api/dashboard/widgets/custom", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Керосин на выбранном складе",
+      metricKey: "warehouse.stock_kerosene_tonnes",
+      visualization: "kpi",
+      defaultConfig: { warehouseIds: [warehouseRows.rows[2].id, warehouseRows.rows[3].id] },
+    }),
+  });
+  assert.equal(selectedWarehouseWidget.response.status, 201);
+  assert.deepEqual(selectedWarehouseWidget.body.defaultConfig.warehouseIds, [
+    warehouseRows.rows[2].id,
+    warehouseRows.rows[3].id,
+  ]);
+  const selectedWarehouseWidgetData = await api(`/api/dashboard/widget/${selectedWarehouseWidget.body.widgetKey}`);
+  assert.equal(selectedWarehouseWidgetData.response.status, 200);
+  assert.equal(selectedWarehouseWidgetData.body.value, selectedWarehousePreview.body.value);
+  await pool.query(
+    "DELETE FROM user_warehouse_access WHERE user_id = $1 AND warehouse_id = $2",
+    [registeredUser.id, warehouseRows.rows[2].id],
+  );
+  const updatedAccessWidgetData = await api(`/api/dashboard/widget/${selectedWarehouseWidget.body.widgetKey}`);
+  assert.equal(updatedAccessWidgetData.response.status, 200);
+  assert.equal(updatedAccessWidgetData.body.value, 0, "saved widget data must recheck current warehouse access");
+  await pool.query(
+    `INSERT INTO user_warehouse_access (user_id, warehouse_id, created_by_id)
+     VALUES ($1, $2, $1)`,
+    [registeredUser.id, warehouseRows.rows[2].id],
+  );
+
+  const deniedSelectedWarehousePreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "warehouse.stock_kerosene_tonnes",
+      visualization: "kpi",
+      config: { warehouseIds: [warehouseRows.rows[3].id] },
+    }),
+  });
+  assert.equal(deniedSelectedWarehousePreview.response.status, 200);
+  assert.equal(deniedSelectedWarehousePreview.body.value, 0, "restricted warehouse balances must be excluded even when explicitly requested");
 
   const logisticsCountPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",

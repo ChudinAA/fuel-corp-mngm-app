@@ -458,6 +458,7 @@ export class DashboardStorage implements IDashboardStorage {
       to?: string;
       basisId?: string;
       groupBy?: "day" | "week" | "month";
+      warehouseIds?: string[];
     },
     userId?: string,
   ) {

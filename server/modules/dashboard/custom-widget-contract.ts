@@ -119,6 +119,10 @@ export const customWidgetConfigSchema = z.object({
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   basisId: z.string().uuid().optional(),
   groupBy: z.enum(["day", "week", "month"]).optional(),
+  warehouseIds: z.array(z.string().uuid()).max(500).refine(
+    (ids) => new Set(ids).size === ids.length,
+    "Склады не должны повторяться",
+  ).optional(),
 }).strict().superRefine((value, context) => {
   if (Boolean(value.from) !== Boolean(value.to)) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "Укажите обе даты периода" });
