@@ -38,6 +38,11 @@ test("dashboard configurations and templates remain personal and permission-filt
   const registeredUser = await registration.json();
   sessionCookie = registration.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
   assert.ok(sessionCookie);
+  const customMetricRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`dashboard-custom-metrics-${randomUUID()}`, ["opt.view", "refueling.view", "warehouses.view", "transportation.view"]],
+  );
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [customMetricRole.rows[0].id, registeredUser.id]);
 
   const testSuffix = randomUUID();
   await pool.query(
@@ -76,6 +81,20 @@ test("dashboard configurations and templates remain personal and permission-filt
      VALUES ('2026-01-15', 'diesel', $1, $2, $3, 2, 200, 20, false),
             ('2025-12-15', 'diesel', $1, $2, $3, 1, 100, 10, false)`,
     [supplier.rows[0].id, buyer.rows[0].id, bases.rows[0].id],
+  );
+  await pool.query(
+    `INSERT INTO warehouses
+       (name, current_balance_tonnes, pvkj_balance_tonnes, equipment_type, is_active)
+     VALUES ($1, 12.5, 1.25, 'common', true),
+            ($2, 100, 0, 'common', false)`,
+    [`dashboard-warehouse-active-${testSuffix}`, `dashboard-warehouse-inactive-${testSuffix}`],
+  );
+  await pool.query(
+    `INSERT INTO transportation (buyer_id, deal_date, quantity_tonnes, is_draft)
+     VALUES ($1, '2026-01-18', 8.5, false),
+            ($1, '2026-01-25', 100, true),
+            ($1, '2025-12-18', 4, false)`,
+    [buyer.rows[0].id],
   );
 
   const available = await api("/api/dashboard/widgets/available");
@@ -225,17 +244,105 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.ok(reset.body.widgets.some((item) => item.widgetKey === "opt_summary"));
   assert.ok(reset.body.widgets.some((item) => item.widgetKey === "refueling_summary"));
 
-  const customCatalog = await api("/api/dashboard/widgets/custom/catalog");
-  assert.equal(customCatalog.response.status, 200);
-  assert.ok(customCatalog.body.some((item) => item.key === "opt.operation_count"));
-  assert.ok(customCatalog.body.some((item) => item.key === "refueling.profit"));
-
   const customConfig = {
     range: "custom",
     from: "2026-01-01",
     to: "2026-01-31",
     groupBy: "day",
   };
+  const customCatalog = await api("/api/dashboard/widgets/custom/catalog");
+  assert.equal(customCatalog.response.status, 200);
+  assert.ok(customCatalog.body.some((item) => item.key === "opt.operation_count"));
+  assert.ok(customCatalog.body.some((item) => item.key === "refueling.profit"));
+  assert.ok(customCatalog.body.some((item) => item.key === "warehouse.stock_tonnes" && item.unit === "т" && item.periodType === "snapshot"));
+  assert.ok(customCatalog.body.some((item) => item.key === "logistics.delivery_count" && item.unit === "шт."));
+  assert.ok(customCatalog.body.some((item) => item.key === "logistics.delivery_volume_tonnes" && item.unit === "т"));
+
+  const warehousePreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "warehouse.stock_tonnes",
+      visualization: "kpi",
+      config: { range: "custom", from: "2020-01-01", to: "2020-01-02" },
+    }),
+  });
+  assert.equal(warehousePreview.response.status, 200);
+  assert.equal(warehousePreview.body.value, 13.75, "warehouse snapshot should sum only active warehouse balances");
+  assert.equal(warehousePreview.body.startDate, warehousePreview.body.endDate, "warehouse balances are reported as a current snapshot");
+
+  const logisticsCountPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "logistics.delivery_count",
+      visualization: "line",
+      config: customConfig,
+    }),
+  });
+  assert.equal(logisticsCountPreview.response.status, 200);
+  assert.equal(logisticsCountPreview.body.value, 1, "only completed transportation records in the period should be counted");
+
+  const logisticsVolumePreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "logistics.delivery_volume_tonnes",
+      visualization: "bar",
+      config: customConfig,
+    }),
+  });
+  assert.equal(logisticsVolumePreview.response.status, 200);
+  assert.equal(logisticsVolumePreview.body.value, 8.5, "transportation volume should use its own module and selected period");
+  const createdLogisticsWidget = await api("/api/dashboard/widgets/custom", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Перевозки за период",
+      metricKey: "logistics.delivery_count",
+      visualization: "kpi",
+      defaultConfig: customConfig,
+    }),
+  });
+  assert.equal(createdLogisticsWidget.response.status, 201);
+  assert.match(createdLogisticsWidget.body.widgetKey, /^custom-logistics-/);
+  const logisticsWidgetData = await api(
+    `/api/dashboard/widget/${createdLogisticsWidget.body.widgetKey}?range=custom&from=2026-01-01&to=2026-01-31`,
+  );
+  assert.equal(logisticsWidgetData.response.status, 200);
+  assert.equal(logisticsWidgetData.body.value, 1);
+
+  const warehouseOnlyRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`dashboard-warehouse-only-${randomUUID()}`, ["warehouses.view"]],
+  );
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [warehouseOnlyRole.rows[0].id, registeredUser.id]);
+  const warehouseOnlyCatalog = await api("/api/dashboard/widgets/custom/catalog");
+  assert.ok(warehouseOnlyCatalog.body.some((item) => item.key === "warehouse.stock_tonnes"));
+  assert.equal(warehouseOnlyCatalog.body.some((item) => item.key.startsWith("logistics.")), false);
+  const warehouseOnlyAvailable = await api("/api/dashboard/widgets/available");
+  assert.equal(warehouseOnlyAvailable.body.some((item) => item.widgetKey === createdLogisticsWidget.body.widgetKey), false);
+  const deniedLogisticsWidgetData = await api(`/api/dashboard/widget/${createdLogisticsWidget.body.widgetKey}`);
+  assert.equal(deniedLogisticsWidgetData.response.status, 403);
+  const deniedLogisticsPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "logistics.delivery_count", visualization: "kpi", config: customConfig }),
+  });
+  assert.equal(deniedLogisticsPreview.response.status, 403);
+
+  const transportationOnlyRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`dashboard-transportation-only-${randomUUID()}`, ["transportation.view"]],
+  );
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [transportationOnlyRole.rows[0].id, registeredUser.id]);
+  const transportationOnlyCatalog = await api("/api/dashboard/widgets/custom/catalog");
+  assert.equal(transportationOnlyCatalog.body.some((item) => item.key === "warehouse.stock_tonnes"), false);
+  assert.ok(transportationOnlyCatalog.body.some((item) => item.key === "logistics.delivery_count"));
+  const transportationOnlyAvailable = await api("/api/dashboard/widgets/available");
+  assert.ok(transportationOnlyAvailable.body.some((item) => item.widgetKey === createdLogisticsWidget.body.widgetKey));
+  const deniedWarehousePreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "warehouse.stock_tonnes", visualization: "kpi", config: {} }),
+  });
+  assert.equal(deniedWarehousePreview.response.status, 403);
+
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [customMetricRole.rows[0].id, registeredUser.id]);
   const customPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({

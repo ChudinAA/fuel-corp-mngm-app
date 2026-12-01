@@ -1,6 +1,6 @@
-import { and, eq, gte, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lt, or, sql, type SQLWrapper } from "drizzle-orm";
 import { db } from "server/db";
-import { aircraftRefueling, opt } from "@shared/schema";
+import { aircraftRefueling, opt, transportation, userWarehouseAccess, warehouses } from "@shared/schema";
 import { optMassTonnesSql } from "../opt/opt-mass-sql";
 import { getCustomWidgetMetric } from "./custom-widget-contract";
 
@@ -23,17 +23,20 @@ function resolvePeriod(config: CustomWidgetConfig) {
   return { startDate: start.toISOString().slice(0, 10), endDate };
 }
 
-function getBucketExpression(column: typeof opt.dealDate | typeof aircraftRefueling.refuelingDate, groupBy: "day" | "week" | "month") {
+function getBucketExpression(column: SQLWrapper, groupBy: "day" | "week" | "month") {
   if (groupBy === "week") return sql`date_trunc('week', ${column}::timestamp)`;
   if (groupBy === "month") return sql`date_trunc('month', ${column}::timestamp)`;
   return sql`date_trunc('day', ${column}::timestamp)`;
 }
 
-export async function queryCustomWidgetMetric(metricKey: string, config: CustomWidgetConfig) {
+export async function queryCustomWidgetMetric(metricKey: string, config: CustomWidgetConfig, userId?: string) {
   const metric = getCustomWidgetMetric(metricKey);
   if (!metric) throw new Error("Unsupported custom dashboard metric");
 
-  const { startDate, endDate } = resolvePeriod(config);
+  const snapshotDate = new Date().toISOString().slice(0, 10);
+  const { startDate, endDate } = metric.periodType === "snapshot"
+    ? { startDate: snapshotDate, endDate: snapshotDate }
+    : resolvePeriod(config);
   const endExclusive = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
     .toISOString()
     .slice(0, 10);
@@ -64,26 +67,82 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
     return { metric, startDate, endDate, series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })) };
   }
 
-  const bucket = getBucketExpression(aircraftRefueling.refuelingDate, groupBy);
-  const valueExpression = metric.key === "refueling.operation_count"
-    ? sql`COUNT(*)`
-    : metric.key === "refueling.revenue"
-      ? sql`COALESCE(SUM(CAST(${aircraftRefueling.saleAmount} AS NUMERIC)), 0)`
-      : metric.key === "refueling.profit"
-        ? sql`COALESCE(SUM(CAST(${aircraftRefueling.profit} AS NUMERIC)), 0)`
-        : sql`COALESCE(SUM(CAST(${aircraftRefueling.quantityTonnes} AS NUMERIC)), 0)`;
-  const rows = await db.select({
-    label: sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`,
-    value: sql<string>`${valueExpression}::text`,
-  })
-    .from(aircraftRefueling)
-    .where(and(
-      gte(aircraftRefueling.refuelingDate, startDate),
-      lt(aircraftRefueling.refuelingDate, endExclusive),
-      isNull(aircraftRefueling.deletedAt),
-      ...(config.basisId ? [eq(aircraftRefueling.basisId, config.basisId)] : []),
-    ))
-    .groupBy(bucket)
-    .orderBy(bucket);
-  return { metric, startDate, endDate, series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })) };
+  if (metric.module === "refueling") {
+    const bucket = getBucketExpression(aircraftRefueling.refuelingDate, groupBy);
+    const valueExpression = metric.key === "refueling.operation_count"
+      ? sql`COUNT(*)`
+      : metric.key === "refueling.revenue"
+        ? sql`COALESCE(SUM(CAST(${aircraftRefueling.saleAmount} AS NUMERIC)), 0)`
+        : metric.key === "refueling.profit"
+          ? sql`COALESCE(SUM(CAST(${aircraftRefueling.profit} AS NUMERIC)), 0)`
+          : sql`COALESCE(SUM(CAST(${aircraftRefueling.quantityTonnes} AS NUMERIC)), 0)`;
+    const rows = await db.select({
+      label: sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`,
+      value: sql<string>`${valueExpression}::text`,
+    })
+      .from(aircraftRefueling)
+      .where(and(
+        gte(aircraftRefueling.refuelingDate, startDate),
+        lt(aircraftRefueling.refuelingDate, endExclusive),
+        isNull(aircraftRefueling.deletedAt),
+        ...(config.basisId ? [eq(aircraftRefueling.basisId, config.basisId)] : []),
+      ))
+      .groupBy(bucket)
+      .orderBy(bucket);
+    return { metric, startDate, endDate, series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })) };
+  }
+
+  if (metric.module === "warehouse") {
+    const accessRows = userId
+      ? await db.select({ warehouseId: userWarehouseAccess.warehouseId })
+        .from(userWarehouseAccess)
+        .where(eq(userWarehouseAccess.userId, userId))
+      : [];
+    const allowedLikIds = accessRows.map((row) => row.warehouseId);
+    const warehouseScope = accessRows.length
+      ? or(
+        sql`${warehouses.equipmentType} <> 'lik'`,
+        inArray(warehouses.id, allowedLikIds),
+      )
+      : undefined;
+    const [row] = await db.select({
+      value: sql<string>`COALESCE(SUM(CAST(${warehouses.currentBalanceTonnes} AS NUMERIC) + CAST(${warehouses.pvkjBalanceTonnes} AS NUMERIC)), 0)::text`,
+    })
+      .from(warehouses)
+      .where(and(
+        eq(warehouses.isActive, true),
+        isNull(warehouses.deletedAt),
+        ...(warehouseScope ? [warehouseScope] : []),
+      ));
+    const value = Number(row?.value ?? 0);
+    return {
+      metric,
+      startDate,
+      endDate,
+      series: [{ label: snapshotDate, value }],
+    };
+  }
+
+  if (metric.module === "logistics") {
+    const bucket = getBucketExpression(transportation.dealDate, groupBy);
+    const valueExpression = metric.key === "logistics.delivery_count"
+      ? sql`COUNT(*)`
+      : sql`COALESCE(SUM(CAST(${transportation.quantityTonnes} AS NUMERIC)), 0)`;
+    const rows = await db.select({
+      label: sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`,
+      value: sql<string>`${valueExpression}::text`,
+    })
+      .from(transportation)
+      .where(and(
+        gte(transportation.dealDate, startDate),
+        lt(transportation.dealDate, endExclusive),
+        eq(transportation.isDraft, false),
+        isNull(transportation.deletedAt),
+      ))
+      .groupBy(bucket)
+      .orderBy(bucket);
+    return { metric, startDate, endDate, series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })) };
+  }
+
+  throw new Error("Unsupported custom dashboard metric module");
 }

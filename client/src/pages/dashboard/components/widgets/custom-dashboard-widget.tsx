@@ -39,9 +39,7 @@ export default function CustomDashboardWidget({ widgetKey, config, isEditMode, o
     if (typeof value === "string" && value) params.set(key, value);
   }
   const queryString = params.toString();
-  const module = widgetKey.startsWith("custom-opt-") ? "opt"
-    : widgetKey.startsWith("custom-refueling-") ? "refueling"
-      : "unknown";
+  const module = /^custom-([a-z]+)-/i.exec(widgetKey)?.[1] ?? "unknown";
   const path = `/api/dashboard/widget/${widgetKey}`;
   const query = useQuery<CustomWidgetData>({
     queryKey: ["/api/dashboard/custom-widget-data", module, widgetKey, queryString],

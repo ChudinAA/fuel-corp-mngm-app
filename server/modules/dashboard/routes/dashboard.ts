@@ -254,7 +254,7 @@ export function registerDashboardRoutes(app: Express) {
           access.permissions,
           access.isSuperuser,
         ))
-        .map(({ key, label, module, unit }) => ({ key, label, module, unit })));
+        .map(({ key, label, module, unit, periodType }) => ({ key, label, module, unit, periodType })));
     } catch (error) {
       console.error("Error loading custom widget catalog:", error);
       res.status(500).json({ message: "Не удалось загрузить каталог показателей" });
@@ -277,7 +277,7 @@ export function registerDashboardRoutes(app: Express) {
         description: `Предпросмотр за выбранный период`,
         metricKey: metric.key,
         visualization: parsed.data.visualization,
-      }, parsed.data.config);
+      }, parsed.data.config, req.session.userId);
       res.json(result);
     } catch (error) {
       console.error("Error previewing custom dashboard widget:", error);
@@ -478,7 +478,7 @@ export function registerDashboardRoutes(app: Express) {
         if (!parsedConfig.success) {
           return res.status(400).json({ message: parsedConfig.error.issues[0]?.message ?? "Недопустимый фильтр" });
         }
-        const data = await storage.dashboard.getCustomWidgetData(customWidget, parsedConfig.data);
+        const data = await storage.dashboard.getCustomWidgetData(customWidget, parsedConfig.data, userId);
         return res.json(data);
       }
 

@@ -10,6 +10,7 @@ export const CUSTOM_WIDGET_METRICS = [
     label: "ОПТ: количество сделок",
     module: "opt",
     unit: "шт.",
+    periodType: "period",
     requiredPermissions: ["opt.view"],
   },
   {
@@ -17,6 +18,7 @@ export const CUSTOM_WIDGET_METRICS = [
     label: "ОПТ: выручка",
     module: "opt",
     unit: "₽",
+    periodType: "period",
     requiredPermissions: ["opt.view"],
   },
   {
@@ -24,6 +26,7 @@ export const CUSTOM_WIDGET_METRICS = [
     label: "ОПТ: прибыль",
     module: "opt",
     unit: "₽",
+    periodType: "period",
     requiredPermissions: ["opt.view"],
   },
   {
@@ -31,6 +34,7 @@ export const CUSTOM_WIDGET_METRICS = [
     label: "ОПТ: объём",
     module: "opt",
     unit: "т",
+    periodType: "period",
     requiredPermissions: ["opt.view"],
   },
   {
@@ -38,6 +42,7 @@ export const CUSTOM_WIDGET_METRICS = [
     label: "Заправки: количество операций",
     module: "refueling",
     unit: "шт.",
+    periodType: "period",
     requiredPermissions: ["refueling.view"],
   },
   {
@@ -45,6 +50,7 @@ export const CUSTOM_WIDGET_METRICS = [
     label: "Заправки: выручка",
     module: "refueling",
     unit: "₽",
+    periodType: "period",
     requiredPermissions: ["refueling.view"],
   },
   {
@@ -52,6 +58,7 @@ export const CUSTOM_WIDGET_METRICS = [
     label: "Заправки: прибыль",
     module: "refueling",
     unit: "₽",
+    periodType: "period",
     requiredPermissions: ["refueling.view"],
   },
   {
@@ -59,7 +66,32 @@ export const CUSTOM_WIDGET_METRICS = [
     label: "Заправки: объём",
     module: "refueling",
     unit: "т",
+    periodType: "period",
     requiredPermissions: ["refueling.view"],
+  },
+  {
+    key: "warehouse.stock_tonnes",
+    label: "Склады: текущий остаток",
+    module: "warehouse",
+    unit: "т",
+    periodType: "snapshot",
+    requiredPermissions: ["warehouses.view"],
+  },
+  {
+    key: "logistics.delivery_count",
+    label: "Перевозка: количество операций",
+    module: "logistics",
+    unit: "шт.",
+    periodType: "period",
+    requiredPermissions: ["transportation.view"],
+  },
+  {
+    key: "logistics.delivery_volume_tonnes",
+    label: "Перевозка: объём",
+    module: "logistics",
+    unit: "т",
+    periodType: "period",
+    requiredPermissions: ["transportation.view"],
   },
 ] as const;
 
@@ -113,11 +145,11 @@ export function getCustomWidgetMetric(metricKey: string): CustomWidgetMetric | u
   return CUSTOM_WIDGET_METRICS.find((metric) => metric.key === metricKey);
 }
 
-export function getCustomWidgetKey(id: string, module: "opt" | "refueling") {
+export function getCustomWidgetKey(id: string, module: "opt" | "refueling" | "warehouse" | "logistics") {
   return `custom-${module}-${id}`;
 }
 
 export function getCustomWidgetId(widgetKey: string) {
-  const match = /^custom-(?:opt|refueling)-([0-9a-f-]{36})$/i.exec(widgetKey);
+  const match = /^custom-(?:opt|refueling|warehouse|logistics)-([0-9a-f-]{36})$/i.exec(widgetKey);
   return match?.[1];
 }

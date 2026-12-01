@@ -413,8 +413,9 @@ export class DashboardStorage implements IDashboardStorage {
       basisId?: string;
       groupBy?: "day" | "week" | "month";
     },
+    userId?: string,
   ) {
-    const result = await queryCustomWidgetMetric(widget.metricKey, config);
+    const result = await queryCustomWidgetMetric(widget.metricKey, config, userId);
     return {
       title: widget.name,
       description: widget.description,

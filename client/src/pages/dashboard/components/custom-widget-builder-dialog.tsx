@@ -19,6 +19,7 @@ interface CustomMetricOption {
   label: string;
   module: string;
   unit: string;
+  periodType: "snapshot" | "period";
 }
 
 interface CustomWidgetPreview {
@@ -87,11 +88,13 @@ export function CustomWidgetBuilderDialog({
     if (!metricKey && catalogQuery.data?.length) setMetricKey(catalogQuery.data[0].key);
   }, [catalogQuery.data, metricKey, open]);
 
-  const buildConfig = () => ({
-    range,
-    groupBy,
-    ...(range === "custom" ? customDates : {}),
-  });
+  const buildConfig = () => selectedMetric?.periodType === "snapshot"
+    ? {}
+    : {
+      range,
+      groupBy,
+      ...(range === "custom" ? customDates : {}),
+    };
 
   const previewMutation = useMutation({
     mutationFn: async () => readResponse<CustomWidgetPreview>(await fetch("/api/dashboard/widgets/custom/preview", {
@@ -128,7 +131,11 @@ export function CustomWidgetBuilderDialog({
   });
 
   const selectedMetric = catalogQuery.data?.find((metric) => metric.key === metricKey);
-  const canPreview = Boolean(metricKey) && (range !== "custom" || Boolean(customDates.from && customDates.to));
+  const canPreview = Boolean(metricKey) && (
+    selectedMetric?.periodType === "snapshot"
+    || range !== "custom"
+    || Boolean(customDates.from && customDates.to)
+  );
 
   return (
     <>
@@ -196,32 +203,36 @@ export function CustomWidgetBuilderDialog({
                 </Select>
               </div>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="grid gap-2">
-                <Label>Период</Label>
-                <Select value={range} onValueChange={(value: Range) => { setRange(value); setPreview(null); }}>
-                  <SelectTrigger aria-label="Период виджета"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="week">Последние 7 дней</SelectItem>
-                    <SelectItem value="month">Текущий месяц</SelectItem>
-                    <SelectItem value="quarter">Последние 90 дней</SelectItem>
-                    <SelectItem value="custom">Выбрать даты</SelectItem>
-                  </SelectContent>
-                </Select>
+            {selectedMetric?.periodType === "snapshot" ? (
+              <p className="text-sm text-muted-foreground">Показатель отражает текущий остаток на сегодня.</p>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-2">
+                  <Label>Период</Label>
+                  <Select value={range} onValueChange={(value: Range) => { setRange(value); setPreview(null); }}>
+                    <SelectTrigger aria-label="Период виджета"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="week">Последние 7 дней</SelectItem>
+                      <SelectItem value="month">Текущий месяц</SelectItem>
+                      <SelectItem value="quarter">Последние 90 дней</SelectItem>
+                      <SelectItem value="custom">Выбрать даты</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="grid gap-2">
+                  <Label>Шаг группировки</Label>
+                  <Select value={groupBy} onValueChange={(value: "day" | "week" | "month") => { setGroupBy(value); setPreview(null); }}>
+                    <SelectTrigger aria-label="Шаг группировки"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="day">По дням</SelectItem>
+                      <SelectItem value="week">По неделям</SelectItem>
+                      <SelectItem value="month">По месяцам</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
-              <div className="grid gap-2">
-                <Label>Шаг группировки</Label>
-                <Select value={groupBy} onValueChange={(value: "day" | "week" | "month") => { setGroupBy(value); setPreview(null); }}>
-                  <SelectTrigger aria-label="Шаг группировки"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="day">По дням</SelectItem>
-                    <SelectItem value="week">По неделям</SelectItem>
-                    <SelectItem value="month">По месяцам</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            {range === "custom" && (
+            )}
+            {selectedMetric?.periodType !== "snapshot" && range === "custom" && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-2 text-sm">
                   <span>С</span>
