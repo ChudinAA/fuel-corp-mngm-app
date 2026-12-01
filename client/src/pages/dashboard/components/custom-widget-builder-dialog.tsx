@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Loader2, Play, Plus } from "lucide-react";
+import { Loader2, Pencil, Play, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -37,6 +37,8 @@ interface CustomWidgetBuilderDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: (widget: WidgetDefinition) => void;
+  widget?: WidgetDefinition | null;
+  onUpdated?: (widget: WidgetDefinition) => void;
 }
 
 type Range = "week" | "month" | "quarter" | "custom";
@@ -64,6 +66,8 @@ export function CustomWidgetBuilderDialog({
   open,
   onOpenChange,
   onCreated,
+  widget = null,
+  onUpdated,
 }: CustomWidgetBuilderDialogProps) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -85,8 +89,27 @@ export function CustomWidgetBuilderDialog({
 
   useEffect(() => {
     if (!open) return;
-    if (!metricKey && catalogQuery.data?.length) setMetricKey(catalogQuery.data[0].key);
-  }, [catalogQuery.data, metricKey, open]);
+    if (widget) {
+      const config = widget.defaultConfig ?? {};
+      setName(widget.name);
+      setDescription(widget.description ?? "");
+      setMetricKey(widget.metricKey ?? "");
+      setVisualization(widget.visualization ?? "kpi");
+      setRange((config.range as Range) ?? "month");
+      setGroupBy((config.groupBy as "day" | "week" | "month") ?? "day");
+      setCustomDates({
+        from: typeof config.from === "string" ? config.from : defaultCustomRange().from,
+        to: typeof config.to === "string" ? config.to : defaultCustomRange().to,
+      });
+      setPreview(null);
+    }
+  }, [open, widget]);
+
+  useEffect(() => {
+    if (open && !widget && !metricKey && catalogQuery.data?.length) {
+      setMetricKey(catalogQuery.data[0].key);
+    }
+  }, [catalogQuery.data, metricKey, open, widget]);
 
   const buildConfig = () => selectedMetric?.periodType === "snapshot"
     ? {}
@@ -107,9 +130,11 @@ export function CustomWidgetBuilderDialog({
     onError: (error) => showError(error instanceof Error ? error.message : "Не удалось загрузить предпросмотр."),
   });
 
-  const createMutation = useMutation({
-    mutationFn: async () => readResponse<WidgetDefinition>(await fetch("/api/dashboard/widgets/custom", {
-      method: "POST",
+  const saveMutation = useMutation({
+    mutationFn: async () => readResponse<WidgetDefinition>(await fetch(
+      widget ? `/api/dashboard/widgets/custom/${widget.id}` : "/api/dashboard/widgets/custom",
+      {
+      method: widget ? "PATCH" : "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -120,14 +145,18 @@ export function CustomWidgetBuilderDialog({
         defaultConfig: buildConfig(),
       }),
     })),
-    onSuccess: (widget) => {
-      onCreated(widget);
+    onSuccess: (savedWidget) => {
+      if (widget && onUpdated) {
+        onUpdated(savedWidget);
+      } else {
+        onCreated(savedWidget);
+      }
       onOpenChange(false);
       setName("");
       setDescription("");
       setPreview(null);
     },
-    onError: (error) => showError(error instanceof Error ? error.message : "Не удалось создать виджет."),
+    onError: (error) => showError(error instanceof Error ? error.message : "Не удалось сохранить виджет."),
   });
 
   const selectedMetric = catalogQuery.data?.find((metric) => metric.key === metricKey);
@@ -142,7 +171,7 @@ export function CustomWidgetBuilderDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Создать свой виджет</DialogTitle>
+            <DialogTitle>{widget ? "Редактировать виджет" : "Создать свой виджет"}</DialogTitle>
             <DialogDescription>
               Выберите показатель и вид отображения. Доступны только данные, разрешённые вашей роли.
             </DialogDescription>
@@ -280,9 +309,9 @@ export function CustomWidgetBuilderDialog({
               {previewMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
               Предпросмотр
             </Button>
-            <Button type="button" onClick={() => createMutation.mutate()} disabled={!name.trim() || !canPreview || !selectedMetric || createMutation.isPending}>
-              {createMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
-              Сохранить виджет
+            <Button type="button" onClick={() => saveMutation.mutate()} disabled={!name.trim() || !canPreview || !selectedMetric || saveMutation.isPending}>
+              {saveMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : widget ? <Pencil className="mr-2 h-4 w-4" /> : <Plus className="mr-2 h-4 w-4" />}
+              {widget ? "Сохранить изменения" : "Сохранить виджет"}
             </Button>
           </DialogFooter>
         </DialogContent>

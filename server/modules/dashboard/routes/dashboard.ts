@@ -261,6 +261,43 @@ export function registerDashboardRoutes(app: Express) {
     }
   });
 
+  app.get("/api/dashboard/widgets/custom", requireAuth, async (req, res) => {
+    try {
+      const userId = req.session.userId!;
+      const access = await dashboardAccess(userId);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      const widgets = await storage.dashboard.getCustomWidgetDefinitions(userId);
+      const definitions = widgets.flatMap((widget) => {
+        const metric = getCustomWidgetMetric(widget.metricKey);
+        if (!metric) {
+          return [];
+        }
+        return [{
+          ...widget,
+          widgetKey: getCustomWidgetKey(widget.id, metric.module),
+          category: "custom",
+          defaultWidth: 6,
+          defaultHeight: 3,
+          minWidth: 3,
+          minHeight: 2,
+          requiredPermissions: [...metric.requiredPermissions],
+          isActive: true,
+          isCustom: true,
+          metricLabel: metric.label,
+          unit: metric.unit,
+          canEdit: hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser),
+        }];
+      });
+      res.json(await Promise.all(definitions.map(async (widget) => ({
+        ...widget,
+        usage: await storage.dashboard.getCustomWidgetUsage(userId, widget.id),
+      }))));
+    } catch (error) {
+      console.error("Error loading custom dashboard widgets:", error);
+      res.status(500).json({ message: "Не удалось загрузить ваши виджеты" });
+    }
+  });
+
   app.post("/api/dashboard/widgets/custom/preview", requireAuth, async (req, res) => {
     try {
       const access = await dashboardAccess(req.session.userId!);
@@ -361,8 +398,12 @@ export function registerDashboardRoutes(app: Express) {
       const userId = req.session.userId!;
       const existing = await storage.dashboard.getCustomWidgetDefinition(userId, req.params.id);
       if (!existing) return res.status(404).json({ message: "Виджет не найден" });
-      if (await storage.dashboard.customWidgetIsInUse(userId, existing.id)) {
-        return res.status(409).json({ message: "Сначала удалите виджет из дашборда и личных шаблонов" });
+      const usage = await storage.dashboard.getCustomWidgetUsage(userId, existing.id);
+      if (usage.length) {
+        return res.status(409).json({
+          message: `Сначала уберите виджет из: ${usage.map((location) => location.name).join(", ")}`,
+          usage,
+        });
       }
       const deleted = await storage.dashboard.deleteCustomWidgetDefinition(userId, existing.id);
       if (!deleted) return res.status(404).json({ message: "Виджет не найден" });

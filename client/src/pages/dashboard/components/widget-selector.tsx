@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Plus, Search, WandSparkles } from "lucide-react";
 import { WidgetDefinition } from "../types";
 import { CustomWidgetBuilderDialog } from "./custom-widget-builder-dialog";
+import { CustomWidgetLibraryDialog } from "./custom-widget-library-dialog";
 
 interface WidgetSelectorProps {
   open: boolean;
@@ -34,6 +35,7 @@ export function WidgetSelector({
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showCustomWidgetBuilder, setShowCustomWidgetBuilder] = useState(false);
+  const [showCustomWidgetLibrary, setShowCustomWidgetLibrary] = useState(false);
 
   const { data: widgets, isLoading, isError, refetch } = useQuery<WidgetDefinition[]>({
     queryKey: ["/api/dashboard/widgets/available"],
@@ -100,10 +102,15 @@ export function WidgetSelector({
               Выберите готовый блок или создайте свой из доступных показателей.
             </DialogDescription>
           </DialogHeader>
-          <Button type="button" variant="outline" onClick={() => setShowCustomWidgetBuilder(true)}>
-            <WandSparkles className="mr-2 h-4 w-4" />
-            Создать виджет
-          </Button>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" onClick={() => setShowCustomWidgetLibrary(true)}>
+              Мои виджеты
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setShowCustomWidgetBuilder(true)}>
+              <WandSparkles className="mr-2 h-4 w-4" />
+              Создать виджет
+            </Button>
+          </div>
         </div>
 
         <div className="relative mb-4">
@@ -223,6 +230,14 @@ export function WidgetSelector({
       <CustomWidgetBuilderDialog
         open={showCustomWidgetBuilder}
         onOpenChange={setShowCustomWidgetBuilder}
+        onCreated={(widget) => {
+          onAddWidget(widget);
+          onOpenChange(false);
+        }}
+      />
+      <CustomWidgetLibraryDialog
+        open={showCustomWidgetLibrary}
+        onOpenChange={setShowCustomWidgetLibrary}
         onCreated={(widget) => {
           onAddWidget(widget);
           onOpenChange(false);

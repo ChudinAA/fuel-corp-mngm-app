@@ -21,6 +21,7 @@ test("dashboard widget data is invalidated for every relevant entity event", () 
     ["/api/dashboard/widget/recent_operations"],
     ["/api/dashboard/widget/week_stats"],
     ["/api/dashboard/widget/opt_summary"],
+    ["/api/dashboard/custom-widget-data", "opt"],
   ]);
   assert.deepEqual(dashboardWidgetQueryKeysForEntity("warehouses-crud"), [
     ["/api/dashboard/widget/warehouse_balances"],

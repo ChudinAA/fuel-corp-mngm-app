@@ -359,39 +359,104 @@ export class DashboardStorage implements IDashboardStorage {
     visualization: string;
     defaultConfig: Record<string, unknown>;
   }) {
-    const [widget] = await db.update(dashboardCustomWidgets)
-      .set({ ...data, updatedAt: new Date().toISOString() })
-      .where(and(
-        eq(dashboardCustomWidgets.id, widgetId),
-        eq(dashboardCustomWidgets.ownerId, ownerId),
-      ))
-      .returning();
-    return widget;
+    return db.transaction(async (tx) => {
+      const [existing] = await tx.select()
+        .from(dashboardCustomWidgets)
+        .where(and(
+          eq(dashboardCustomWidgets.id, widgetId),
+          eq(dashboardCustomWidgets.ownerId, ownerId),
+        ))
+        .limit(1);
+      if (!existing) return undefined;
+
+      const previousMetric = getCustomWidgetMetric(existing.metricKey);
+      const nextMetric = getCustomWidgetMetric(data.metricKey);
+      const previousKey = previousMetric && getCustomWidgetKey(widgetId, previousMetric.module);
+      const nextKey = nextMetric && getCustomWidgetKey(widgetId, nextMetric.module);
+      const [widget] = await tx.update(dashboardCustomWidgets)
+        .set({ ...data, updatedAt: new Date().toISOString() })
+        .where(and(
+          eq(dashboardCustomWidgets.id, widgetId),
+          eq(dashboardCustomWidgets.ownerId, ownerId),
+        ))
+        .returning();
+
+      // Refresh referenced widget definitions while retaining their layout
+      // entries, ids, sizes, positions, and any unrelated fields.
+      if (previousKey && nextKey) {
+        const configurations = await tx.select()
+          .from(dashboardConfigurations)
+          .where(eq(dashboardConfigurations.userId, ownerId));
+        for (const configuration of configurations) {
+          const hasWidget = configuration.widgets.some((item: { widgetKey?: string }) => item.widgetKey === previousKey);
+          if (hasWidget) {
+            const widgets = configuration.widgets.map((item: { widgetKey?: string }) =>
+              item.widgetKey === previousKey
+                ? { ...item, widgetKey: nextKey, config: data.defaultConfig }
+                : item,
+            );
+            await tx.update(dashboardConfigurations)
+              .set({ widgets, updatedAt: new Date().toISOString() })
+              .where(eq(dashboardConfigurations.id, configuration.id));
+          }
+        }
+
+        const templates = await tx.select()
+          .from(dashboardTemplates)
+          .where(and(
+            eq(dashboardTemplates.category, "user"),
+            eq(dashboardTemplates.createdBy, ownerId),
+          ));
+        for (const template of templates) {
+          const hasWidget = template.widgets.some((item: { widgetKey?: string }) => item.widgetKey === previousKey);
+          if (hasWidget) {
+            const widgets = template.widgets.map((item: { widgetKey?: string }) =>
+              item.widgetKey === previousKey
+                ? { ...item, widgetKey: nextKey, config: data.defaultConfig }
+                : item,
+            );
+            await tx.update(dashboardTemplates)
+              .set({ widgets, updatedAt: new Date().toISOString() })
+              .where(eq(dashboardTemplates.id, template.id));
+          }
+        }
+      }
+      return widget;
+    });
   }
 
-  async customWidgetIsInUse(ownerId: string, widgetId: string) {
+  async getCustomWidgetUsage(ownerId: string, widgetId: string) {
     const widget = await this.getCustomWidgetDefinition(ownerId, widgetId);
-    if (!widget) return false;
+    if (!widget) return [];
     const metric = getCustomWidgetMetric(widget.metricKey);
-    if (!metric) return false;
+    if (!metric) return [];
     const widgetKey = getCustomWidgetKey(widgetId, metric.module);
-    const [dashboard] = await db.select({ widgets: dashboardConfigurations.widgets })
+    const usage: Array<{ type: "dashboard" | "template"; name: string }> = [];
+    const dashboards = await db.select({ widgets: dashboardConfigurations.widgets })
       .from(dashboardConfigurations)
-      .where(eq(dashboardConfigurations.userId, ownerId))
-      .limit(1);
-    if (dashboard?.widgets?.some((widget: { widgetKey?: string }) => widget.widgetKey === widgetKey)) {
-      return true;
+      .where(eq(dashboardConfigurations.userId, ownerId));
+    if (dashboards.some((dashboard) =>
+      dashboard.widgets.some((item: { widgetKey?: string }) => item.widgetKey === widgetKey),
+    )) {
+      usage.push({ type: "dashboard", name: "Личный дашборд" });
     }
 
-    const templates = await db.select({ widgets: dashboardTemplates.widgets })
+    const templates = await db.select({ id: dashboardTemplates.id, name: dashboardTemplates.name, widgets: dashboardTemplates.widgets })
       .from(dashboardTemplates)
       .where(and(
         eq(dashboardTemplates.category, "user"),
         eq(dashboardTemplates.createdBy, ownerId),
       ));
-    return templates.some((template) =>
-      template.widgets.some((widget: { widgetKey?: string }) => widget.widgetKey === widgetKey),
-    );
+    for (const template of templates) {
+      if (template.widgets.some((item: { widgetKey?: string }) => item.widgetKey === widgetKey)) {
+        usage.push({ type: "template", name: template.name });
+      }
+    }
+    return usage;
+  }
+
+  async customWidgetIsInUse(ownerId: string, widgetId: string) {
+    return (await this.getCustomWidgetUsage(ownerId, widgetId)).length > 0;
   }
 
   async deleteCustomWidgetDefinition(ownerId: string, widgetId: string) {

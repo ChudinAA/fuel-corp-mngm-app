@@ -424,10 +424,59 @@ test("dashboard configurations and templates remain personal and permission-filt
   });
   assert.equal(customTemplate.response.status, 200);
   assert.ok(customTemplate.body.widgets.some((item) => item.widgetKey === customWidgetKey));
+
+  const customWidgetLibrary = await api("/api/dashboard/widgets/custom");
+  assert.equal(customWidgetLibrary.response.status, 200);
+  const listedCustomWidget = customWidgetLibrary.body.find((item) => item.id === createdCustomWidget.body.id);
+  assert.ok(listedCustomWidget);
+  assert.deepEqual(
+    listedCustomWidget.usage.map((item) => item.name).sort(),
+    ["Личный дашборд", "Шаблон с личным виджетом"].sort(),
+  );
+
+  const updatedCustomWidget = await api(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      name: "Количество сделок по неделям",
+      description: "Обновлённое описание",
+      metricKey: "refueling.operation_count",
+      visualization: "bar",
+      defaultConfig: { range: "month", groupBy: "week" },
+    }),
+  });
+  assert.equal(updatedCustomWidget.response.status, 200);
+  assert.match(updatedCustomWidget.body.widgetKey, /^custom-refueling-/);
+
+  const configurationAfterEdit = await api("/api/dashboard/configuration");
+  const editedDashboardWidget = configurationAfterEdit.body.widgets.find((item) => item.id === customInstance.id);
+  assert.equal(editedDashboardWidget.widgetKey, updatedCustomWidget.body.widgetKey);
+  assert.deepEqual(
+    { x: editedDashboardWidget.x, y: editedDashboardWidget.y, w: editedDashboardWidget.w, h: editedDashboardWidget.h },
+    { x: customInstance.x, y: customInstance.y, w: customInstance.w, h: customInstance.h },
+  );
+  assert.deepEqual(editedDashboardWidget.config, { range: "month", groupBy: "week" });
+  const dashboardLayoutAfterEdit = await pool.query(
+    "SELECT layout FROM dashboard_configurations WHERE user_id = $1",
+    [registeredUser.id],
+  );
+  assert.deepEqual(dashboardLayoutAfterEdit.rows[0].layout, customLayout);
+
+  const templateAfterEdit = await api(`/api/dashboard/templates/${customTemplate.body.id}`);
+  assert.equal(templateAfterEdit.response.status, 200);
+  const editedTemplateWidget = templateAfterEdit.body.widgets.find((item) => item.id === customInstance.id);
+  assert.equal(editedTemplateWidget.widgetKey, updatedCustomWidget.body.widgetKey);
+  assert.deepEqual(
+    { x: editedTemplateWidget.x, y: editedTemplateWidget.y, w: editedTemplateWidget.w, h: editedTemplateWidget.h },
+    { x: customInstance.x, y: customInstance.y, w: customInstance.w, h: customInstance.h },
+  );
+  assert.deepEqual(editedTemplateWidget.config, { range: "month", groupBy: "week" });
+
   const customDeleteInUse = await api(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}`, {
     method: "DELETE",
   });
   assert.equal(customDeleteInUse.response.status, 409);
+  assert.match(customDeleteInUse.body.message, /Личный дашборд/);
+  assert.match(customDeleteInUse.body.message, /Шаблон с личным виджетом/);
 
   const unsupportedMetric = await api("/api/dashboard/widgets/custom", {
     method: "POST",
@@ -456,9 +505,9 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(privateOptions.response.status, 403);
   const filteredConfiguration = await api("/api/dashboard/configuration");
   assert.equal(filteredConfiguration.body.widgets.some((item) => item.widgetKey === "opt_summary"), false);
-  assert.equal(filteredConfiguration.body.widgets.some((item) => item.widgetKey === customWidgetKey), false);
-  const deniedCustomData = await api(`/api/dashboard/widget/${customWidgetKey}?range=month`);
-  assert.equal(deniedCustomData.response.status, 403);
+  assert.equal(filteredConfiguration.body.widgets.some((item) => item.widgetKey === updatedCustomWidget.body.widgetKey), true);
+  const allowedCustomData = await api(`/api/dashboard/widget/${updatedCustomWidget.body.widgetKey}?range=month`);
+  assert.equal(allowedCustomData.response.status, 200);
 
   const deniedWrite = await api("/api/dashboard/configuration", {
     method: "POST",
@@ -469,4 +518,9 @@ test("dashboard configurations and templates remain personal and permission-filt
   const restrictedReset = await api("/api/dashboard/reset", { method: "POST" });
   assert.equal(restrictedReset.response.status, 200);
   assert.deepEqual(restrictedReset.body.widgets.map((item) => item.widgetKey), ["refueling_summary"]);
+
+  const removedCustomTemplate = await api(`/api/dashboard/templates/${customTemplate.body.id}`, { method: "DELETE" });
+  assert.equal(removedCustomTemplate.response.status, 200);
+  const deletedUnusedWidget = await api(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}`, { method: "DELETE" });
+  assert.equal(deletedUnusedWidget.response.status, 200);
 });

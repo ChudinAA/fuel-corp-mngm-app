@@ -69,6 +69,7 @@ export interface IDashboardStorage {
   saveDashboardConfiguration(userId: string, layout: DashboardLayout[], widgets: DashboardWidget[]): Promise<DashboardConfiguration>;
   getWidgetData(widgetKey: string, config?: any): Promise<any>;
   getCustomWidgetDefinitions(ownerId: string): Promise<any[]>;
+  getCustomWidgetUsage(ownerId: string, widgetId: string): Promise<Array<{ type: "dashboard" | "template"; name: string }>>;
   getCustomWidgetDefinition(ownerId: string, widgetId: string): Promise<any | undefined>;
   createCustomWidgetDefinition(ownerId: string, data: any): Promise<any>;
   updateCustomWidgetDefinition(ownerId: string, widgetId: string, data: any): Promise<any | undefined>;

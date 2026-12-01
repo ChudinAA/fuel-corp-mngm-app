@@ -8,6 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useErrorModal } from "@/hooks/use-error-modal";
 import { Trash2, Download, Upload, CheckCircle2, Loader2, WandSparkles } from "lucide-react";
 import { CustomWidgetBuilderDialog } from "./custom-widget-builder-dialog";
+import { CustomWidgetLibraryDialog } from "./custom-widget-library-dialog";
 import type { WidgetDefinition } from "../types";
 
 interface DashboardTemplate {
@@ -28,6 +29,7 @@ interface DashboardTemplate {
 
 export function TemplateManager() {
   const [showCustomWidgetBuilder, setShowCustomWidgetBuilder] = useState(false);
+  const [showCustomWidgetLibrary, setShowCustomWidgetLibrary] = useState(false);
   const { toast } = useToast();
   const { showError, ErrorModalComponent } = useErrorModal();
   const queryClient = useQueryClient();
@@ -135,6 +137,9 @@ export function TemplateManager() {
           <p className="text-muted-foreground">Применяйте шаблоны или создайте свой блок для личного дашборда</p>
         </div>
         <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setShowCustomWidgetLibrary(true)}>
+            Мои виджеты
+          </Button>
           <Button variant="outline" onClick={() => setShowCustomWidgetBuilder(true)}>
             <WandSparkles className="mr-2 h-4 w-4" />
             Создать виджет
@@ -230,6 +235,14 @@ export function TemplateManager() {
             title: "Виджет создан",
             description: `${widget.name} доступен в каталоге блоков. Добавьте его на дашборд, затем сохраните личный шаблон.`,
           });
+        }}
+      />
+      <CustomWidgetLibraryDialog
+        open={showCustomWidgetLibrary}
+        onOpenChange={setShowCustomWidgetLibrary}
+        onCreated={() => undefined}
+        onUpdated={() => {
+          queryClient.invalidateQueries({ queryKey: ["/api/dashboard/templates"] });
         }}
       />
     </div>
