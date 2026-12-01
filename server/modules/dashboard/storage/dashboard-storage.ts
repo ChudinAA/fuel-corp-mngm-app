@@ -1,4 +1,4 @@
-import { eq, sql, and, isNull, inArray } from "drizzle-orm";
+import { eq, sql, and, isNull, or } from "drizzle-orm";
 import { db } from "server/db";
 import {
   opt,
@@ -329,11 +329,32 @@ export class DashboardStorage implements IDashboardStorage {
       .where(eq(dashboardCustomWidgets.ownerId, ownerId));
   }
 
+  async getCustomWidgetDefinitionsForRole(userId: string, roleId: string) {
+    return db.select().from(dashboardCustomWidgets)
+      .where(or(
+        eq(dashboardCustomWidgets.ownerId, userId),
+        eq(dashboardCustomWidgets.sharedRoleId, roleId),
+      ));
+  }
+
   async getCustomWidgetDefinition(ownerId: string, widgetId: string) {
     const [widget] = await db.select().from(dashboardCustomWidgets)
       .where(and(
         eq(dashboardCustomWidgets.id, widgetId),
         eq(dashboardCustomWidgets.ownerId, ownerId),
+      ))
+      .limit(1);
+    return widget;
+  }
+
+  async getAccessibleCustomWidgetDefinition(userId: string, roleId: string, widgetId: string) {
+    const [widget] = await db.select().from(dashboardCustomWidgets)
+      .where(and(
+        eq(dashboardCustomWidgets.id, widgetId),
+        or(
+          eq(dashboardCustomWidgets.ownerId, userId),
+          eq(dashboardCustomWidgets.sharedRoleId, roleId),
+        ),
       ))
       .limit(1);
     return widget;
@@ -346,8 +367,21 @@ export class DashboardStorage implements IDashboardStorage {
     visualization: string;
     defaultConfig: Record<string, unknown>;
   }) {
+    const metric = getCustomWidgetMetric(data.metricKey);
+    if (!metric) throw new Error("Unsupported custom widget metric");
     const [widget] = await db.insert(dashboardCustomWidgets)
-      .values({ ...data, ownerId })
+      .values({ ...data, ownerId, widgetKeyModule: metric.module })
+      .returning();
+    return widget;
+  }
+
+  async shareCustomWidgetToRole(ownerId: string, widgetId: string, roleId: string | null) {
+    const [widget] = await db.update(dashboardCustomWidgets)
+      .set({ sharedRoleId: roleId, updatedAt: new Date().toISOString() })
+      .where(and(
+        eq(dashboardCustomWidgets.id, widgetId),
+        eq(dashboardCustomWidgets.ownerId, ownerId),
+      ))
       .returning();
     return widget;
   }
@@ -359,70 +393,14 @@ export class DashboardStorage implements IDashboardStorage {
     visualization: string;
     defaultConfig: Record<string, unknown>;
   }) {
-    return db.transaction(async (tx) => {
-      const [existing] = await tx.select()
-        .from(dashboardCustomWidgets)
-        .where(and(
-          eq(dashboardCustomWidgets.id, widgetId),
-          eq(dashboardCustomWidgets.ownerId, ownerId),
-        ))
-        .limit(1);
-      if (!existing) return undefined;
-
-      const previousMetric = getCustomWidgetMetric(existing.metricKey);
-      const nextMetric = getCustomWidgetMetric(data.metricKey);
-      const previousKey = previousMetric && getCustomWidgetKey(widgetId, previousMetric.module);
-      const nextKey = nextMetric && getCustomWidgetKey(widgetId, nextMetric.module);
-      const [widget] = await tx.update(dashboardCustomWidgets)
-        .set({ ...data, updatedAt: new Date().toISOString() })
-        .where(and(
-          eq(dashboardCustomWidgets.id, widgetId),
-          eq(dashboardCustomWidgets.ownerId, ownerId),
-        ))
-        .returning();
-
-      // Refresh referenced widget definitions while retaining their layout
-      // entries, ids, sizes, positions, and any unrelated fields.
-      if (previousKey && nextKey) {
-        const configurations = await tx.select()
-          .from(dashboardConfigurations)
-          .where(eq(dashboardConfigurations.userId, ownerId));
-        for (const configuration of configurations) {
-          const hasWidget = configuration.widgets.some((item: { widgetKey?: string }) => item.widgetKey === previousKey);
-          if (hasWidget) {
-            const widgets = configuration.widgets.map((item: { widgetKey?: string }) =>
-              item.widgetKey === previousKey
-                ? { ...item, widgetKey: nextKey, config: data.defaultConfig }
-                : item,
-            );
-            await tx.update(dashboardConfigurations)
-              .set({ widgets, updatedAt: new Date().toISOString() })
-              .where(eq(dashboardConfigurations.id, configuration.id));
-          }
-        }
-
-        const templates = await tx.select()
-          .from(dashboardTemplates)
-          .where(and(
-            eq(dashboardTemplates.category, "user"),
-            eq(dashboardTemplates.createdBy, ownerId),
-          ));
-        for (const template of templates) {
-          const hasWidget = template.widgets.some((item: { widgetKey?: string }) => item.widgetKey === previousKey);
-          if (hasWidget) {
-            const widgets = template.widgets.map((item: { widgetKey?: string }) =>
-              item.widgetKey === previousKey
-                ? { ...item, widgetKey: nextKey, config: data.defaultConfig }
-                : item,
-            );
-            await tx.update(dashboardTemplates)
-              .set({ widgets, updatedAt: new Date().toISOString() })
-              .where(eq(dashboardTemplates.id, template.id));
-          }
-        }
-      }
-      return widget;
-    });
+    const [widget] = await db.update(dashboardCustomWidgets)
+      .set({ ...data, updatedAt: new Date().toISOString() })
+      .where(and(
+        eq(dashboardCustomWidgets.id, widgetId),
+        eq(dashboardCustomWidgets.ownerId, ownerId),
+      ))
+      .returning();
+    return widget;
   }
 
   async getCustomWidgetUsage(ownerId: string, widgetId: string) {
@@ -430,8 +408,11 @@ export class DashboardStorage implements IDashboardStorage {
     if (!widget) return [];
     const metric = getCustomWidgetMetric(widget.metricKey);
     if (!metric) return [];
-    const widgetKey = getCustomWidgetKey(widgetId, metric.module);
-    const usage: Array<{ type: "dashboard" | "template"; name: string }> = [];
+    const widgetKey = getCustomWidgetKey(widgetId, widget.widgetKeyModule);
+    const usage: Array<{ type: "dashboard" | "template" | "sharing"; name: string }> = [];
+    if (widget.sharedRoleId) {
+      usage.push({ type: "sharing", name: "Публикация для команды" });
+    }
     const dashboards = await db.select({ widgets: dashboardConfigurations.widgets })
       .from(dashboardConfigurations)
       .where(eq(dashboardConfigurations.userId, ownerId));

@@ -1,18 +1,20 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Pencil, Trash2 } from "lucide-react";
+import { Loader2, Pencil, Share2, Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useErrorModal } from "@/hooks/use-error-modal";
 import type { WidgetDefinition } from "../types";
 import { CustomWidgetBuilderDialog } from "./custom-widget-builder-dialog";
 
 interface CustomWidgetUsage {
-  type: "dashboard" | "template";
+  type: "dashboard" | "template" | "sharing";
   name: string;
 }
 
@@ -21,7 +23,13 @@ type ManagedWidget = WidgetDefinition & {
   metricLabel?: string;
   unit?: string;
   canEdit: boolean;
+  sharedRoleId?: string | null;
 };
+
+interface ShareRole {
+  id: string;
+  name: string;
+}
 
 interface CustomWidgetLibraryDialogProps {
   open: boolean;
@@ -45,6 +53,7 @@ export function CustomWidgetLibraryDialog({
   const [editingWidget, setEditingWidget] = useState<WidgetDefinition | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [deletingWidget, setDeletingWidget] = useState<ManagedWidget | null>(null);
+  const [sharingRoleIds, setSharingRoleIds] = useState<Record<string, string>>({});
   const queryClient = useQueryClient();
   const { showError, ErrorModalComponent } = useErrorModal();
   const widgetsQuery = useQuery<ManagedWidget[]>({
@@ -53,6 +62,11 @@ export function CustomWidgetLibraryDialog({
     enabled: open,
     staleTime: 0,
     refetchOnMount: "always",
+  });
+  const rolesQuery = useQuery<ShareRole[]>({
+    queryKey: ["/api/dashboard/sharing/roles"],
+    queryFn: async () => readResponse(await fetch("/api/dashboard/sharing/roles", { credentials: "include" })),
+    enabled: open,
   });
 
   const invalidateDashboardWidgetData = () => {
@@ -82,6 +96,20 @@ export function CustomWidgetLibraryDialog({
       invalidateRelatedData();
     },
     onError: (error) => showError(error instanceof Error ? error.message : "Не удалось удалить виджет."),
+  });
+
+  const shareMutation = useMutation({
+    mutationFn: async ({ widgetId, roleId }: { widgetId: string; roleId: string | null }) =>
+      readResponse(await fetch(`/api/dashboard/widgets/custom/${widgetId}/sharing`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ roleId }),
+      })),
+    onSuccess: () => {
+      invalidateRelatedData();
+    },
+    onError: (error) => showError(error instanceof Error ? error.message : "Не удалось изменить публикацию виджета."),
   });
 
   const handleUpdated = (widget: WidgetDefinition) => {
@@ -172,6 +200,46 @@ export function CustomWidgetLibraryDialog({
                       </Alert>
                     </CardContent>
                   )}
+                  <CardContent className="border-t pt-4">
+                    <div className="space-y-2">
+                      <Label htmlFor={`widget-share-${widget.id}`}>Доступ для роли</Label>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <Select
+                          value={sharingRoleIds[widget.id] ?? widget.sharedRoleId ?? "personal"}
+                          onValueChange={(value) => setSharingRoleIds((current) => ({ ...current, [widget.id]: value }))}
+                        >
+                          <SelectTrigger id={`widget-share-${widget.id}`} aria-label={`Доступ для виджета ${widget.name}`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="personal">Только для меня</SelectItem>
+                            {rolesQuery.data?.map((role) => (
+                              <SelectItem key={role.id} value={role.id}>{role.name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={
+                            shareMutation.isPending
+                            || (sharingRoleIds[widget.id] ?? widget.sharedRoleId ?? "personal")
+                              === (widget.sharedRoleId ?? "personal")
+                          }
+                          onClick={() => {
+                            const selected = sharingRoleIds[widget.id] ?? widget.sharedRoleId ?? "personal";
+                            shareMutation.mutate({ widgetId: widget.id, roleId: selected === "personal" ? null : selected });
+                          }}
+                        >
+                          {shareMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Share2 className="mr-2 h-4 w-4" />}
+                          {widget.sharedRoleId ? "Сохранить доступ" : "Опубликовать"}
+                        </Button>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Каждый сотрудник увидит данные только при наличии нужных прав.
+                      </p>
+                    </div>
+                  </CardContent>
                 </Card>
               ))}
             </div>

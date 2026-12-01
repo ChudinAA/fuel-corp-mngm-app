@@ -4,6 +4,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useErrorModal } from "@/hooks/use-error-modal";
 import { Trash2, Download, Upload, CheckCircle2, Loader2, WandSparkles } from "lucide-react";
@@ -16,7 +18,7 @@ interface DashboardTemplate {
   name: string;
   description?: string;
   category: string;
-  roleId?: string;
+  roleId?: string | null;
   configVersion?: number;
   layout: any[];
   widgets: any[];
@@ -27,9 +29,15 @@ interface DashboardTemplate {
   updatedAt?: string;
 }
 
+interface ShareRole {
+  id: string;
+  name: string;
+}
+
 export function TemplateManager() {
   const [showCustomWidgetBuilder, setShowCustomWidgetBuilder] = useState(false);
   const [showCustomWidgetLibrary, setShowCustomWidgetLibrary] = useState(false);
+  const [sharingRoleIds, setSharingRoleIds] = useState<Record<string, string>>({});
   const { toast } = useToast();
   const { showError, ErrorModalComponent } = useErrorModal();
   const queryClient = useQueryClient();
@@ -40,6 +48,14 @@ export function TemplateManager() {
     queryFn: async () => {
       const res = await fetch("/api/dashboard/templates", { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load templates");
+      return res.json();
+    },
+  });
+  const { data: roles = [] } = useQuery<ShareRole[]>({
+    queryKey: ["/api/dashboard/sharing/roles"],
+    queryFn: async () => {
+      const res = await fetch("/api/dashboard/sharing/roles", { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to load roles");
       return res.json();
     },
   });
@@ -80,6 +96,21 @@ export function TemplateManager() {
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/templates"] });
       toast({ title: "Шаблон удалён" });
     },
+  });
+
+  const shareTemplateMutation = useMutation({
+    mutationFn: async ({ templateId, roleId }: { templateId: string; roleId: string | null }) => {
+      const res = await fetch(`/api/dashboard/templates/${templateId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ roleId }),
+      });
+      if (!res.ok) throw new Error("Не удалось изменить публикацию шаблона");
+      return res.json();
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/dashboard/templates"] }),
+    onError: (error) => showError(error instanceof Error ? error.message : "Не удалось изменить публикацию шаблона"),
   });
 
   // Экспорт конфигурации
@@ -184,6 +215,9 @@ export function TemplateManager() {
                   <div className="text-sm text-muted-foreground">
                     Виджетов: {template.widgets.length}
                   </div>
+                  {template.roleId && !template.canDelete && (
+                    <Badge variant="outline">Для вашей роли</Badge>
+                  )}
                   {template.widgets.length === 0 && (
                     <p className="text-xs text-muted-foreground">
                       В этом шаблоне нет блоков, доступных вашей роли.
@@ -213,6 +247,46 @@ export function TemplateManager() {
                       </Button>
                     )}
                   </div>
+                  {template.canDelete && !template.isSystem && (
+                    <div className="space-y-2 border-t pt-3">
+                      <Label htmlFor={`template-share-${template.id}`}>Публикация для роли</Label>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <Select
+                          value={sharingRoleIds[template.id] ?? template.roleId ?? "personal"}
+                          onValueChange={(value) => setSharingRoleIds((current) => ({ ...current, [template.id]: value }))}
+                        >
+                          <SelectTrigger id={`template-share-${template.id}`} aria-label={`Публикация шаблона ${template.name}`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="personal">Личный шаблон</SelectItem>
+                            {roles.map((role) => (
+                              <SelectItem key={role.id} value={role.id}>{role.name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={
+                            shareTemplateMutation.isPending
+                            || (sharingRoleIds[template.id] ?? template.roleId ?? "personal")
+                              === (template.roleId ?? "personal")
+                          }
+                          onClick={() => {
+                            const selected = sharingRoleIds[template.id] ?? template.roleId ?? "personal";
+                            shareTemplateMutation.mutate({
+                              templateId: template.id,
+                              roleId: selected === "personal" ? null : selected,
+                            });
+                          }}
+                        >
+                          <WandSparkles className="mr-2 h-4 w-4" />
+                          {template.roleId ? "Сохранить" : "Опубликовать"}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </CardContent>
             </Card>

@@ -23,6 +23,7 @@ import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useErrorModal } from "@/hooks/use-error-modal";
@@ -39,6 +40,11 @@ import {
 import "./index.css";
 import type { DashboardConfiguration, DashboardLayout, DashboardWidget, WidgetDefinition } from "./types";
 
+interface ShareRole {
+  id: string;
+  name: string;
+}
+
 export default function CustomizableDashboard() {
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [showWidgetSelector, setShowWidgetSelector] = useState(false);
@@ -48,10 +54,19 @@ export default function CustomizableDashboard() {
   const [showResetDialog, setShowResetDialog] = useState(false);
   const [newTemplateName, setNewTemplateName] = useState("");
   const [newTemplateDescription, setNewTemplateDescription] = useState("");
+  const [newTemplateRoleId, setNewTemplateRoleId] = useState("personal");
   const [activeTab, setActiveTab] = useState("main");
   const { toast } = useToast();
   const { showError, ErrorModalComponent } = useErrorModal();
   const queryClient = useQueryClient();
+  const { data: shareRoles = [] } = useQuery<ShareRole[]>({
+    queryKey: ["/api/dashboard/sharing/roles"],
+    queryFn: async () => {
+      const response = await fetch("/api/dashboard/sharing/roles", { credentials: "include" });
+      if (!response.ok) throw new Error("Не удалось загрузить список ролей.");
+      return response.json();
+    },
+  });
 
   const {
     data: config,
@@ -99,6 +114,7 @@ export default function CustomizableDashboard() {
       description: string;
       layout: DashboardLayout[];
       widgets: DashboardWidget[];
+      roleId: string | null;
     }) => {
       const response = await fetch("/api/dashboard/templates", {
         method: "POST",
@@ -108,6 +124,7 @@ export default function CustomizableDashboard() {
           name: data.name,
           description: data.description,
           category: "user",
+          roleId: data.roleId,
           layout: data.layout,
           widgets: data.widgets,
         }),
@@ -120,6 +137,7 @@ export default function CustomizableDashboard() {
       setShowCreateTemplateDialog(false);
       setNewTemplateName("");
       setNewTemplateDescription("");
+      setNewTemplateRoleId("personal");
       toast({ title: "Шаблон создан", description: "Текущий дашборд сохранён как шаблон." });
     },
     onError: () => showError("Не удалось создать шаблон."),
@@ -240,6 +258,7 @@ export default function CustomizableDashboard() {
     createTemplateMutation.mutate({
       name: newTemplateName.trim(),
       description: newTemplateDescription,
+      roleId: newTemplateRoleId === "personal" ? null : newTemplateRoleId,
       ...buildDashboardConfiguration(orderDashboardWidgets(config)),
     });
   };
@@ -387,9 +406,9 @@ export default function CustomizableDashboard() {
       <Dialog open={showCreateTemplateDialog} onOpenChange={setShowCreateTemplateDialog}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Сохранить личный шаблон</DialogTitle>
+            <DialogTitle>Сохранить шаблон</DialogTitle>
             <DialogDescription>
-              Создаст шаблон на основе текущей сохранённой конфигурации. Дашборд не будет изменён.
+              Создаст шаблон на основе текущего дашборда. Выберите, останется ли он личным или будет опубликован для роли.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -410,6 +429,20 @@ export default function CustomizableDashboard() {
                 onChange={(event) => setNewTemplateDescription(event.target.value)}
                 placeholder="Краткое описание шаблона…"
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="template-role">Доступ</Label>
+              <Select value={newTemplateRoleId} onValueChange={setNewTemplateRoleId}>
+                <SelectTrigger id="template-role" aria-label="Кому доступен шаблон">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="personal">Только для меня</SelectItem>
+                  {shareRoles.map((role) => (
+                    <SelectItem key={role.id} value={role.id}>{role.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
           <DialogFooter>

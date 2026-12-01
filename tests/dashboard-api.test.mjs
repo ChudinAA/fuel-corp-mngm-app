@@ -42,6 +42,10 @@ test("dashboard configurations and templates remain personal and permission-filt
     "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
     [`dashboard-custom-metrics-${randomUUID()}`, ["opt.view", "refueling.view", "warehouses.view", "transportation.view"]],
   );
+  const sharedDashboardRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`dashboard-shared-${randomUUID()}`, ["refueling.view"]],
+  );
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [customMetricRole.rows[0].id, registeredUser.id]);
 
   const testSuffix = randomUUID();
@@ -386,6 +390,8 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(otherRegistration.status, 201);
   const otherCookie = otherRegistration.headers.get("set-cookie")?.split(";", 1)[0];
   assert.ok(otherCookie);
+  const otherUser = await otherRegistration.json();
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [sharedDashboardRole.rows[0].id, otherUser.id]);
   const foreignCustomData = await fetch(new URL(`/api/dashboard/widget/${customWidgetKey}`, baseUrl), {
     headers: { Cookie: otherCookie },
   });
@@ -424,6 +430,17 @@ test("dashboard configurations and templates remain personal and permission-filt
   });
   assert.equal(customTemplate.response.status, 200);
   assert.ok(customTemplate.body.widgets.some((item) => item.widgetKey === customWidgetKey));
+  const roleTemplateCreated = await api("/api/dashboard/templates", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Шаблон для роли при создании",
+      roleId: sharedDashboardRole.rows[0].id,
+      layout: [{ i: widget.id, x: 0, y: 0, w: 6, h: 3 }],
+      widgets: [widget],
+    }),
+  });
+  assert.equal(roleTemplateCreated.response.status, 200);
+  assert.equal(roleTemplateCreated.body.roleId, sharedDashboardRole.rows[0].id);
 
   const customWidgetLibrary = await api("/api/dashboard/widgets/custom");
   assert.equal(customWidgetLibrary.response.status, 200);
@@ -445,7 +462,7 @@ test("dashboard configurations and templates remain personal and permission-filt
     }),
   });
   assert.equal(updatedCustomWidget.response.status, 200);
-  assert.match(updatedCustomWidget.body.widgetKey, /^custom-refueling-/);
+  assert.equal(updatedCustomWidget.body.widgetKey, customWidgetKey, "editing the metric must not change the widget's stable identity");
 
   const configurationAfterEdit = await api("/api/dashboard/configuration");
   const editedDashboardWidget = configurationAfterEdit.body.widgets.find((item) => item.id === customInstance.id);
@@ -454,7 +471,7 @@ test("dashboard configurations and templates remain personal and permission-filt
     { x: editedDashboardWidget.x, y: editedDashboardWidget.y, w: editedDashboardWidget.w, h: editedDashboardWidget.h },
     { x: customInstance.x, y: customInstance.y, w: customInstance.w, h: customInstance.h },
   );
-  assert.deepEqual(editedDashboardWidget.config, { range: "month", groupBy: "week" });
+  assert.deepEqual(editedDashboardWidget.config, customConfig, "editing a widget must preserve the owner's personal filters");
   const dashboardLayoutAfterEdit = await pool.query(
     "SELECT layout FROM dashboard_configurations WHERE user_id = $1",
     [registeredUser.id],
@@ -469,7 +486,120 @@ test("dashboard configurations and templates remain personal and permission-filt
     { x: editedTemplateWidget.x, y: editedTemplateWidget.y, w: editedTemplateWidget.w, h: editedTemplateWidget.h },
     { x: customInstance.x, y: customInstance.y, w: customInstance.w, h: customInstance.h },
   );
-  assert.deepEqual(editedTemplateWidget.config, { range: "month", groupBy: "week" });
+  assert.deepEqual(editedTemplateWidget.config, customConfig, "editing a widget must preserve saved template filters");
+
+  const shareRoles = await api("/api/dashboard/sharing/roles");
+  assert.equal(shareRoles.response.status, 200);
+  assert.ok(shareRoles.body.some((role) => role.id === sharedDashboardRole.rows[0].id));
+
+  const foreignShareAttempt = await fetch(
+    new URL(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}/sharing`, baseUrl),
+    {
+      method: "PATCH",
+      headers: { Cookie: otherCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ roleId: sharedDashboardRole.rows[0].id }),
+    },
+  );
+  assert.equal(foreignShareAttempt.status, 404, "only the widget owner may publish it");
+
+  const publishedWidget = await api(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}/sharing`, {
+    method: "PATCH",
+    body: JSON.stringify({ roleId: sharedDashboardRole.rows[0].id }),
+  });
+  assert.equal(publishedWidget.response.status, 200);
+  assert.equal(publishedWidget.body.sharedRoleId, sharedDashboardRole.rows[0].id);
+
+  const otherApi = async (path, init = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set("Cookie", otherCookie);
+    if (init.body) headers.set("Content-Type", "application/json");
+    const response = await fetch(new URL(path, baseUrl), { ...init, headers });
+    const body = await response.json().catch(() => null);
+    return { response, body };
+  };
+  const sharedAvailable = await otherApi("/api/dashboard/widgets/available");
+  assert.ok(sharedAvailable.body.some((item) => item.widgetKey === customWidgetKey && item.isCustom));
+  assert.equal(sharedAvailable.body.some((item) => item.widgetKey === "opt_summary"), false);
+  const deniedSharedMetric = await otherApi("/api/dashboard/widget/opt_summary?range=month");
+  assert.equal(deniedSharedMetric.response.status, 403,
+    "the recipient's own permissions still gate built-in widget data");
+  const sharedData = await otherApi(`/api/dashboard/widget/${customWidgetKey}?range=month`);
+  assert.equal(sharedData.response.status, 200, "shared widget data should be evaluated for the viewer");
+  const deletePublishedWidget = await api(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}`, {
+    method: "DELETE",
+  });
+  assert.equal(deletePublishedWidget.response.status, 409);
+  assert.match(deletePublishedWidget.body.message, /Публикация для команды/);
+
+  const publishedTemplate = await api(`/api/dashboard/templates/${customTemplate.body.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ roleId: sharedDashboardRole.rows[0].id }),
+  });
+  assert.equal(publishedTemplate.response.status, 200);
+  assert.equal(publishedTemplate.body.roleId, sharedDashboardRole.rows[0].id);
+  const otherTemplates = await otherApi("/api/dashboard/templates");
+  assert.ok(otherTemplates.body.some((item) => item.id === customTemplate.body.id));
+  const roleTemplateForRecipient = otherTemplates.body.find((item) => item.id === roleTemplateCreated.body.id);
+  assert.ok(roleTemplateForRecipient);
+  assert.equal(roleTemplateForRecipient.widgets.length, 0,
+    "a shared template must omit metrics the recipient cannot access");
+  const sharedTemplate = await otherApi(`/api/dashboard/templates/${customTemplate.body.id}`);
+  assert.equal(sharedTemplate.response.status, 200);
+  assert.equal(sharedTemplate.body.widgets.some((item) => item.widgetKey === "opt_summary"), false);
+  assert.ok(sharedTemplate.body.widgets.some((item) => item.widgetKey === customWidgetKey));
+  const appliedSharedTemplate = await otherApi(`/api/dashboard/templates/${customTemplate.body.id}/apply`, { method: "POST" });
+  assert.equal(appliedSharedTemplate.response.status, 200);
+  assert.ok(appliedSharedTemplate.body.widgets.some((item) => item.widgetKey === customWidgetKey));
+  const sharedUserDashboardBeforeRevoke = await pool.query(
+    "SELECT layout, widgets FROM dashboard_configurations WHERE user_id = $1",
+    [otherUser.id],
+  );
+  assert.equal(sharedUserDashboardBeforeRevoke.rows.length, 1);
+
+  const revokedWidget = await api(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}/sharing`, {
+    method: "PATCH",
+    body: JSON.stringify({ roleId: null }),
+  });
+  assert.equal(revokedWidget.response.status, 200);
+  const deniedAfterRevoke = await otherApi(`/api/dashboard/widget/${customWidgetKey}`);
+  assert.equal(deniedAfterRevoke.response.status, 404);
+  const dashboardAfterRevoke = await otherApi("/api/dashboard/configuration");
+  assert.equal(dashboardAfterRevoke.body.widgets.some((item) => item.widgetKey === customWidgetKey), false);
+  const storedDashboardAfterRevoke = await pool.query(
+    "SELECT layout, widgets FROM dashboard_configurations WHERE user_id = $1",
+    [otherUser.id],
+  );
+  assert.deepEqual(storedDashboardAfterRevoke.rows, sharedUserDashboardBeforeRevoke.rows,
+    "revoking access must not rewrite the recipient's stored dashboard");
+
+  const republishedWidget = await api(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}/sharing`, {
+    method: "PATCH",
+    body: JSON.stringify({ roleId: sharedDashboardRole.rows[0].id }),
+  });
+  assert.equal(republishedWidget.response.status, 200);
+  const restoredDashboard = await otherApi("/api/dashboard/configuration");
+  assert.ok(restoredDashboard.body.widgets.some((item) => item.widgetKey === customWidgetKey),
+    "republishing should restore the still-saved dashboard widget");
+
+  const revokedTemplate = await api(`/api/dashboard/templates/${customTemplate.body.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ roleId: null }),
+  });
+  assert.equal(revokedTemplate.response.status, 200);
+  const hiddenTemplate = await otherApi(`/api/dashboard/templates/${customTemplate.body.id}`);
+  assert.equal(hiddenTemplate.response.status, 404);
+  const removedRoleTemplate = await api(`/api/dashboard/templates/${roleTemplateCreated.body.id}`, { method: "DELETE" });
+  assert.equal(removedRoleTemplate.response.status, 200);
+  const revokedWidgetAgain = await api(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}/sharing`, {
+    method: "PATCH",
+    body: JSON.stringify({ roleId: null }),
+  });
+  assert.equal(revokedWidgetAgain.response.status, 200);
+  const clearSharedDashboard = await otherApi("/api/dashboard/configuration", {
+    method: "POST",
+    body: JSON.stringify({ layout: [], widgets: [] }),
+  });
+  assert.equal(clearSharedDashboard.response.status, 200);
 
   const customDeleteInUse = await api(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}`, {
     method: "DELETE",

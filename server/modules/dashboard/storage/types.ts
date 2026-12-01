@@ -69,9 +69,12 @@ export interface IDashboardStorage {
   saveDashboardConfiguration(userId: string, layout: DashboardLayout[], widgets: DashboardWidget[]): Promise<DashboardConfiguration>;
   getWidgetData(widgetKey: string, config?: any): Promise<any>;
   getCustomWidgetDefinitions(ownerId: string): Promise<any[]>;
-  getCustomWidgetUsage(ownerId: string, widgetId: string): Promise<Array<{ type: "dashboard" | "template"; name: string }>>;
+  getCustomWidgetDefinitionsForRole(userId: string, roleId: string): Promise<any[]>;
+  getCustomWidgetUsage(ownerId: string, widgetId: string): Promise<Array<{ type: "dashboard" | "template" | "sharing"; name: string }>>;
   getCustomWidgetDefinition(ownerId: string, widgetId: string): Promise<any | undefined>;
+  getAccessibleCustomWidgetDefinition(userId: string, roleId: string, widgetId: string): Promise<any | undefined>;
   createCustomWidgetDefinition(ownerId: string, data: any): Promise<any>;
+  shareCustomWidgetToRole(ownerId: string, widgetId: string, roleId: string | null): Promise<any | undefined>;
   updateCustomWidgetDefinition(ownerId: string, widgetId: string, data: any): Promise<any | undefined>;
   customWidgetIsInUse(ownerId: string, widgetId: string): Promise<boolean>;
   deleteCustomWidgetDefinition(ownerId: string, widgetId: string): Promise<boolean>;

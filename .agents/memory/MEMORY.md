@@ -36,3 +36,4 @@
 - [Equipment movement live cost](equipment-movement-live-cost.md) — return forms must fetch equipment cost for the selected date; the global query cache can otherwise reuse stale rates.
 - [Logistics capacity units](logistics-capacity-m3.md) — new vehicle capacity is stored in m³; never infer it from legacy tonnes without an approved density conversion.
 - [Activity timestamp handling](activity-timestamps.md) — activity columns are timezone-naive UTC values; normalize them as UTC before filtering or showing local report dates.
+- [Shared dashboard widgets](shared-dashboard-widgets.md) — keep widget identity stable and publication separate; revoking access must not rewrite personal dashboard configurations.

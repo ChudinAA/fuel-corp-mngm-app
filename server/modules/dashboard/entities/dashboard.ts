@@ -54,9 +54,11 @@ export const dashboardTemplates = pgTable("dashboard_templates", {
 export const dashboardCustomWidgets = pgTable("dashboard_custom_widgets", {
   id: uuid("id").defaultRandom().primaryKey(),
   ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  sharedRoleId: uuid("shared_role_id").references(() => roles.id, { onDelete: "set null" }),
   name: text("name").notNull(),
   description: text("description"),
   metricKey: text("metric_key").notNull(),
+  widgetKeyModule: text("widget_key_module").$type<"opt" | "refueling" | "warehouse" | "logistics">().notNull(),
   visualization: text("visualization").notNull(),
   defaultConfig: jsonb("default_config").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),

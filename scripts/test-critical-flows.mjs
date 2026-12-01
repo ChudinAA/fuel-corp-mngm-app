@@ -92,6 +92,7 @@ async function main({ createDatabase, run }) {
         "migrations/0126_user_activity_intervals.sql",
         "migrations/0127_dashboard_summary_filters_and_config_v2.sql",
         "migrations/0128_activity_interval_retention_index.sql",
+        "migrations/0129_dashboard_role_sharing.sql",
       ]) {
         await migrationPool.query(await readFile(resolve(projectRoot, migrationFile), "utf8"));
       }
