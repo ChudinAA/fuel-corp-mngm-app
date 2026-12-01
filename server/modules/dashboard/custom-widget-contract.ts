@@ -78,6 +78,22 @@ export const CUSTOM_WIDGET_METRICS = [
     requiredPermissions: ["warehouses.view"],
   },
   {
+    key: "warehouse.stock_kerosene_tonnes",
+    label: "Склады: остаток керосина",
+    module: "warehouse",
+    unit: "т",
+    periodType: "snapshot",
+    requiredPermissions: ["warehouses.view"],
+  },
+  {
+    key: "warehouse.stock_pvkj_tonnes",
+    label: "Склады: остаток ПВКЖ",
+    module: "warehouse",
+    unit: "т",
+    periodType: "snapshot",
+    requiredPermissions: ["warehouses.view"],
+  },
+  {
     key: "logistics.delivery_count",
     label: "Перевозка: количество операций",
     module: "logistics",

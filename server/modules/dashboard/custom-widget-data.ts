@@ -105,8 +105,13 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         inArray(warehouses.id, allowedLikIds),
       )
       : undefined;
+    const balanceExpression = metric.key === "warehouse.stock_kerosene_tonnes"
+      ? sql`SUM(CAST(${warehouses.currentBalanceTonnes} AS NUMERIC))`
+      : metric.key === "warehouse.stock_pvkj_tonnes"
+        ? sql`SUM(CAST(${warehouses.pvkjBalanceTonnes} AS NUMERIC))`
+        : sql`SUM(CAST(${warehouses.currentBalanceTonnes} AS NUMERIC) + CAST(${warehouses.pvkjBalanceTonnes} AS NUMERIC))`;
     const [row] = await db.select({
-      value: sql<string>`COALESCE(SUM(CAST(${warehouses.currentBalanceTonnes} AS NUMERIC) + CAST(${warehouses.pvkjBalanceTonnes} AS NUMERIC)), 0)::text`,
+      value: sql<string>`COALESCE(${balanceExpression}, 0)::text`,
     })
       .from(warehouses)
       .where(and(

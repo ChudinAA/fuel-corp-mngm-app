@@ -86,12 +86,28 @@ test("dashboard configurations and templates remain personal and permission-filt
             ('2025-12-15', 'diesel', $1, $2, $3, 1, 100, 10, false)`,
     [supplier.rows[0].id, buyer.rows[0].id, bases.rows[0].id],
   );
-  await pool.query(
+  const warehouseRows = await pool.query(
     `INSERT INTO warehouses
        (name, current_balance_tonnes, pvkj_balance_tonnes, equipment_type, is_active)
      VALUES ($1, 12.5, 1.25, 'common', true),
-            ($2, 100, 0, 'common', false)`,
-    [`dashboard-warehouse-active-${testSuffix}`, `dashboard-warehouse-inactive-${testSuffix}`],
+            ($2, 100, 0, 'common', false),
+            ($3, 3, 4, 'lik', true),
+            ($4, 30, 40, 'lik', true)
+     RETURNING id, name`,
+    [
+      `dashboard-warehouse-active-${testSuffix}`,
+      `dashboard-warehouse-inactive-${testSuffix}`,
+      `dashboard-warehouse-allowed-lik-${testSuffix}`,
+      `dashboard-warehouse-restricted-lik-${testSuffix}`,
+    ],
+  );
+  await pool.query(
+    `INSERT INTO user_warehouse_access (user_id, warehouse_id, created_by_id)
+     VALUES ($1, $2, $1)`,
+    [
+      registeredUser.id,
+      warehouseRows.rows.find((row) => row.name === `dashboard-warehouse-allowed-lik-${testSuffix}`).id,
+    ],
   );
   await pool.query(
     `INSERT INTO transportation (buyer_id, deal_date, quantity_tonnes, is_draft)
@@ -271,8 +287,22 @@ test("dashboard configurations and templates remain personal and permission-filt
     }),
   });
   assert.equal(warehousePreview.response.status, 200);
-  assert.equal(warehousePreview.body.value, 13.75, "warehouse snapshot should sum only active warehouse balances");
+  assert.equal(warehousePreview.body.value, 20.75, "warehouse snapshot should sum active accessible warehouse balances");
   assert.equal(warehousePreview.body.startDate, warehousePreview.body.endDate, "warehouse balances are reported as a current snapshot");
+  for (const [metricKey, expected] of [
+    ["warehouse.stock_kerosene_tonnes", 15.5],
+    ["warehouse.stock_pvkj_tonnes", 5.25],
+  ]) {
+    assert.ok(customCatalog.body.some((item) => item.key === metricKey && item.unit === "т" && item.periodType === "snapshot"));
+    const fuelStockPreview = await api("/api/dashboard/widgets/custom/preview", {
+      method: "POST",
+      body: JSON.stringify({ metricKey, visualization: "kpi", config: {} }),
+    });
+    assert.equal(fuelStockPreview.response.status, 200);
+    assert.equal(fuelStockPreview.body.value, expected, `${metricKey} should include only active accessible warehouses`);
+    assert.equal(fuelStockPreview.body.unit, "т");
+    assert.equal(fuelStockPreview.body.startDate, fuelStockPreview.body.endDate);
+  }
 
   const logisticsCountPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
@@ -319,6 +349,8 @@ test("dashboard configurations and templates remain personal and permission-filt
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [warehouseOnlyRole.rows[0].id, registeredUser.id]);
   const warehouseOnlyCatalog = await api("/api/dashboard/widgets/custom/catalog");
   assert.ok(warehouseOnlyCatalog.body.some((item) => item.key === "warehouse.stock_tonnes"));
+  assert.ok(warehouseOnlyCatalog.body.some((item) => item.key === "warehouse.stock_kerosene_tonnes"));
+  assert.ok(warehouseOnlyCatalog.body.some((item) => item.key === "warehouse.stock_pvkj_tonnes"));
   assert.equal(warehouseOnlyCatalog.body.some((item) => item.key.startsWith("logistics.")), false);
   const warehouseOnlyAvailable = await api("/api/dashboard/widgets/available");
   assert.equal(warehouseOnlyAvailable.body.some((item) => item.widgetKey === createdLogisticsWidget.body.widgetKey), false);
@@ -337,6 +369,8 @@ test("dashboard configurations and templates remain personal and permission-filt
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [transportationOnlyRole.rows[0].id, registeredUser.id]);
   const transportationOnlyCatalog = await api("/api/dashboard/widgets/custom/catalog");
   assert.equal(transportationOnlyCatalog.body.some((item) => item.key === "warehouse.stock_tonnes"), false);
+  assert.equal(transportationOnlyCatalog.body.some((item) => item.key === "warehouse.stock_kerosene_tonnes"), false);
+  assert.equal(transportationOnlyCatalog.body.some((item) => item.key === "warehouse.stock_pvkj_tonnes"), false);
   assert.ok(transportationOnlyCatalog.body.some((item) => item.key === "logistics.delivery_count"));
   const transportationOnlyAvailable = await api("/api/dashboard/widgets/available");
   assert.ok(transportationOnlyAvailable.body.some((item) => item.widgetKey === createdLogisticsWidget.body.widgetKey));
@@ -345,6 +379,11 @@ test("dashboard configurations and templates remain personal and permission-filt
     body: JSON.stringify({ metricKey: "warehouse.stock_tonnes", visualization: "kpi", config: {} }),
   });
   assert.equal(deniedWarehousePreview.response.status, 403);
+  const deniedFuelStockPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "warehouse.stock_pvkj_tonnes", visualization: "kpi", config: {} }),
+  });
+  assert.equal(deniedFuelStockPreview.response.status, 403);
 
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [customMetricRole.rows[0].id, registeredUser.id]);
   const customPreview = await api("/api/dashboard/widgets/custom/preview", {
