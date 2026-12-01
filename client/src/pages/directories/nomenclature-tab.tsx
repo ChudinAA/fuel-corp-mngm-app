@@ -27,9 +27,9 @@ type ItemRow = {
   nomenclatureTypeId: string | null;
   typeName?: string | null;
   name: string;
-  unitId: string;
-  unitShortName: string;
-  unitFullName: string;
+  unitId: string | null;
+  unitShortName?: string | null;
+  unitFullName?: string | null;
   isDefault: boolean;
 };
 type Deleting = { id: string; name: string; kind: "item" | "unit" | "type" } | null;
@@ -37,7 +37,8 @@ const productLabels: Record<ProductType, string> = { kerosene: "Керосин",
 
 export function NomenclatureTab() {
   const { toast } = useToast();
-  const { hasPermission, isAdmin } = useAuth();
+  const { hasPermission, isAdmin, user } = useAuth();
+  const isCatalogAdmin = user?.role?.name === "Админ";
   const canCreate = hasPermission("directories", "create");
   const canEdit = hasPermission("directories", "edit");
   const [search, setSearch] = useState("");
@@ -49,6 +50,7 @@ export function NomenclatureTab() {
   const [editingUnit, setEditingUnit] = useState<UnitRow | null>(null);
   const [editingKind, setEditingKind] = useState<NomenclatureType | null>(null);
   const [deleting, setDeleting] = useState<Deleting>(null);
+  const [productTypeDrafts, setProductTypeDrafts] = useState<Record<string, ProductType | "">>({});
   const { data: items = [], isLoading: itemsLoading, isError: itemsError, refetch: refetchItems } = useQuery<ItemRow[]>({ queryKey: ["/api/nomenclature"] });
   const { data: units = [], isLoading: unitsLoading, isError: unitsError, refetch: refetchUnits } = useQuery<UnitRow[]>({ queryKey: ["/api/units-of-measure"] });
   const { data: types = [], isLoading: typesLoading, isError: typesError, refetch: refetchTypes } = useQuery<NomenclatureType[]>({ queryKey: ["/api/nomenclature-types"] });
@@ -77,6 +79,24 @@ export function NomenclatureTab() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/nomenclature"] }),
   });
 
+  const productTypeMutation = useMutation({
+    mutationFn: async ({ item, productType }: { item: ItemRow; productType: ProductType }) => {
+      const response = await apiRequest("PATCH", `/api/nomenclature/${item.id}/product-type`, { productType });
+      if (!response.ok) {
+        let message = "Не удалось сохранить тип продукта";
+        try { message = (await response.json()).message || message; } catch { /* fallback */ }
+        throw new Error(message);
+      }
+      return { item, productType };
+    },
+    onSuccess: ({ item, productType }) => {
+      setProductTypeDrafts((current) => ({ ...current, [item.id]: productType }));
+      toast({ title: "Тип продукта сохранён" });
+    },
+    onError: (error: Error) => toast({ title: "Ошибка", description: error.message, variant: "destructive" }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/nomenclature"] }),
+  });
+
   const remove = useMutation({
     mutationFn: async (target: NonNullable<Deleting>) => {
       const path = target.kind === "item" ? "/api/nomenclature" : target.kind === "unit" ? "/api/units-of-measure" : "/api/nomenclature-types";
@@ -101,7 +121,7 @@ export function NomenclatureTab() {
     return items.filter((item) => {
       const kindName = item.typeName || types.find((type) => type.id === item.nomenclatureTypeId)?.name || "Вид не задан";
       const productName = item.productType ? productLabels[item.productType] : "Не задан";
-      return `${item.name} ${item.unitShortName} ${item.unitFullName} ${productName} ${kindName}`.toLocaleLowerCase("ru").includes(query)
+      return `${item.name} ${item.unitShortName || "Единица не задана"} ${item.unitFullName || ""} ${productName} ${kindName}`.toLocaleLowerCase("ru").includes(query)
         && (productFilter === "all" || item.productType === productFilter);
     });
   }, [items, search, productFilter, types]);
@@ -150,9 +170,36 @@ export function NomenclatureTab() {
                 {rows.map((item) => {
                   const typeName = item.typeName || types.find((type) => type.id === item.nomenclatureTypeId)?.name || "Не задан";
                   const pending = defaultMutation.isPending && defaultMutation.variables?.item.id === item.id;
-                  return <div key={item.id} className="grid grid-cols-[minmax(0,1fr)_64px_36px] items-center gap-2 border-t px-3 py-3 transition-colors hover:bg-muted/20 sm:px-4 md:grid-cols-[minmax(0,1fr)_minmax(110px,.65fr)_minmax(100px,.7fr)_68px_36px] md:gap-2">
-                     <div className="min-w-0"><div className="flex min-w-0 items-center gap-1.5"><p className="truncate font-medium">{item.name}</p><Integration1CSourceBadge id1c={item.id1c} /></div><p className="truncate text-xs text-muted-foreground md:hidden">{item.unitShortName || "—"} · {typeName}</p></div>
-                    <div className="hidden min-w-0 md:block"><p className="truncate text-sm">{item.unitShortName || "—"}</p><p className="truncate text-xs text-muted-foreground">{item.unitFullName}</p></div>
+                   return <div key={item.id} data-testid={`nomenclature-row-${item.id}`} className="grid grid-cols-[minmax(0,1fr)_64px_36px] items-center gap-2 border-t px-3 py-3 transition-colors hover:bg-muted/20 sm:px-4 md:grid-cols-[minmax(0,1fr)_minmax(110px,.65fr)_minmax(100px,.7fr)_68px_36px] md:gap-2">
+                     <div className="min-w-0"><div className="flex min-w-0 items-center gap-1.5"><p className="truncate font-medium">{item.name}</p><Integration1CSourceBadge id1c={item.id1c} /></div><p className="truncate text-xs text-muted-foreground md:hidden">{item.unitShortName || "Ед. изм. не задана"} · {typeName}</p>
+                       {isCatalogAdmin && item.id1c && <div className="mt-2 flex min-w-0 items-center gap-2">
+                         <select
+                           aria-label={`Тип продукта: ${item.name}`}
+                           data-testid={`select-nomenclature-product-type-${item.id}`}
+                           className="h-8 min-w-0 rounded-md border bg-background px-2 text-xs"
+                           value={productTypeDrafts[item.id] ?? item.productType ?? ""}
+                           onChange={(event) => setProductTypeDrafts((current) => ({ ...current, [item.id]: event.target.value as ProductType | "" }))}
+                         >
+                           <option value="">Выберите тип продукта</option>
+                           <option value="kerosene">Керосин</option>
+                           <option value="pvkj">ПВКЖ</option>
+                           <option value="service">Услуга</option>
+                         </select>
+                         <Button
+                           size="sm"
+                           variant="outline"
+                           className="h-8 shrink-0 px-2 text-xs"
+                           disabled={!productTypeDrafts[item.id] || productTypeDrafts[item.id] === item.productType || productTypeMutation.isPending}
+                           onClick={() => {
+                             const productType = productTypeDrafts[item.id];
+                             if (productType) productTypeMutation.mutate({ item, productType });
+                           }}
+                         >
+                           {productTypeMutation.isPending && productTypeMutation.variables?.item.id === item.id ? "Сохранение…" : "Сохранить"}
+                         </Button>
+                       </div>}
+                     </div>
+                    <div className="hidden min-w-0 md:block"><p className="truncate text-sm">{item.unitShortName || "Ед. изм. не задана"}</p><p className="truncate text-xs text-muted-foreground">{item.unitFullName || "Не задано"}</p></div>
                     <div className="hidden min-w-0 md:block"><Badge variant="outline" className={`max-w-full truncate ${!item.nomenclatureTypeId ? "text-muted-foreground" : ""}`}>{typeName}</Badge></div>
                       <span className="flex justify-center"><Switch aria-label={`По умолчанию: ${item.name}`} checked={!!item.isDefault} disabled={!canEdit || pending || !item.productType} onCheckedChange={(checked) => defaultMutation.mutate({ item, isDefault: checked })} /></span>
                      {(!item.id1c || isAdmin) ? <EntityActionsMenu triggerClassName="h-8 w-8" audit={{ entityType: "nomenclature", entityId: item.id, entityName: item.name }} actions={[

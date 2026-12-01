@@ -298,9 +298,16 @@ export async function syncNomenclatureItem(item: SyncInput, requestId: string): 
   return syncRecord({
     requestId, type: "nomenclature", table: nomenclature, item,
     buildFields: async (tx, incoming, current) => {
-      const [unit] = await tx.select().from(unitsOfMeasure)
-        .where(and(eq(unitsOfMeasure.id1c, incoming.unit_id_1c), isNull(unitsOfMeasure.deletedAt))).limit(1);
-      if (!unit) return { error: "unit_not_found", message: "Единица измерения не найдена; синхронизируйте её первой" };
+      let unitId = current?.unitId ?? null;
+      if (incoming.unit_id_1c !== undefined) {
+        unitId = null;
+        if (incoming.unit_id_1c) {
+          const [unit] = await tx.select().from(unitsOfMeasure)
+            .where(and(eq(unitsOfMeasure.id1c, incoming.unit_id_1c), isNull(unitsOfMeasure.deletedAt))).limit(1);
+          if (!unit) return { error: "unit_not_found", message: "Единица измерения не найдена; синхронизируйте её первой" };
+          unitId = unit.id;
+        }
+      }
       let nomenclatureTypeId = current?.nomenclatureTypeId ?? null;
       if (incoming.nomenclature_type_id_1c !== undefined) {
         nomenclatureTypeId = null;
@@ -312,14 +319,14 @@ export async function syncNomenclatureItem(item: SyncInput, requestId: string): 
         }
       }
       return { fields: {
-        productType: incoming.product_type,
+        productType: current?.productType ?? null,
         nomenclatureTypeId,
         name: incoming.name,
-        unitId: unit.id,
+        unitId,
       } };
     },
     onDeleted: async (tx, current) => {
-      if (!current.isDefault) return;
+      if (!current.isDefault || !current.productType) return;
       const [next] = await tx.select().from(nomenclature)
         .where(and(eq(nomenclature.productType, current.productType), isNull(nomenclature.deletedAt)))
         .limit(1);

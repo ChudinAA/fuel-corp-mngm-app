@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { getNomenclatureSelection } from "../utils/nomenclature-selection";
+import { getNomenclatureOptions, getNomenclatureSelection } from "../utils/nomenclature-selection";
 import { useQuery } from "@tanstack/react-query";
 import type { UseFormReturn } from "react-hook-form";
 import { FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
@@ -15,8 +15,8 @@ export function NomenclatureField({
   preserveLegacySelection?: boolean;
 }) {
   const { data: items = [], isSuccess } = useQuery<any[]>({ queryKey: ["/api/nomenclature"] });
-  const options = items.filter((item) => item.productType === productType);
   const value = form.watch("nomenclatureId");
+  const options = getNomenclatureOptions(items, productType, value);
 
   useEffect(() => {
     const next = getNomenclatureSelection(items, productType, value, isSuccess, preserveLegacySelection);
@@ -35,8 +35,8 @@ export function NomenclatureField({
             <FormControl><SelectTrigger data-testid="select-nomenclature"><SelectValue placeholder="Выберите номенклатуру" /></SelectTrigger></FormControl>
             <SelectContent>
               {options.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  {item.name} ({item.unitShortName}){item.isDefault ? " ✓" : ""}
+                <SelectItem key={item.id} value={item.id} disabled={!item.unitId}>
+                  {item.name} ({item.unitShortName || "единица не задана"}){item.isDefault ? " ✓" : ""}
                 </SelectItem>
               ))}
             </SelectContent>

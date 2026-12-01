@@ -68,7 +68,7 @@ export const nomenclature = pgTable(
       .references(() => nomenclatureTypes.id),
     productType: text("product_type"),
     name: text("name").notNull(),
-    unitId: uuid("unit_id").notNull().references(() => unitsOfMeasure.id),
+    unitId: uuid("unit_id").references(() => unitsOfMeasure.id),
     isDefault: boolean("is_default").notNull().default(false),
     ...auditColumns(),
   },

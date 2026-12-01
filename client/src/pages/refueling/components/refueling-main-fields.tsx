@@ -23,7 +23,7 @@ import type { RefuelingFormData } from "../schemas";
 import { PRODUCT_TYPES } from "../constants";
 import { BASE_TYPE, CUSTOMER_MODULE, EQUIPMENT_TYPE } from "@shared/constants";
 import { useState, useEffect, useRef } from "react";
-import { getNomenclatureSelection } from "@/pages/shared/utils/nomenclature-selection";
+import { getNomenclatureOptions, getNomenclatureSelection } from "@/pages/shared/utils/nomenclature-selection";
 import { useQuery } from "@tanstack/react-query";
 import { AddSupplierDialog } from "@/pages/counterparties/suppliers-dialog";
 import { AddCustomerDialog } from "@/pages/counterparties/customers-dialog";
@@ -98,7 +98,7 @@ export function RefuelingMainFields({
   const productType = form.watch("productType");
   const nomenclatureId = form.watch("nomenclatureId");
   const { data: nomenclatureList = [], isSuccess: nomenclatureLoaded } = useQuery<any[]>({ queryKey: ["/api/nomenclature"] });
-  const nomenclatureOptions = nomenclatureList.filter((item) => item.productType === productType);
+  const nomenclatureOptions = getNomenclatureOptions(nomenclatureList, productType || "", nomenclatureId);
 
   useEffect(() => {
     const next = getNomenclatureSelection(nomenclatureList, productType || "", nomenclatureId, nomenclatureLoaded, preserveLegacySelection);
@@ -232,8 +232,8 @@ export function RefuelingMainFields({
               <FormLabel>Номенклатура</FormLabel>
               <Select value={field.value || ""} onValueChange={field.onChange}>
                 <FormControl><SelectTrigger data-testid="select-nomenclature"><SelectValue placeholder="Выберите номенклатуру" /></SelectTrigger></FormControl>
-                <SelectContent>{nomenclatureOptions.map((item) => <SelectItem key={item.id} value={item.id}>
-                  {item.name} ({item.unitShortName}){item.isDefault ? " ✓" : ""}
+                <SelectContent>{nomenclatureOptions.map((item) => <SelectItem key={item.id} value={item.id} disabled={!item.unitId}>
+                  {item.name} ({item.unitShortName || "единица не задана"}){item.isDefault ? " ✓" : ""}
                 </SelectItem>)}</SelectContent>
               </Select>
               <FormMessage />

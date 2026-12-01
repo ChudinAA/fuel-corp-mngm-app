@@ -34,6 +34,7 @@ const ids = {
   nomenclatureType: randomUUID(),
   unit: randomUUID(),
   nomenclature: randomUUID(),
+  nomenclatureWithoutUnit: randomUUID(),
   existingCurrency: randomUUID(),
   targetCurrency: randomUUID(),
   currencyNew: randomUUID(),
@@ -244,6 +245,30 @@ async function verifyOptionalContractDetailsMigration() {
   }
 }
 
+async function verifyOptionalNomenclatureUnitMigration() {
+  const client = await pool.connect();
+  const migrationSql = await readFile(
+    new URL("../migrations/0129_optional_1c_nomenclature_unit.sql", import.meta.url),
+    "utf8",
+  );
+  try {
+    await client.query("CREATE TEMP TABLE nomenclature (unit_id uuid NOT NULL)");
+    const existingUnitId = randomUUID();
+    await client.query("INSERT INTO nomenclature (unit_id) VALUES ($1)", [existingUnitId]);
+    await client.query(migrationSql);
+    const nullability = await client.query(
+      `SELECT attnotnull FROM pg_attribute
+       WHERE attrelid = 'nomenclature'::regclass AND attname = 'unit_id'`,
+    );
+    assert.equal(nullability.rows[0]?.attnotnull, false, "unit_id becomes nullable");
+    const existing = await client.query("SELECT unit_id FROM nomenclature");
+    assert.equal(existing.rows[0].unit_id, existingUnitId, "existing unit links are preserved");
+    await client.query("INSERT INTO nomenclature (unit_id) VALUES (NULL)");
+  } finally {
+    client.release(true);
+  }
+}
+
 after(async () => {
   try {
     const manualIdsByTable = {
@@ -297,7 +322,7 @@ after(async () => {
     if (editorAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [editorAppendixId]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = ANY($1::text[])", [[
       ids.supplier, ids.customer, ids.carrier, ids.matchedSupplier, ids.longInnSupplier, ids.unknownDeletion, ids.ambiguous, ids.orphanCounterparty, ids.deletedCounterparty,
-      ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.orphanContract, ids.orphanCustomerContract, ids.orphanCarrierContract, ids.legacyOrphanContract, ids.validContractBesideErrors, ids.contractForDeletedCounterparty, ids.sharedContract, ids.sharedAppendix, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.nomenclature,
+      ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.orphanContract, ids.orphanCustomerContract, ids.orphanCarrierContract, ids.legacyOrphanContract, ids.validContractBesideErrors, ids.contractForDeletedCounterparty, ids.sharedContract, ids.sharedAppendix, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.nomenclature, ids.nomenclatureWithoutUnit,
       ids.existingCurrency, ids.targetCurrency, ids.currencyNew, ids.existingRate, ids.newRate,
     ]]);
     if (sharedAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [sharedAppendixId]);
@@ -305,7 +330,7 @@ after(async () => {
     if (sharedGroupPriceId) await pool.query("DELETE FROM prices WHERE id = $1", [sharedGroupPriceId]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id = $1 OR id_1c = ANY($2::uuid[])", [editorContractId ?? null, [ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.orphanContract, ids.orphanCustomerContract, ids.orphanCarrierContract, ids.legacyOrphanContract, ids.validContractBesideErrors, ids.contractForDeletedCounterparty, ids.sharedContract, ids.sharedBuyerContract]]);
     if (ambiguousSupplierContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [ambiguousSupplierContractId]);
-    await pool.query("DELETE FROM nomenclature WHERE id = $1 OR id_1c = $2::uuid", [editorNomenclatureId ?? null, ids.nomenclature]);
+    await pool.query("DELETE FROM nomenclature WHERE id = $1 OR id_1c = ANY($2::uuid[])", [editorNomenclatureId ?? null, [ids.nomenclature, ids.nomenclatureWithoutUnit]]);
     if (localContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [localContractId]);
     if (localNomenclatureId) await pool.query("DELETE FROM nomenclature WHERE id = $1", [localNomenclatureId]);
     if (localNomenclatureTypeId) await pool.query("DELETE FROM nomenclature_types WHERE id = $1", [localNomenclatureTypeId]);
@@ -356,6 +381,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.ok(baseUrl, "E2E_BASE_URL is required");
   await verifyCatalogMigration();
   await verifyOptionalContractDetailsMigration();
+  await verifyOptionalNomenclatureUnitMigration();
   await loginAdmin();
 
   const initialStatus = await fetchJson("/api/admin/integrations/1c/status");
@@ -598,7 +624,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     cookie: null,
     body: { items: [{
       id_1c: ids.nomenclature,
-      product_type: "kerosene",
+      product_type: "service",
       nomenclature_type_id_1c: ids.nomenclatureType,
       name: `1C Item ${suffix}`,
       unit_id_1c: ids.unit,
@@ -607,6 +633,74 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   });
   assert.equal(syncedNomenclature.response.status, 200);
   assert.equal(syncedNomenclature.data.results[0].outcome, "created");
+  const unitlessNomenclature = await fetchJson(`${apiRoot}/nomenclature/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{ id_1c: ids.nomenclatureWithoutUnit, name: `Unitless item ${suffix}`, status: "active" }] },
+  });
+  assert.equal(unitlessNomenclature.response.status, 200);
+  assert.equal(unitlessNomenclature.data.results[0].outcome, "created");
+  const unitlessRow = await pool.query(
+    "SELECT product_type, nomenclature_type_id, unit_id FROM nomenclature WHERE id_1c = $1::uuid",
+    [ids.nomenclatureWithoutUnit],
+  );
+  assert.equal(unitlessRow.rows[0].product_type, null);
+  assert.equal(unitlessRow.rows[0].nomenclature_type_id, null);
+  assert.equal(unitlessRow.rows[0].unit_id, null);
+  const unitlessCatalogRow = (await fetchJson("/api/nomenclature")).data.find((item) => item.id1c === ids.nomenclatureWithoutUnit);
+  assert.ok(unitlessCatalogRow, "the directory API includes an item without a unit");
+  assert.equal(unitlessCatalogRow.unitId, null);
+  assert.equal(unitlessCatalogRow.unitShortName, null);
+  const setUnitlessProductType = await fetchJson(`/api/nomenclature/${unitlessCatalogRow.id}/product-type`, {
+    method: "PATCH",
+    body: { productType: "service" },
+  });
+  assert.equal(setUnitlessProductType.response.status, 200);
+  const unusableServiceItems = await fetchJson("/api/nomenclature?typeCode=service");
+  assert.ok(!unusableServiceItems.data.some((item) => item.id === unitlessCatalogRow.id), "items without a unit are excluded from operation choices");
+  const updateUnitlessLinks = await fetchJson(`${apiRoot}/nomenclature/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.nomenclatureWithoutUnit,
+      product_type: "kerosene",
+      nomenclature_type_id_1c: ids.nomenclatureType,
+      name: `Unitless item linked ${suffix}`,
+      unit_id_1c: ids.unit,
+      status: "active",
+    }] },
+  });
+  assert.equal(updateUnitlessLinks.data.results[0].outcome, "updated");
+  const linkedUnitlessRow = await pool.query(
+    "SELECT product_type, nomenclature_type_id, unit_id FROM nomenclature WHERE id_1c = $1::uuid",
+    [ids.nomenclatureWithoutUnit],
+  );
+  assert.equal(linkedUnitlessRow.rows[0].product_type, "service", "1C cannot overwrite the administrator-assigned product type");
+  const expectedUnit = await pool.query("SELECT id FROM units_of_measure WHERE id_1c = $1::uuid", [ids.unit]);
+  assert.equal(linkedUnitlessRow.rows[0].unit_id, expectedUnit.rows[0].id);
+  assert.ok(linkedUnitlessRow.rows[0].nomenclature_type_id);
+  const clearUnitlessLinks = await fetchJson(`${apiRoot}/nomenclature/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.nomenclatureWithoutUnit,
+      nomenclature_type_id_1c: null,
+      name: `Unitless item cleared ${suffix}`,
+      unit_id_1c: null,
+      status: "active",
+    }] },
+  });
+  assert.equal(clearUnitlessLinks.data.results[0].outcome, "updated");
+  const clearedUnitlessRow = await pool.query(
+    "SELECT product_type, nomenclature_type_id, unit_id FROM nomenclature WHERE id_1c = $1::uuid",
+    [ids.nomenclatureWithoutUnit],
+  );
+  assert.equal(clearedUnitlessRow.rows[0].product_type, "service");
+  assert.equal(clearedUnitlessRow.rows[0].nomenclature_type_id, null);
+  assert.equal(clearedUnitlessRow.rows[0].unit_id, null);
   const rejectedDefaultField = await fetchJson(`${apiRoot}/nomenclature/sync`, {
     method: "POST",
     token: firstKey,
@@ -857,6 +951,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(ordinaryContract.counterpartyGroupNames, undefined, "single-linked contracts are not mislabeled as groups");
   assert.equal(itemFromDb.rows[0].unit_id, (await pool.query("SELECT id FROM units_of_measure WHERE id_1c = $1::uuid", [ids.unit])).rows[0].id);
   assert.equal(itemFromDb.rows[0].nomenclature_type_id, (await pool.query("SELECT id FROM nomenclature_types WHERE id_1c = $1::uuid", [ids.nomenclatureType])).rows[0].id);
+  assert.equal(itemFromDb.rows[0].product_type, null, "incoming product_type is ignored for a new 1C item");
   const matchedCurrency = await pool.query("SELECT * FROM currencies WHERE code = $1", [currencyCodes.existing]);
   assert.equal(matchedCurrency.rows[0].id_1c, syncedCurrencies.data.results[0].id_1c);
   assert.equal(matchedCurrency.rows[0].name, `1C base updated ${suffix}`);
@@ -872,6 +967,11 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     "SELECT id FROM nomenclature WHERE product_type = 'kerosene' AND is_default = true AND deleted_at IS NULL LIMIT 1",
   );
   previousKeroseneDefaultId = existingDefault.rows[0]?.id ?? null;
+  const setProductType = await fetchJson(`/api/nomenclature/${itemFromDb.rows[0].id}/product-type`, {
+    method: "PATCH",
+    body: { productType: "kerosene" },
+  });
+  assert.equal(setProductType.response.status, 200, "administrators can assign a local product type to a linked item");
   const markDefault = await fetchJson(`/api/nomenclature/${itemFromDb.rows[0].id}`, {
     method: "PATCH",
     body: { isDefault: true },
@@ -883,16 +983,20 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     cookie: null,
     body: { items: [{
       id_1c: ids.nomenclature,
-      product_type: "kerosene",
-      nomenclature_type_id_1c: ids.nomenclatureType,
+      product_type: "service",
       name: `1C Item updated ${suffix}`,
-      unit_id_1c: ids.unit,
       status: "active",
     }] },
   });
   assert.equal(nomenclatureSyncAgain.data.results[0].outcome, "updated");
-  const localDefaultAfterSync = await pool.query("SELECT is_default FROM nomenclature WHERE id = $1", [itemFromDb.rows[0].id]);
+  const localDefaultAfterSync = await pool.query(
+    "SELECT is_default, product_type, unit_id, nomenclature_type_id FROM nomenclature WHERE id = $1",
+    [itemFromDb.rows[0].id],
+  );
   assert.equal(localDefaultAfterSync.rows[0].is_default, true, "1C sync preserves the locally managed default flag");
+  assert.equal(localDefaultAfterSync.rows[0].product_type, "kerosene", "1C sync preserves the administrator-assigned product type");
+  assert.equal(localDefaultAfterSync.rows[0].unit_id, itemFromDb.rows[0].unit_id, "omitting unit_id_1c preserves the existing unit");
+  assert.equal(localDefaultAfterSync.rows[0].nomenclature_type_id, itemFromDb.rows[0].nomenclature_type_id, "omitting nomenclature_type_id_1c preserves the existing kind");
   const id1cColumns = await pool.query(
     `SELECT table_name, data_type
      FROM information_schema.columns
@@ -1282,6 +1386,11 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.ok(exportedTypes.data.items.some((item) => item.id_1c === ids.nomenclatureType));
   assert.ok(exportedUnits.data.items.some((item) => item.id_1c === ids.unit));
   assert.ok(exportedNomenclature.data.items.some((item) => item.id_1c === ids.nomenclature));
+  const exportedMainNomenclature = exportedNomenclature.data.items.find((item) => item.id_1c === ids.nomenclature);
+  assert.equal(Object.hasOwn(exportedMainNomenclature, "product_type"), false, "product_type is omitted from the 1C export");
+  const exportedUnitlessNomenclature = exportedNomenclature.data.items.find((item) => item.id_1c === ids.nomenclatureWithoutUnit);
+  assert.ok(exportedUnitlessNomenclature);
+  assert.equal(exportedUnitlessNomenclature.unit_id_1c, null);
   assert.ok(exportedTypes.data.items.some((item) => item.name === `Local type ${suffix}` && item.id_1c === null));
   assert.ok(exportedUnits.data.items.some((item) => item.full_name === `Local unit ${suffix}` && item.id_1c === null));
   assert.ok(exportedNomenclature.data.items.some((item) => item.name === `Local item ${suffix}` && item.id_1c === null));
@@ -1373,7 +1482,10 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.deepEqual(publicOpenApi.data.components.schemas.ProductType.enum, ["kerosene", "pvkj", "service"]);
   assert.equal(publicOpenApi.data.components.schemas.CounterpartySyncItem.properties.type.$ref, "#/components/schemas/CounterpartyType");
   assert.equal(publicOpenApi.data.components.schemas.ContractSyncItem.properties.counterparty_type.$ref, "#/components/schemas/CounterpartyType");
-  assert.equal(publicOpenApi.data.components.schemas.NomenclatureSyncItem.properties.product_type.$ref, "#/components/schemas/ProductType");
+  const nomenclatureSyncSchema = publicOpenApi.data.components.schemas.NomenclatureSyncItem;
+  assert.deepEqual(nomenclatureSyncSchema.required, ["id_1c", "name"]);
+  assert.equal(Object.hasOwn(nomenclatureSyncSchema.properties, "product_type"), false);
+  assert.equal(nomenclatureSyncSchema.properties.unit_id_1c.nullable, true);
   const swaggerDocs = await fetch(new URL("/api/integrations/1c/docs/", baseUrl));
   assert.equal(swaggerDocs.status, 200);
   assert.match(await swaggerDocs.text(), /swagger-ui/);
@@ -1420,6 +1532,35 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     "UPDATE users SET role_id = $1 WHERE email = $2",
     [testEditorRoleId, testEditorEmail],
   );
+  const editorProductTypeChange = await fetchJson(`/api/nomenclature/${itemFromDb.rows[0].id}/product-type`, {
+    method: "PATCH",
+    cookie: editorCookie,
+    body: { productType: "service" },
+  });
+  assert.equal(editorProductTypeChange.response.status, 403, "a non-admin cannot set a linked item's product type");
+  const directorRole = await pool.query("SELECT id FROM roles WHERE name = 'Ген.дир' LIMIT 1");
+  if (directorRole.rows[0]) {
+    await pool.query(
+      "UPDATE users SET role_id = $1 WHERE email = $2",
+      [directorRole.rows[0].id, testEditorEmail],
+    );
+    const directorProductTypeChange = await fetchJson(`/api/nomenclature/${itemFromDb.rows[0].id}/product-type`, {
+      method: "PATCH",
+      cookie: editorCookie,
+      body: { productType: "service" },
+    });
+    assert.equal(directorProductTypeChange.response.status, 403, "the general-director role cannot assign a product type");
+    const directorGenericProductTypeChange = await fetchJson(`/api/nomenclature/${itemFromDb.rows[0].id}`, {
+      method: "PATCH",
+      cookie: editorCookie,
+      body: { productType: "service" },
+    });
+    assert.equal(directorGenericProductTypeChange.response.status, 403, "the general-director role cannot bypass the dedicated admin-only control");
+    await pool.query(
+      "UPDATE users SET role_id = $1 WHERE email = $2",
+      [testEditorRoleId, testEditorEmail],
+    );
+  }
 
   await pool.query(
     `INSERT INTO suppliers (id, name, inn, is_active) VALUES

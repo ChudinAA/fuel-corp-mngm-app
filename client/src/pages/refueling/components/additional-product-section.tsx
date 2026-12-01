@@ -33,6 +33,7 @@ import { AddPriceDialog } from "@/pages/prices/components/add-price-dialog";
 import { PRODUCT_TYPES } from "../constants";
 import { ContractHint, getSelectedPriceContract } from "@/pages/shared/components/contract-hint";
 import { getPriceRateOptions } from "@/pages/shared/utils/price-rate";
+import { getNomenclatureOptions } from "@/pages/shared/utils/nomenclature-selection";
 import {
   ProductVolumeSection,
   type RefuelingVolume,
@@ -158,7 +159,7 @@ export const AdditionalProductSection = forwardRef<
     const [addSalePriceOpen, setAddSalePriceOpen] = useState(false);
     const [nomenclatureId, setNomenclatureId] = useState((editData as any)?.nomenclatureId || "");
     const { data: nomenclatureList = [] } = useQuery<any[]>({ queryKey: ["/api/nomenclature"] });
-    const nomenclatureOptions = nomenclatureList.filter((item) => item.productType === productType);
+    const nomenclatureOptions = getNomenclatureOptions(nomenclatureList, productType, nomenclatureId);
     useEffect(() => {
       if (!nomenclatureOptions.some((item) => item.id === nomenclatureId)) {
         setNomenclatureId(nomenclatureOptions.find((item) => item.isDefault)?.id || "");
@@ -417,8 +418,8 @@ export const AdditionalProductSection = forwardRef<
             <label className="text-sm font-medium">Номенклатура</label>
             <Select value={nomenclatureId} onValueChange={setNomenclatureId}>
               <SelectTrigger><SelectValue placeholder="Выберите номенклатуру" /></SelectTrigger>
-              <SelectContent>{nomenclatureOptions.map((item) => <SelectItem key={item.id} value={item.id}>
-                {item.name} ({item.unitShortName})
+              <SelectContent>{nomenclatureOptions.map((item) => <SelectItem key={item.id} value={item.id} disabled={!item.unitId}>
+                {item.name} ({item.unitShortName || "единица не задана"})
               </SelectItem>)}</SelectContent>
             </Select>
           </div>

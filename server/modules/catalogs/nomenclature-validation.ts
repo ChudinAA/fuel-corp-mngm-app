@@ -8,6 +8,7 @@ const productTypesWithNomenclature = new Set<string>([
 
 type NomenclatureRecord = {
   productType: string | null;
+  unitId: string | null;
 };
 
 type NomenclatureLookup = (
@@ -52,6 +53,9 @@ export async function getOperationNomenclatureError(
   if (item.productType !== productType) {
     return "Номенклатура не соответствует выбранному типу продукта";
   }
+  if (!item.unitId) {
+    return "Для выбранной номенклатуры не задана единица измерения";
+  }
 
   return null;
 }
@@ -86,6 +90,19 @@ export async function getOperationNomenclatureUpdateError(
     currentNomenclatureId == null &&
     nomenclatureId == null &&
     !productTypeChanged;
+  const unchangedLegacyUnitless =
+    currentNomenclatureId != null &&
+    nomenclatureId === currentNomenclatureId &&
+    !productTypeChanged;
+
+  if (unchangedLegacyUnitless) {
+    const item = await lookup(currentNomenclatureId!);
+    if (!item) return "Выбранная номенклатура не найдена или удалена";
+    if (item.productType !== productType) {
+      return "Номенклатура не соответствует выбранному типу продукта";
+    }
+    return null;
+  }
 
   return getOperationNomenclatureError(
     { productType, nomenclatureId },

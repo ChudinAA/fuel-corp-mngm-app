@@ -201,13 +201,12 @@ export const openApiSpec = {
       },
       NomenclatureSyncItem: {
         type: "object",
-        required: ["id_1c", "product_type", "name", "unit_id_1c"],
+        required: ["id_1c", "name"],
         properties: {
           id_1c: schemaRef("Id1c"),
-          product_type: schemaRef("ProductType"),
           nomenclature_type_id_1c: nullableUuid,
           name: { type: "string", maxLength: 255 },
-          unit_id_1c: schemaRef("Id1c"),
+          unit_id_1c: { ...schemaRef("Id1c"), nullable: true },
           status: schemaRef("Status"),
         },
       },

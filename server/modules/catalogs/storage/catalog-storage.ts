@@ -477,13 +477,18 @@ export class CatalogStorage {
   }
 
   async getNomenclature(typeCode?: string) {
-    const conditions: any[] = [isNull(nomenclature.deletedAt), isNull(unitsOfMeasure.deletedAt)];
-    if (typeCode) conditions.push(eq(nomenclature.productType, typeCode));
+    const conditions: any[] = [isNull(nomenclature.deletedAt)];
+    if (typeCode) {
+      conditions.push(eq(nomenclature.productType, typeCode), isNotNull(unitsOfMeasure.id));
+    }
     const rows = await db
       .select({ item: nomenclature, typeCode: nomenclature.productType, typeName: nomenclatureTypes.name, unitShortName: unitsOfMeasure.shortName, unitFullName: unitsOfMeasure.fullName })
       .from(nomenclature)
       .leftJoin(nomenclatureTypes, eq(nomenclature.nomenclatureTypeId, nomenclatureTypes.id))
-      .innerJoin(unitsOfMeasure, eq(nomenclature.unitId, unitsOfMeasure.id))
+      .leftJoin(unitsOfMeasure, and(
+        eq(nomenclature.unitId, unitsOfMeasure.id),
+        isNull(unitsOfMeasure.deletedAt),
+      ))
       .where(and(...conditions))
       .orderBy(asc(nomenclature.productType), asc(nomenclature.name));
     return rows.map(({ item, ...details }) => ({ ...item, ...details }));
@@ -532,7 +537,7 @@ export class CatalogStorage {
     const [row] = await db.update(nomenclature)
       .set({ deletedAt: new Date().toISOString(), deletedById: userId, isDefault: false })
       .where(eq(nomenclature.id, id)).returning();
-    if (old.isDefault) {
+    if (old.isDefault && old.productType) {
       const [next] = await db.select().from(nomenclature)
         .where(and(eq(nomenclature.productType, old.productType!), isNull(nomenclature.deletedAt)))
         .orderBy(asc(nomenclature.createdAt)).limit(1);
@@ -544,7 +549,7 @@ export class CatalogStorage {
   async restoreNomenclature(id: string, oldData?: any, userId?: string, transaction: any = db) {
     const [current] = await transaction.select().from(nomenclature).where(eq(nomenclature.id, id)).limit(1);
     if (!current) return undefined;
-    if (oldData?.isDefault) {
+    if (oldData?.isDefault && current.productType) {
       await transaction.update(nomenclature).set({ isDefault: false })
         .where(and(eq(nomenclature.productType, current.productType!), isNull(nomenclature.deletedAt)));
     }

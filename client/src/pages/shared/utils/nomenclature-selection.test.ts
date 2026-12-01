@@ -1,14 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  getNomenclatureOptions,
   getNomenclatureSelection as choose,
   shouldPreserveLegacyNomenclatureSelection as shouldPreserveLegacy,
 } from "./nomenclature-selection";
 
 const items = [
-  { id: "fuel", productType: "kerosene", isDefault: true },
-  { id: "fuel-other", productType: "kerosene", isDefault: false },
-  { id: "service", productType: "service", isDefault: true },
+  { id: "fuel", productType: "kerosene", unitId: "unit-fuel", isDefault: true },
+  { id: "fuel-other", productType: "kerosene", unitId: "unit-fuel-other", isDefault: false },
+  { id: "service", productType: "service", unitId: "unit-service", isDefault: true },
+  { id: "unitless", productType: "kerosene", unitId: null, isDefault: true },
 ];
 
 test("loading never clears a selected item", () => {
@@ -88,4 +90,18 @@ test("new records and selected legacy records do not preserve a missing selectio
 });
 test("integration kind codes are never used as product types", () => {
   assert.equal(choose([{ id: "unmapped", isDefault: true }], "kerosene", "", true), undefined);
+});
+test("a default without a unit is never selected for an operation", () => {
+  assert.equal(
+    choose([
+      { id: "unitless-default", productType: "kerosene", unitId: null, isDefault: true },
+      { id: "complete", productType: "kerosene", unitId: "unit-id", isDefault: true },
+    ], "kerosene", "", true),
+    "complete",
+  );
+});
+test("an unchanged historical selection without a unit is displayed but not selectable", () => {
+  const options = getNomenclatureOptions(items, "kerosene", "unitless");
+  assert.deepEqual(options.map((item) => item.id), ["fuel", "fuel-other", "unitless"]);
+  assert.equal(choose(items, "kerosene", "unitless", true), undefined);
 });

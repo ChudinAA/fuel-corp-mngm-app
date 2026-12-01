@@ -38,7 +38,7 @@ import {
 } from "@shared/constants";
 import { AddBaseDialog } from "@/pages/directories/bases-dialog";
 import { useEffect, useState } from "react";
-import { getNomenclatureSelection } from "@/pages/shared/utils/nomenclature-selection";
+import { getNomenclatureOptions, getNomenclatureSelection } from "@/pages/shared/utils/nomenclature-selection";
 import { useAuth } from "@/hooks/use-auth";
 import { BaseTypeBadge } from "@/components/base-type-badge";
 
@@ -87,8 +87,8 @@ export function PriceFormFields({
   const missingContractDetails = selectedContract
     ? getMissingPriceContractDetails(selectedContract)
     : [];
-  const nomenclatureForProduct = nomenclatureList.filter((item) => item.productType === productType);
   const selectedNomenclatureId = useWatch({ control, name: "nomenclatureId" });
+  const nomenclatureForProduct = getNomenclatureOptions(nomenclatureList, productType, selectedNomenclatureId);
 
   useEffect(() => {
     const next = getNomenclatureSelection(nomenclatureList, productType, selectedNomenclatureId, nomenclatureLoaded, preserveLegacySelection);
@@ -298,8 +298,8 @@ export function PriceFormFields({
               <Select value={field.value || ""} onValueChange={field.onChange}>
                 <FormControl><SelectTrigger data-testid="select-price-nomenclature"><SelectValue placeholder="Выберите номенклатуру" /></SelectTrigger></FormControl>
                 <SelectContent>
-                  {nomenclatureForProduct.map((item) => <SelectItem key={item.id} value={item.id}>
-                    {item.name} ({item.unitShortName}){item.isDefault ? " ✓" : ""}
+                  {nomenclatureForProduct.map((item) => <SelectItem key={item.id} value={item.id} disabled={!item.unitId}>
+                    {item.name} ({item.unitShortName || "единица не задана"}){item.isDefault ? " ✓" : ""}
                   </SelectItem>)}
                 </SelectContent>
               </Select>

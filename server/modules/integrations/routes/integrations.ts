@@ -691,7 +691,7 @@ export function registerIntegrationRoutes(app: Express) {
       .where(isNull(nomenclature.deletedAt));
     req.integrationItemCount = rows.length;
     const relatedTypeIds = rows.flatMap((row) => row.nomenclatureTypeId ? [row.nomenclatureTypeId] : []);
-    const relatedUnitIds = rows.map((row) => row.unitId);
+    const relatedUnitIds = rows.flatMap((row) => row.unitId ? [row.unitId] : []);
     const [typeRows, unitRows] = await Promise.all([
       relatedTypeIds.length ? db.select({ id: nomenclatureTypes.id, id1c: nomenclatureTypes.id1c }).from(nomenclatureTypes).where(inArray(nomenclatureTypes.id, relatedTypeIds)) : [],
       relatedUnitIds.length ? db.select({ id: unitsOfMeasure.id, id1c: unitsOfMeasure.id1c }).from(unitsOfMeasure).where(inArray(unitsOfMeasure.id, relatedUnitIds)) : [],
@@ -700,10 +700,9 @@ export function registerIntegrationRoutes(app: Express) {
     const unitIdByLocalId = new Map(unitRows.map((row) => [row.id, row.id1c]));
     res.json({ count: rows.length, items: rows.map((row) => ({
       id_1c: row.id1c,
-      product_type: row.productType,
       nomenclature_type_id_1c: row.nomenclatureTypeId ? typeIdByLocalId.get(row.nomenclatureTypeId) ?? null : null,
       name: row.name,
-      unit_id_1c: unitIdByLocalId.get(row.unitId) ?? null,
+      unit_id_1c: row.unitId ? unitIdByLocalId.get(row.unitId) ?? null : null,
       status: row.integrationStatus,
       updated_at: row.updatedAt ?? row.createdAt,
     })) });

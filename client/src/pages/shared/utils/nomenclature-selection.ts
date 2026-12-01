@@ -1,4 +1,22 @@
-type Item = { id: string; productType?: string | null; isDefault?: boolean };
+type Item = {
+  id: string;
+  name?: string;
+  productType?: string | null;
+  unitId?: string | null;
+  unitShortName?: string | null;
+  isDefault?: boolean;
+};
+
+export function getNomenclatureOptions(items: Item[], productType: string, currentId?: string | null): Item[] {
+  const selectable = items.filter((item) => item.productType === productType && item.unitId);
+  const current = currentId
+    ? items.find((item) => item.id === currentId && item.productType === productType)
+    : undefined;
+  if (current && !current.unitId && !selectable.some((item) => item.id === current.id)) {
+    return [...selectable, current];
+  }
+  return selectable;
+}
 
 export function shouldPreserveLegacyNomenclatureSelection({
   isEditing,
@@ -28,7 +46,11 @@ export function getNomenclatureSelection(
   preserveLegacy = false,
 ): string | undefined {
   if (!loaded || (preserveLegacy && !current)) return undefined;
-  const options = items.filter((item) => item.productType === productType);
+  const options = items.filter((item) => item.productType === productType && item.unitId);
+  const currentLegacyItem = current
+    ? items.find((item) => item.id === current && item.productType === productType && !item.unitId)
+    : undefined;
+  if (currentLegacyItem) return undefined;
   if (options.some((item) => item.id === current)) return undefined;
   const next = options.find((item) => item.isDefault)?.id || "";
   return next === (current || "") ? undefined : next;

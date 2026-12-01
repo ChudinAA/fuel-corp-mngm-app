@@ -21,6 +21,7 @@ const dateMissingContractId1c = randomUUID();
 const orphanCounterpartyId1c = randomUUID();
 const warehouseId1c = randomUUID();
 const equipmentId1c = randomUUID();
+const nomenclatureId1c = randomUUID();
 const linkHistoryId1c = randomUUID();
 const linkHistoryEntityId = randomUUID();
 const linkHistoryInn = `1C-UI-HISTORY-${suffix}`;
@@ -46,6 +47,7 @@ after(async () => {
     await pool.query("DELETE FROM counterparty_contracts WHERE contract_number = $1", [`UI-LOCAL-${suffix}`]);
   await pool.query("DELETE FROM warehouses WHERE id_1c = $1::uuid", [warehouseId1c]);
   await pool.query("DELETE FROM equipments WHERE id_1c = $1::uuid", [equipmentId1c]);
+    await pool.query("DELETE FROM nomenclature WHERE id_1c = $1::uuid", [nomenclatureId1c]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = $1", [id1c]);
     await pool.query("DELETE FROM integration_change_logs WHERE entity_id = $1", [linkHistoryEntityId]);
     await pool.query("DELETE FROM counterparty_contracts WHERE contract_name LIKE $1", [`UI paged fixture ${suffix}%`]);
@@ -312,6 +314,12 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     "INSERT INTO suppliers (id, name, inn, is_active) VALUES ($1, $2, $3, true)",
     [linkHistoryEntityId, `History supplier ${suffix}`, linkHistoryInn],
   );
+  const unitlessNomenclature = await pool.query(
+    `INSERT INTO nomenclature (id_1c, name, product_type, unit_id)
+     VALUES ($1, $2, NULL, NULL) RETURNING id`,
+    [nomenclatureId1c, `UI unitless nomenclature ${suffix}`],
+  );
+  const unitlessNomenclatureId = unitlessNomenclature.rows[0].id;
   const target = await startBrowser();
   const cdp = await connectPage(target);
   const failures = [];
@@ -348,6 +356,39 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       `Boolean(document.querySelector("main")) && !document.querySelector('[data-testid="button-login"]')`,
       "authenticated app shell",
     );
+    await cdp.evaluate(`(() => {
+      window.history.pushState({}, "", "/directories?tab=nomenclature");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    })()`);
+    await waitFor(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="nomenclature-row-${unitlessNomenclatureId}"]')) &&
+       Boolean(document.querySelector('[data-testid="select-nomenclature-product-type-${unitlessNomenclatureId}"]'))`,
+      "unitless 1C nomenclature row and administrator product-type control",
+    );
+    const productTypeSave = await cdp.evaluate(`(() => {
+      const row = document.querySelector('[data-testid="nomenclature-row-${unitlessNomenclatureId}"]');
+      const select = row.querySelector('[data-testid="select-nomenclature-product-type-${unitlessNomenclatureId}"]');
+      const setValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
+      setValue.call(select, "kerosene");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      const button = Array.from(row.querySelectorAll("button")).find((item) => item.innerText.includes("Сохранить"));
+      button?.click();
+      return Boolean(button);
+    })()`);
+    assert.equal(productTypeSave, true, "the admin can submit a product type from the directory row");
+    await waitFor(
+      cdp,
+      `document.querySelector('[data-testid="select-nomenclature-product-type-${unitlessNomenclatureId}"]')?.value === "kerosene" &&
+       Array.from(document.querySelectorAll('[data-testid="nomenclature-row-${unitlessNomenclatureId}"] button'))
+         .some((button) => button.innerText.includes("Сохранить") && button.disabled)`,
+      "saved product type to be reflected in the row",
+    );
+    const savedProductType = await pool.query(
+      "SELECT product_type FROM nomenclature WHERE id = $1",
+      [unitlessNomenclatureId],
+    );
+    assert.equal(savedProductType.rows[0].product_type, "kerosene");
     await cdp.evaluate(`(() => {
       window.history.pushState({}, "", "/admin/integrations-1c");
       window.dispatchEvent(new PopStateEvent("popstate"));

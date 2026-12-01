@@ -15,7 +15,7 @@ import { Loader2 } from "lucide-react";
 
 type ProductType = "kerosene" | "pvkj" | "service";
 type Unit = { id: string; shortName: string; fullName: string };
-type Item = { id: string; productType: ProductType | null; nomenclatureTypeId?: string | null; name: string; unitId: string; isDefault: boolean };
+type Item = { id: string; productType: ProductType | null; nomenclatureTypeId?: string | null; name: string; unitId: string | null; isDefault: boolean };
 type NomenclatureType = { id: string; name: string };
 type FormState = { productType: ProductType | ""; nomenclatureTypeId: string; name: string; unitId: string; isDefault: boolean };
 interface Props { open: boolean; editItem: Item | null; units: Unit[]; nomenclatureTypes: NomenclatureType[]; onOpenChange: (open: boolean) => void }
@@ -29,7 +29,7 @@ export function NomenclatureItemDialog({ open, editItem, units, nomenclatureType
   const [form, setForm] = useState<FormState>(blankForm);
   useEffect(() => {
     if (!open) return;
-    setForm(editItem ? { productType: editItem.productType ?? "", nomenclatureTypeId: editItem.nomenclatureTypeId || "", name: editItem.name, unitId: editItem.unitId, isDefault: editItem.isDefault } : { ...blankForm(), unitId: units[0]?.id || "" });
+    setForm(editItem ? { productType: editItem.productType ?? "", nomenclatureTypeId: editItem.nomenclatureTypeId || "", name: editItem.name, unitId: editItem.unitId || "", isDefault: editItem.isDefault } : { ...blankForm(), unitId: units[0]?.id || "" });
   }, [open, editItem?.id]);
   const save = useMutation({
     mutationFn: async () => {

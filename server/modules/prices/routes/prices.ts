@@ -398,11 +398,20 @@ export function registerPricesRoutes(app: Express) {
           }
         }
 
-        const effectiveProductType = String(body.productType || (await storage.prices.getPrice(id))?.productType || "");
+        const currentPrice = await storage.prices.getPrice(id);
+        const effectiveProductType = String(body.productType || currentPrice?.productType || "");
         if (body.nomenclatureId && ["kerosene", "pvkj", "service"].includes(effectiveProductType)) {
           const availableNomenclature = await storage.catalogs.getNomenclature(effectiveProductType);
           if (!availableNomenclature.some((item) => item.id === body.nomenclatureId)) {
-            return res.status(400).json({ message: "Номенклатура не соответствует выбранному типу продукта" });
+            const currentNomenclature = await storage.catalogs.getNomenclatureItem(body.nomenclatureId);
+            const preservingLegacySelection =
+              currentPrice?.nomenclatureId === body.nomenclatureId &&
+              currentPrice?.productType === effectiveProductType &&
+              currentNomenclature?.productType === effectiveProductType &&
+              !currentNomenclature.unitId;
+            if (!preservingLegacySelection) {
+              return res.status(400).json({ message: "Номенклатура не соответствует выбранному типу продукта" });
+            }
           }
         }
 

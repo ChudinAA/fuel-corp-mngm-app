@@ -44,6 +44,41 @@ function allowOnlyUnlinkedForNonAdmin(getRecord: (id: string) => Promise<any>, l
   };
 }
 
+async function requireExactCatalogAdmin(req: Request, res: Response, next: NextFunction) {
+  try {
+    const user = await storage.users.getUser(req.session.userId!);
+    const role = user?.roleId ? await storage.roles.getRole(user.roleId) : null;
+    if (role?.name !== "Админ") {
+      return res.status(403).json({ message: "Назначить тип продукта может только администратор" });
+    }
+    next();
+  } catch {
+    res.status(500).json({ message: "Не удалось проверить права администратора" });
+  }
+}
+
+function rejectLinkedProductTypeChangeForNonAdmin(req: Request, res: Response, next: NextFunction) {
+  void (async () => {
+    try {
+      if (!Object.prototype.hasOwnProperty.call(req.body ?? {}, "productType")) return next();
+      const current = await storage.catalogs.getNomenclatureItem(req.params.id);
+      if (!current?.id1c || req.body.productType === current.productType) return next();
+      const user = await storage.users.getUser(req.session.userId!);
+      const role = user?.roleId ? await storage.roles.getRole(user.roleId) : null;
+      if (role?.name !== "Админ") {
+        return res.status(403).json({ message: "Изменить тип продукта у связанной с 1С позиции может только администратор" });
+      }
+      next();
+    } catch {
+      res.status(500).json({ message: "Не удалось проверить права на изменение типа продукта" });
+    }
+  })();
+}
+
+const nomenclatureProductTypeSchema = z.object({
+  productType: z.enum(["kerosene", "pvkj", "service"]),
+}).strict();
+
 type ContractPartyReference = {
   type: "supplier" | "buyer" | "carrier";
   id: string;
@@ -180,6 +215,30 @@ export function registerCatalogRoutes(app: Express) {
     res.json(await storage.catalogs.getNomenclature(req.query.typeCode as string | undefined));
   });
 
+  app.patch("/api/nomenclature/:id/product-type", requireAuth, requirePermission("directories", "edit"), requireExactCatalogAdmin, auditLog({
+    entityType: ENTITY_TYPES.NOMENCLATURE,
+    operation: AUDIT_OPERATIONS.UPDATE,
+    getOldData: (req) => storage.catalogs.getNomenclatureItem(req.params.id),
+    getNewData: (req) => req.body,
+  }), async (req, res) => {
+    const parsed = nomenclatureProductTypeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: parsed.error.errors[0]?.message ?? "Выберите тип продукта" });
+    }
+    const current = await storage.catalogs.getNomenclatureItem(req.params.id);
+    if (!current) return res.status(404).json({ message: "Номенклатура не найдена" });
+    if (!current.id1c) {
+      return res.status(409).json({ message: "Тип продукта через эту форму можно назначить только позиции из 1С" });
+    }
+    try {
+      const item = await storage.catalogs.updateNomenclature(req.params.id, parsed.data);
+      if (!item) return res.status(404).json({ message: "Номенклатура не найдена" });
+      res.json(item);
+    } catch (error) {
+      res.status(400).json({ message: error instanceof Error ? error.message : "Не удалось изменить тип продукта" });
+    }
+  });
+
   registerSimpleCatalog(app, {
     path: "/api/nomenclature-types",
     entityType: ENTITY_TYPES.NOMENCLATURE_TYPE,
@@ -210,6 +269,7 @@ export function registerCatalogRoutes(app: Express) {
     update: (id, data) => storage.catalogs.updateNomenclature(id, data),
     delete: (id, userId) => storage.catalogs.deleteNomenclature(id, userId),
     linkedEditableFields: ["isDefault"],
+    beforeUpdate: [rejectLinkedProductTypeChangeForNonAdmin],
   });
 }
 
@@ -223,6 +283,7 @@ function registerSimpleCatalog(app: Express, config: {
   update: (id: string, data: any) => Promise<any>;
   delete: (id: string, userId: string) => Promise<any>;
   linkedEditableFields?: string[];
+  beforeUpdate?: Array<(req: Request, res: Response, next: NextFunction) => void>;
 }) {
   app.post(config.path, requireAuth, requirePermission("directories", "create"), rejectManaged1cFields, auditLog({
     entityType: config.entityType,
@@ -236,7 +297,7 @@ function registerSimpleCatalog(app: Express, config: {
       res.status(error instanceof z.ZodError ? 400 : 500).json({ message: error instanceof z.ZodError ? error.errors[0]?.message : "Не удалось создать запись справочника" });
     }
   });
-  app.patch(`${config.path}/:id`, requireAuth, requirePermission("directories", "edit"), allowOnlyUnlinkedForNonAdmin(config.guard, config.linkedEditableFields), rejectManaged1cFields, auditLog({
+  app.patch(`${config.path}/:id`, requireAuth, requirePermission("directories", "edit"), allowOnlyUnlinkedForNonAdmin(config.guard, config.linkedEditableFields), ...(config.beforeUpdate ?? []), rejectManaged1cFields, auditLog({
     entityType: config.entityType,
     operation: AUDIT_OPERATIONS.UPDATE,
     getOldData: (req) => config.get(req.params.id),

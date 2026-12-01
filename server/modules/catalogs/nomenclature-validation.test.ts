@@ -6,9 +6,10 @@ import {
 } from "./nomenclature-validation";
 
 const items = new Map([
-  ["kerosene-id", { productType: "kerosene" }],
-  ["pvkj-id", { productType: "pvkj" }],
-  ["service-id", { productType: "service" }],
+  ["kerosene-id", { productType: "kerosene", unitId: "unit-id" }],
+  ["pvkj-id", { productType: "pvkj", unitId: "unit-id" }],
+  ["service-id", { productType: "service", unitId: "unit-id" }],
+  ["unitless-id", { productType: "kerosene", unitId: null }],
 ]);
 
 const lookup = async (id: string) => items.get(id) ?? null;
@@ -63,6 +64,35 @@ test("nomenclature must exist and match the selected product type", async () => 
       lookup,
     ),
     "Выбранная номенклатура не найдена или удалена",
+  );
+});
+
+test("nomenclature without a unit cannot be selected for operations", async () => {
+  assert.equal(
+    await getOperationNomenclatureError(
+      { productType: "kerosene", nomenclatureId: "unitless-id" },
+      lookup,
+    ),
+    "Для выбранной номенклатуры не задана единица измерения",
+  );
+});
+
+test("an unchanged historical unitless selection can still be edited", async () => {
+  assert.equal(
+    await getOperationNomenclatureUpdateError(
+      { productType: "kerosene", nomenclatureId: "unitless-id" },
+      { notes: "update unrelated field" },
+      lookup,
+    ),
+    null,
+  );
+  assert.equal(
+    await getOperationNomenclatureUpdateError(
+      { productType: "kerosene", nomenclatureId: "unitless-id" },
+      { productType: "pvkj", nomenclatureId: "unitless-id" },
+      lookup,
+    ),
+    "Номенклатура не соответствует выбранному типу продукта",
   );
 });
 
