@@ -33,6 +33,8 @@ const ids = {
   sharedBuyerContract: randomUUID(),
   nomenclatureType: randomUUID(),
   unit: randomUUID(),
+  unitByCode: randomUUID(),
+  unitConflictingCode: randomUUID(),
   nomenclature: randomUUID(),
   nomenclatureWithoutUnit: randomUUID(),
   existingCurrency: randomUUID(),
@@ -93,6 +95,8 @@ let previousKeroseneDefaultId;
 let localContractId;
 let localNomenclatureTypeId;
 let localUnitId;
+let duplicateUnitId;
+let concurrentUnitId;
 let localNomenclatureId;
 let localBaseId;
 let localPriceId;
@@ -270,6 +274,36 @@ async function verifyOptionalNomenclatureUnitMigration() {
   }
 }
 
+async function verifyInternationalUnitCodeMigration() {
+  const client = await pool.connect();
+  const migrationSql = await readFile(
+    new URL("../migrations/0130_unit_international_code.sql", import.meta.url),
+    "utf8",
+  );
+  try {
+    await client.query("CREATE TEMP TABLE units_of_measure (id uuid PRIMARY KEY, short_name text NOT NULL)");
+    const existingId = randomUUID();
+    await client.query("INSERT INTO units_of_measure (id, short_name) VALUES ($1, 'legacy')", [existingId]);
+    await client.query(migrationSql);
+    const existing = await client.query(
+      "SELECT short_name, international_code FROM units_of_measure WHERE id = $1",
+      [existingId],
+    );
+    assert.deepEqual(existing.rows[0], { short_name: "legacy", international_code: null }, "migration adds no guessed values");
+    await client.query(
+      "INSERT INTO units_of_measure (id, short_name, international_code) VALUES ($1, 'tonne', 'TNE')",
+      [randomUUID()],
+    );
+    await assert.rejects(
+      client.query("INSERT INTO units_of_measure (id, short_name, international_code) VALUES ($1, 'duplicate', ' tne ')", [randomUUID()]),
+      (error) => error.code === "23505",
+      "the database enforces uniqueness after trimming and case normalization",
+    );
+  } finally {
+    client.release(true);
+  }
+}
+
 after(async () => {
   try {
     const manualIdsByTable = {
@@ -330,7 +364,7 @@ after(async () => {
     if (editorAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [editorAppendixId]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = ANY($1::text[])", [[
       ids.supplier, ids.customer, ids.carrier, ids.matchedSupplier, ids.longInnSupplier, ids.unknownDeletion, ids.ambiguous, ids.orphanCounterparty, ids.deletedCounterparty,
-      ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.orphanContract, ids.orphanCustomerContract, ids.orphanCarrierContract, ids.legacyOrphanContract, ids.validContractBesideErrors, ids.contractForDeletedCounterparty, ids.sharedContract, ids.sharedAppendix, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.nomenclature, ids.nomenclatureWithoutUnit,
+      ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.orphanContract, ids.orphanCustomerContract, ids.orphanCarrierContract, ids.legacyOrphanContract, ids.validContractBesideErrors, ids.contractForDeletedCounterparty, ids.sharedContract, ids.sharedAppendix, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.unitByCode, ids.unitConflictingCode, ids.nomenclature, ids.nomenclatureWithoutUnit,
       ids.existingCurrency, ids.targetCurrency, ids.currencyNew, ids.existingRate, ids.newRate,
     ]]);
     if (sharedAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [sharedAppendixId]);
@@ -342,7 +376,10 @@ after(async () => {
     if (localContractId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [localContractId]);
     if (localNomenclatureId) await pool.query("DELETE FROM nomenclature WHERE id = $1", [localNomenclatureId]);
     if (localNomenclatureTypeId) await pool.query("DELETE FROM nomenclature_types WHERE id = $1", [localNomenclatureTypeId]);
-    if (localUnitId) await pool.query("DELETE FROM units_of_measure WHERE id = $1", [localUnitId]);
+    for (const unitId of [localUnitId, duplicateUnitId, concurrentUnitId].filter(Boolean)) {
+      await pool.query("DELETE FROM audit_log WHERE entity_type = 'units_of_measure' AND entity_id = $1", [unitId]);
+      await pool.query("DELETE FROM units_of_measure WHERE id = $1", [unitId]);
+    }
     if (localPriceId) await pool.query("DELETE FROM prices WHERE id = $1", [localPriceId]);
     if (ambiguousSupplierPriceId) await pool.query("DELETE FROM prices WHERE id = $1", [ambiguousSupplierPriceId]);
     if (localBaseId) await pool.query("DELETE FROM bases WHERE id = $1", [localBaseId]);
@@ -390,6 +427,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   await verifyCatalogMigration();
   await verifyOptionalContractDetailsMigration();
   await verifyOptionalNomenclatureUnitMigration();
+  await verifyInternationalUnitCodeMigration();
   await loginAdmin();
 
   const initialStatus = await fetchJson("/api/admin/integrations/1c/status");
@@ -503,11 +541,46 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     ["Старое название из справочника", "Старое полное название", inns.matched],
   );
   const matchedSupplierId = matchSeed.rows[0].id;
-  const localUnit = await pool.query(
-    "INSERT INTO units_of_measure (short_name, full_name) VALUES ($1, $2) RETURNING id",
-    [`LOCAL-${suffix}`, `Local unit ${suffix}`],
-  );
-  localUnitId = localUnit.rows[0].id;
+  const localUnit = await fetchJson("/api/units-of-measure", {
+    method: "POST",
+    body: {
+      shortName: `LOCAL-${suffix}`,
+      fullName: `Local unit ${suffix}`,
+      internationalCode: " tne ",
+    },
+  });
+  assert.equal(localUnit.response.status, 201);
+  assert.equal(localUnit.data.internationalCode, "TNE", "manual unit creation stores a normalized international code");
+  localUnitId = localUnit.data.id;
+  const editLocalUnitCode = await fetchJson(`/api/units-of-measure/${localUnitId}`, {
+    method: "PATCH",
+    body: { internationalCode: " tNe " },
+  });
+  assert.equal(editLocalUnitCode.response.status, 200);
+  assert.equal(editLocalUnitCode.data.internationalCode, "TNE", "manual unit editing normalizes the international code");
+  const duplicateUnit = await fetchJson("/api/units-of-measure", {
+    method: "POST",
+    body: { shortName: `DUP-${suffix}`, fullName: `Duplicate ${suffix}` },
+  });
+  assert.equal(duplicateUnit.response.status, 201);
+  duplicateUnitId = duplicateUnit.data.id;
+  const duplicateUnitCode = await fetchJson(`/api/units-of-measure/${duplicateUnitId}`, {
+    method: "PATCH",
+    body: { internationalCode: "tne" },
+  });
+  assert.equal(duplicateUnitCode.response.status, 409, "a code cannot be assigned to a different unit");
+  assert.equal(duplicateUnitCode.data.message, "Международное сокращение уже используется другой единицей измерения");
+  assert.equal((await pool.query("SELECT international_code FROM units_of_measure WHERE id = $1", [duplicateUnitId])).rows[0].international_code, null);
+  const concurrentUnit = await fetchJson("/api/units-of-measure", {
+    method: "POST",
+    body: {
+      shortName: `RACE-${suffix}`,
+      fullName: `Concurrent unit ${suffix}`,
+      internationalCode: "KGM",
+    },
+  });
+  assert.equal(concurrentUnit.response.status, 201);
+  concurrentUnitId = concurrentUnit.data.id;
   const localType = await pool.query(
     "INSERT INTO nomenclature_types (code, name) VALUES ($1, $2) RETURNING id",
     [`LOCAL-${suffix}`, `Local type ${suffix}`],
@@ -619,6 +692,102 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   });
   assert.equal(syncedUnit.response.status, 200);
   assert.equal(syncedUnit.data.results[0].outcome, "created");
+  const unitMatchedByCode = await fetchJson(`${apiRoot}/units-of-measure/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.unitByCode,
+      short_name: `1C-TNE-${suffix}`,
+      full_name: `1C tonne ${suffix}`,
+      international_code: " tNe ",
+      status: "active",
+    }] },
+  });
+  assert.equal(unitMatchedByCode.data.results[0].outcome, "updated", "the international code links a pre-existing local unit");
+  assert.equal(unitMatchedByCode.data.results[0].entity_id, localUnitId);
+  const unitCodeMatchState = await pool.query(
+    "SELECT id_1c, short_name, full_name, international_code, conversion_factor FROM units_of_measure WHERE id = $1",
+    [localUnitId],
+  );
+  assert.deepEqual(unitCodeMatchState.rows[0], {
+    id_1c: ids.unitByCode,
+    short_name: `1C-TNE-${suffix}`,
+    full_name: `1C tonne ${suffix}`,
+    international_code: "TNE",
+    conversion_factor: null,
+  });
+  const legacyIdOnlySync = await fetchJson(`${apiRoot}/units-of-measure/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.unitByCode,
+      short_name: `Legacy update ${suffix}`,
+      full_name: `Legacy update ${suffix}`,
+      status: "active",
+    }] },
+  });
+  assert.equal(legacyIdOnlySync.data.results[0].outcome, "updated", "old messages with only id_1c still update the same unit");
+  assert.equal((await pool.query(
+    "SELECT international_code FROM units_of_measure WHERE id = $1",
+    [localUnitId],
+  )).rows[0].international_code, "TNE", "omitting international_code does not erase the saved code");
+  const unitCodeConflict = await fetchJson(`${apiRoot}/units-of-measure/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.unitConflictingCode,
+      short_name: `Must not replace ${suffix}`,
+      full_name: `Conflicting tonne ${suffix}`,
+      international_code: "TNE",
+      status: "active",
+    }] },
+  });
+  assert.equal(unitCodeConflict.data.results[0].outcome, "conflict");
+  assert.equal(unitCodeConflict.data.results[0].code, "record_linked_to_other_id_1c");
+  const unitAfterCodeConflict = await pool.query(
+    "SELECT id_1c, short_name, full_name, international_code FROM units_of_measure WHERE id = $1",
+    [localUnitId],
+  );
+  assert.deepEqual(unitAfterCodeConflict.rows[0], {
+    id_1c: ids.unitByCode,
+    short_name: `Legacy update ${suffix}`,
+    full_name: `Legacy update ${suffix}`,
+    international_code: "TNE",
+  }, "a conflicting Id_1c never replaces or mutates the matched unit");
+  const concurrentUnitIds = [randomUUID(), randomUUID()];
+  const concurrentMatches = await Promise.all(concurrentUnitIds.map((id1c, index) => fetchJson(
+    `${apiRoot}/units-of-measure/sync`,
+    {
+      method: "POST",
+      token: firstKey,
+      cookie: null,
+      body: { items: [{
+        id_1c: id1c,
+        short_name: `Concurrent ${index} ${suffix}`,
+        full_name: `Concurrent ${index} ${suffix}`,
+        international_code: "kgm",
+        status: "active",
+      }] },
+    },
+  )));
+  const concurrentResults = concurrentMatches.map((response) => response.data.results[0]);
+  assert.deepEqual(
+    concurrentResults.map((result) => result.outcome).sort(),
+    ["conflict", "updated"],
+    "parallel syncs cannot silently claim one local unit for two different 1C IDs",
+  );
+  const concurrentWinner = concurrentResults.find((result) => result.outcome === "updated");
+  const concurrentLoser = concurrentResults.find((result) => result.outcome === "conflict");
+  assert.ok(concurrentUnitIds.includes(concurrentWinner.id_1c));
+  assert.equal(concurrentLoser.code, "record_linked_to_other_id_1c");
+  assert.equal(concurrentWinner.entity_id, concurrentUnitId);
+  assert.equal((await pool.query(
+    "SELECT id_1c FROM units_of_measure WHERE id = $1",
+    [concurrentUnitId],
+  )).rows[0].id_1c, concurrentWinner.id_1c);
   const syncedType = await fetchJson(`${apiRoot}/nomenclature-types/sync`, {
     method: "POST",
     token: firstKey,
@@ -1474,7 +1643,9 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     fetchJson(`${apiRoot}/nomenclature`, { token: firstKey, cookie: null }),
   ]);
   assert.ok(exportedTypes.data.items.some((item) => item.id_1c === ids.nomenclatureType));
-  assert.ok(exportedUnits.data.items.some((item) => item.id_1c === ids.unit));
+  assert.ok(exportedUnits.data.items.some((item) =>
+    item.id_1c === ids.unitByCode && item.international_code === "TNE",
+  ), "unit export includes the international code used for matching");
   assert.ok(exportedNomenclature.data.items.some((item) => item.id_1c === ids.nomenclature));
   const exportedMainNomenclature = exportedNomenclature.data.items.find((item) => item.id_1c === ids.nomenclature);
   assert.equal(Object.hasOwn(exportedMainNomenclature, "product_type"), false, "product_type is omitted from the 1C export");
@@ -1482,7 +1653,9 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.ok(exportedUnitlessNomenclature);
   assert.equal(exportedUnitlessNomenclature.unit_id_1c, null);
   assert.ok(exportedTypes.data.items.some((item) => item.name === `Local type ${suffix}` && item.id_1c === null));
-  assert.ok(exportedUnits.data.items.some((item) => item.full_name === `Local unit ${suffix}` && item.id_1c === null));
+  assert.ok(exportedUnits.data.items.some((item) =>
+    item.full_name === `Duplicate ${suffix}` && item.id_1c === null && item.international_code === null,
+  ));
   assert.ok(exportedNomenclature.data.items.some((item) => item.name === `Local item ${suffix}` && item.id_1c === null));
   for (const result of [exportedTypes, exportedUnits, exportedNomenclature]) {
     assert.equal(result.data.count, result.data.items.length);

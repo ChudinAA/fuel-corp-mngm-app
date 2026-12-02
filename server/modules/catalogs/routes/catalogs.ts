@@ -294,7 +294,14 @@ function registerSimpleCatalog(app: Express, config: {
       const data = config.parse.parse({ ...req.body, createdById: req.session.userId });
       res.status(201).json(await config.create(data));
     } catch (error: any) {
-      res.status(error instanceof z.ZodError ? 400 : 500).json({ message: error instanceof z.ZodError ? error.errors[0]?.message : "Не удалось создать запись справочника" });
+      const duplicateInternationalCode = error?.constraint === "units_of_measure_international_code_unique";
+      res.status(error instanceof z.ZodError ? 400 : duplicateInternationalCode ? 409 : 500).json({
+        message: error instanceof z.ZodError
+          ? error.errors[0]?.message
+          : duplicateInternationalCode
+            ? "Международное сокращение уже используется другой единицей измерения"
+            : "Не удалось создать запись справочника",
+      });
     }
   });
   app.patch(`${config.path}/:id`, requireAuth, requirePermission("directories", "edit"), allowOnlyUnlinkedForNonAdmin(config.guard, config.linkedEditableFields), ...(config.beforeUpdate ?? []), rejectManaged1cFields, auditLog({
@@ -309,7 +316,14 @@ function registerSimpleCatalog(app: Express, config: {
       if (!item) return res.status(404).json({ message: "Запись не найдена" });
       res.json(item);
     } catch (error: any) {
-      res.status(error instanceof z.ZodError ? 400 : 500).json({ message: error instanceof z.ZodError ? error.errors[0]?.message : "Не удалось обновить запись справочника" });
+      const duplicateInternationalCode = error?.constraint === "units_of_measure_international_code_unique";
+      res.status(error instanceof z.ZodError ? 400 : duplicateInternationalCode ? 409 : 500).json({
+        message: error instanceof z.ZodError
+          ? error.errors[0]?.message
+          : duplicateInternationalCode
+            ? "Международное сокращение уже используется другой единицей измерения"
+            : "Не удалось обновить запись справочника",
+      });
     }
   });
   app.delete(`${config.path}/:id`, requireAuth, requirePermission("directories", "delete"), allowOnlyUnlinkedForNonAdmin(config.guard), auditLog({

@@ -45,6 +45,7 @@ export const unitsOfMeasure = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     id1c: uuid("id_1c"),
     integrationStatus: text("integration_status"),
+    internationalCode: text("international_code"),
     shortName: text("short_name").notNull(),
     fullName: text("full_name").notNull(),
     conversionFactor: decimal("conversion_factor", { precision: 18, scale: 6 }),
@@ -55,6 +56,9 @@ export const unitsOfMeasure = pgTable(
   (table) => ({
     shortNameIdx: index("units_of_measure_short_name_idx").on(table.shortName),
     id1cUnique: uniqueIndex("units_of_measure_id_1c_unique").on(table.id1c).where(sql`${table.id1c} IS NOT NULL`),
+    internationalCodeUnique: uniqueIndex("units_of_measure_international_code_unique")
+      .on(sql`upper(btrim(${table.internationalCode}))`)
+      .where(sql`${table.internationalCode} IS NOT NULL`),
   }),
 );
 
@@ -125,11 +129,23 @@ export const insertNomenclatureTypeSchema = createInsertSchema(nomenclatureTypes
   .omit(insertAuditOmit)
   .extend({ code: z.string().min(1), name: z.string().min(1) });
 
+export const internationalUnitCodeSchema = z.preprocess(
+  (value) => {
+    if (typeof value !== "string") return value;
+    const normalized = value.trim().toUpperCase();
+    return normalized || null;
+  },
+  z.string()
+    .regex(/^[A-Z0-9]{3}$/, "Международное сокращение должно содержать три латинские буквы или цифры")
+    .nullable(),
+);
+
 export const insertUnitOfMeasureSchema = createInsertSchema(unitsOfMeasure)
   .omit({ ...insertAuditOmit, referenceNomenclatureId: true })
   .extend({
     shortName: z.string().min(1),
     fullName: z.string().min(1),
+    internationalCode: internationalUnitCodeSchema.optional(),
     conversionFactor: z.string().refine((value) => Number.isFinite(Number(value)) && Number(value) > 0, "Кратность должна быть положительным числом").nullable().optional(),
     referenceUnitId: z.string().uuid().nullable().optional(),
   });

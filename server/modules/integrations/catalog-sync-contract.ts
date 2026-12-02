@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { internationalUnitCodeSchema } from "../catalogs/entities/nomenclature";
 
 const externalId = z.string().trim().uuid();
 const status = z.string().trim().max(64).nullable().optional();
@@ -47,6 +48,7 @@ export const unitSyncItemSchema = z.object({
   id_1c: externalId,
   short_name: z.string().trim().min(1).max(80),
   full_name: z.string().trim().min(1).max(255),
+  international_code: internationalUnitCodeSchema.optional(),
   conversion_factor: positiveDecimal.nullable().optional(),
   reference_unit_id_1c: externalId.nullable().optional(),
   status,

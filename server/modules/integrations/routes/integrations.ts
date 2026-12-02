@@ -680,6 +680,7 @@ export function registerIntegrationRoutes(app: Express) {
       id_1c: row.id1c,
       short_name: row.shortName,
       full_name: row.fullName,
+      international_code: row.internationalCode,
       conversion_factor: row.conversionFactor,
       reference_unit_id_1c: row.referenceUnitId ? referenceIdByLocalId.get(row.referenceUnitId) ?? null : null,
       status: row.integrationStatus,

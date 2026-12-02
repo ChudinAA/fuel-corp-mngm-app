@@ -24,6 +24,7 @@ type CatalogType =
 type SyncInput = Record<string, any> & { id_1c: string; status?: string | null };
 type SyncResult = { id_1c: string; type: CatalogType; outcome: string; code?: string; entity_id?: string | null };
 type BuiltFields = { fields: Record<string, unknown>; code?: string; message?: string } | { error: string; message: string };
+type ExistingResolution = { record: any | null } | { error: string; message: string };
 
 const tableByCounterpartyType = {
   supplier: suppliers,
@@ -66,6 +67,7 @@ async function syncRecord(options: {
   item: SyncInput;
   buildFields: (tx: any, item: SyncInput, current: any) => Promise<BuiltFields>;
   findExisting?: (tx: any, item: SyncInput) => Promise<any>;
+  resolveExisting?: (tx: any, item: SyncInput) => Promise<ExistingResolution>;
   validateDelete?: (tx: any, item: SyncInput, current: any) => Promise<{ error: string; message: string } | null>;
   beforeDelete?: (tx: any, current: any) => Promise<string | null>;
   onDeleted?: (tx: any, current: any) => Promise<void>;
@@ -75,7 +77,20 @@ async function syncRecord(options: {
   try {
     const result = await db.transaction(async (tx) => {
       const [linked] = await tx.select().from(table).where(eq(table.id1c, item.id_1c)).limit(1);
-      const current = linked ?? await options.findExisting?.(tx, item);
+      let current = linked;
+      if (!current && options.resolveExisting) {
+        const resolution = await options.resolveExisting(tx, item);
+        if ("error" in resolution) {
+          await recordChange(tx, {
+            requestId, type, externalId: item.id_1c, operation: "match",
+            outcome: "conflict", incoming: item, code: resolution.error, message: resolution.message,
+          });
+          return { outcome: "conflict", code: resolution.error, entityId: null };
+        }
+        current = resolution.record ?? undefined;
+      } else if (!current) {
+        current = await options.findExisting?.(tx, item);
+      }
       if (statusKind === "unknown") {
         await recordChange(tx, {
           requestId, type, entityId: current?.id, externalId: item.id_1c, operation: "sync",
@@ -172,7 +187,10 @@ async function syncRecord(options: {
     return { id_1c: item.id_1c, type, outcome: result.outcome, code: result.code, entity_id: result.entityId };
   } catch (error: any) {
     const duplicate = error?.code === "23505";
-    const code = duplicate ? "duplicate_id_1c_or_unique_field" : "database_error";
+    const internationalCodeDuplicate = error?.constraint === "units_of_measure_international_code_unique";
+    const code = internationalCodeDuplicate
+      ? "international_code_in_use"
+      : duplicate ? "duplicate_id_1c_or_unique_field" : "database_error";
     await db.insert(integrationChangeLogs).values({
       requestId,
       entityType: type,
@@ -181,7 +199,9 @@ async function syncRecord(options: {
       outcome: "error",
       incomingData: item,
       errorCode: code,
-      errorMessage: duplicate ? "Id_1c или уникальное поле уже используется" : "Не удалось сохранить изменение",
+      errorMessage: internationalCodeDuplicate
+        ? "Международное сокращение уже связано с другой единицей измерения"
+        : duplicate ? "Id_1c или уникальное поле уже используется" : "Не удалось сохранить изменение",
     }).catch((logError) => console.error("[1C integration] Failed to write catalog change log:", logError?.message));
     return { id_1c: item.id_1c, type, outcome: "error", code };
   }
@@ -263,6 +283,20 @@ export async function syncNomenclatureType(item: SyncInput, requestId: string): 
 export async function syncUnit(item: SyncInput, requestId: string): Promise<SyncResult> {
   return syncRecord({
     requestId, type: "units_of_measure", table: unitsOfMeasure, item,
+    resolveExisting: async (tx, incoming) => {
+      if (!incoming.international_code) return { record: null };
+      const matches = await tx.select().from(unitsOfMeasure)
+        .where(sql`upper(btrim(${unitsOfMeasure.internationalCode})) = ${incoming.international_code}`)
+        .limit(2)
+        .for("update");
+      if (matches.length > 1) {
+        return {
+          error: "ambiguous_international_code",
+          message: `Международное сокращение ${incoming.international_code} связано с несколькими единицами`,
+        };
+      }
+      return { record: matches[0] ?? null };
+    },
     buildFields: async (tx, incoming, current) => {
       let referenceUnitId = current?.referenceUnitId ?? null;
       if (incoming.reference_unit_id_1c !== undefined) {
@@ -280,6 +314,9 @@ export async function syncUnit(item: SyncInput, requestId: string): Promise<Sync
       return { fields: {
         shortName: incoming.short_name,
         fullName: incoming.full_name,
+        internationalCode: incoming.international_code === undefined
+          ? current?.internationalCode ?? null
+          : incoming.international_code,
         conversionFactor: incoming.conversion_factor === undefined ? current?.conversionFactor ?? null : incoming.conversion_factor,
         referenceUnitId,
       } };

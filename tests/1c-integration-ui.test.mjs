@@ -23,6 +23,7 @@ const warehouseId1c = randomUUID();
 const warehouseConflictId1c = randomUUID();
 const equipmentId1c = randomUUID();
 const nomenclatureId1c = randomUUID();
+const internationalUnitShortName = `UI unit ${suffix}`;
 const linkHistoryId1c = randomUUID();
 const linkHistoryEntityId = randomUUID();
 const linkHistoryInn = `1C-UI-HISTORY-${suffix}`;
@@ -56,6 +57,13 @@ after(async () => {
     await pool.query("DELETE FROM warehouses WHERE id_1c = $1::uuid", [warehouseConflictId1c]);
   await pool.query("DELETE FROM equipments WHERE id_1c = $1::uuid", [equipmentId1c]);
     await pool.query("DELETE FROM nomenclature WHERE id_1c = $1::uuid", [nomenclatureId1c]);
+    await pool.query(
+      `DELETE FROM audit_log
+       WHERE entity_type = 'units_of_measure'
+         AND entity_id IN (SELECT id FROM units_of_measure WHERE short_name = $1)`,
+      [internationalUnitShortName],
+    );
+    await pool.query("DELETE FROM units_of_measure WHERE short_name = $1", [internationalUnitShortName]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = $1", [id1c]);
     await pool.query("DELETE FROM integration_change_logs WHERE entity_id = $1", [linkHistoryEntityId]);
     await pool.query("DELETE FROM counterparty_contracts WHERE contract_name LIKE $1", [`UI paged fixture ${suffix}%`]);
@@ -405,6 +413,81 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       [unitlessNomenclatureId],
     );
     assert.equal(savedProductType.rows[0].product_type, "kerosene");
+
+    await cdp.evaluate(`document.querySelector('[data-testid="button-add-unit"]')?.click()`);
+    await waitFor(
+      cdp,
+      `Boolean(document.querySelector("#unit-short-name")) &&
+       Boolean(document.querySelector('[data-testid="input-unit-international-code"]'))`,
+      "new unit form with the international code field",
+    );
+    await cdp.evaluate(`(() => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      const shortName = document.querySelector("#unit-short-name");
+      const fullName = document.querySelector("#unit-full-name");
+      const internationalCode = document.querySelector("#unit-international-code");
+      setValue.call(shortName, ${JSON.stringify(internationalUnitShortName)});
+      shortName.dispatchEvent(new Event("input", { bubbles: true }));
+      setValue.call(fullName, "UI international unit");
+      fullName.dispatchEvent(new Event("input", { bubbles: true }));
+      setValue.call(internationalCode, "tne");
+      internationalCode.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector('[data-testid="button-save-unit"]')?.click();
+    })()`);
+    await waitFor(
+      cdp,
+      `document.body.innerText.includes(${JSON.stringify(`Международное сокращение: TNE`)})`,
+      "created unit's normalized international code in the catalog",
+    );
+    const createdUiUnit = await pool.query(
+      "SELECT id FROM units_of_measure WHERE short_name = $1",
+      [internationalUnitShortName],
+    );
+    assert.equal(createdUiUnit.rows.length, 1);
+    const openUnitActions = await cdp.evaluate(`(() => {
+      const row = document.querySelector('[data-testid="unit-row-${createdUiUnit.rows[0].id}"]');
+      const trigger = row?.querySelector('button[aria-haspopup="menu"]');
+      if (!trigger) return false;
+      trigger.dispatchEvent(new PointerEvent("pointerdown", {
+        bubbles: true, button: 0, pointerType: "mouse", isPrimary: true,
+      }));
+      trigger.dispatchEvent(new PointerEvent("pointerup", {
+        bubbles: true, button: 0, pointerType: "mouse", isPrimary: true,
+      }));
+      trigger.click();
+      return true;
+    })()`);
+    assert.equal(openUnitActions, true, "the unit row exposes an actions menu");
+    await waitFor(
+      cdp,
+      `Array.from(document.querySelectorAll('[role="menuitem"]')).some((item) => item.innerText.trim() === "Изменить")`,
+      "unit edit action",
+    );
+    await cdp.evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]'))
+      .find((item) => item.innerText.trim() === "Изменить")?.click()`);
+    await waitFor(
+      cdp,
+      `document.querySelector('[data-testid="input-unit-international-code"]')?.value === "TNE"`,
+      "edit form to load the saved international code",
+    );
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="input-unit-international-code"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "KGM");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector('[data-testid="button-save-unit"]')?.click();
+    })()`);
+    await waitFor(
+      cdp,
+      `document.querySelector('[data-testid="unit-international-code-${createdUiUnit.rows[0].id}"]')
+        ?.innerText.includes("KGM")`,
+      "edited international code in the catalog",
+    );
+    const editedUiUnit = await pool.query(
+      "SELECT international_code FROM units_of_measure WHERE id = $1",
+      [createdUiUnit.rows[0].id],
+    );
+    assert.equal(editedUiUnit.rows[0].international_code, "KGM");
+
     await cdp.evaluate(`(() => {
       window.history.pushState({}, "", "/admin/integrations-1c");
       window.dispatchEvent(new PopStateEvent("popstate"));

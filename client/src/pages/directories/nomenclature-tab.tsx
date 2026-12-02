@@ -19,7 +19,7 @@ import { Package, Pencil, Plus, Search, Ruler, Trash2, Shapes } from "lucide-rea
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 type ProductType = "kerosene" | "pvkj" | "service";
-type UnitRow = { id: string; id1c?: string | null; shortName: string; fullName: string; conversionFactor: string | null; referenceUnitId: string | null };
+type UnitRow = { id: string; id1c?: string | null; shortName: string; fullName: string; internationalCode: string | null; conversionFactor: string | null; referenceUnitId: string | null };
 type ItemRow = {
   id: string;
   id1c?: string | null;
@@ -235,7 +235,7 @@ export function NomenclatureTab() {
           <section className="space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2"><Ruler className="h-4 w-4 text-muted-foreground" /><div><h3 className="font-semibold">Единицы измерения</h3><p className="text-xs text-muted-foreground">Коэффициент задаёт эквивалент единицы</p></div></div>
-              {canCreate && <Button size="sm" variant="outline" onClick={() => { setEditingUnit(null); setUnitDialogOpen(true); }}><Plus className="mr-1.5 h-4 w-4" />Единица</Button>}
+              {canCreate && <Button size="sm" variant="outline" data-testid="button-add-unit" onClick={() => { setEditingUnit(null); setUnitDialogOpen(true); }}><Plus className="mr-1.5 h-4 w-4" />Единица</Button>}
             </div>
             <div className="overflow-hidden rounded-lg border">
               {unitsLoading ? <div className="space-y-2 p-3">{[1, 2].map((i) => <Skeleton key={i} className="h-11 w-full" />)}</div> :
@@ -244,8 +244,8 @@ export function NomenclatureTab() {
                 units.map((unit) => {
                   const reference = units.find((candidate) => candidate.id === unit.referenceUnitId);
                   const factor = unit.conversionFactor ? Number(unit.conversionFactor) : null;
-                  return <div key={unit.id} className="grid grid-cols-[minmax(0,1fr)_36px] items-center gap-2 border-t px-3 py-2.5 first:border-t-0">
-                     <div className="min-w-0"><p className="flex min-w-0 items-center gap-1.5 text-sm font-medium"><span className="truncate">{unit.shortName} <span className="font-normal text-muted-foreground">· {unit.fullName}</span></span><Integration1CSourceBadge id1c={unit.id1c} /></p><p className="truncate text-xs text-muted-foreground">{factor && reference ? `1 ${unit.shortName} = ${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 }).format(factor)} ${reference.shortName}` : "Без пересчёта"}</p></div>
+                   return <div key={unit.id} data-testid={`unit-row-${unit.id}`} className="grid grid-cols-[minmax(0,1fr)_36px] items-center gap-2 border-t px-3 py-2.5 first:border-t-0">
+                      <div className="min-w-0"><p className="flex min-w-0 items-center gap-1.5 text-sm font-medium"><span className="truncate">{unit.shortName} <span className="font-normal text-muted-foreground">· {unit.fullName}</span></span><Integration1CSourceBadge id1c={unit.id1c} /></p><p className="truncate text-xs text-muted-foreground">{factor && reference ? `1 ${unit.shortName} = ${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 }).format(factor)} ${reference.shortName}` : "Без пересчёта"}</p>{unit.internationalCode && <p data-testid={`unit-international-code-${unit.id}`} className="truncate text-xs text-muted-foreground">Международное сокращение: {unit.internationalCode}</p>}</div>
                      {(!unit.id1c || isAdmin) ? <EntityActionsMenu triggerClassName="h-8 w-8" audit={{ entityType: "units_of_measure", entityId: unit.id, entityName: unit.shortName }} actions={[
                       { id: "edit", label: "Изменить", icon: Pencil, onClick: () => editUnit(unit), permission: { module: "directories", action: "edit" } },
                       { id: "delete", label: "Удалить", icon: Trash2, onClick: () => setDeleting({ id: unit.id, name: unit.shortName, kind: "unit" }), variant: "destructive", permission: { module: "directories", action: "delete" } },
