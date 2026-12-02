@@ -864,12 +864,14 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     cookie: null,
     body: { items: [{
       id_1c: ids.nomenclatureWithoutUnit,
+      product_type: null,
       nomenclature_type_id_1c: null,
       name: `Unitless item cleared ${suffix}`,
       unit_id_1c: null,
       status: "active",
     }] },
   });
+  assert.equal(clearUnitlessLinks.response.status, 200, "the API accepts an explicit null product_type");
   assert.equal(clearUnitlessLinks.data.results[0].outcome, "updated");
   const clearedUnitlessRow = await pool.query(
     "SELECT product_type, nomenclature_type_id, unit_id FROM nomenclature WHERE id_1c = $1::uuid",
@@ -878,6 +880,17 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(clearedUnitlessRow.rows[0].product_type, "service");
   assert.equal(clearedUnitlessRow.rows[0].nomenclature_type_id, null);
   assert.equal(clearedUnitlessRow.rows[0].unit_id, null);
+  const rejectedProductType = await fetchJson(`${apiRoot}/nomenclature/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.nomenclatureWithoutUnit,
+      product_type: "unknown",
+      name: `Rejected product type ${suffix}`,
+    }] },
+  });
+  assert.equal(rejectedProductType.response.status, 400, "invalid non-null product_type values remain rejected");
   const rejectedDefaultField = await fetchJson(`${apiRoot}/nomenclature/sync`, {
     method: "POST",
     token: firstKey,

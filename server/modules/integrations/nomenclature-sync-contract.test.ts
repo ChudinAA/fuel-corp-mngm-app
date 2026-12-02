@@ -11,11 +11,19 @@ test("nomenclature sync accepts omitted type, unit, and product type", () => {
   assert.deepEqual(nomenclatureSyncItemSchema.parse(base), base);
 });
 
-test("legacy product_type remains accepted temporarily but no longer required", () => {
+test("legacy product_type accepts a valid value but remains optional", () => {
   assert.equal(
     nomenclatureSyncItemSchema.parse({ ...base, product_type: "kerosene" }).product_type,
     "kerosene",
   );
+});
+
+test("legacy product_type accepts explicit null", () => {
+  assert.equal(nomenclatureSyncItemSchema.parse({ ...base, product_type: null }).product_type, null);
+});
+
+test("legacy product_type rejects invalid non-null values", () => {
+  assert.equal(nomenclatureSyncItemSchema.safeParse({ ...base, product_type: "unknown" }).success, false);
 });
 
 test("optional 1C links accept explicit nulls", () => {

@@ -59,7 +59,7 @@ export const nomenclatureSyncItemSchema = z.object({
   id_1c: externalId,
   // Transitional compatibility: older 1C clients may still send this
   // application-owned field. It is accepted but never written from sync.
-  product_type: z.enum(["kerosene", "pvkj", "service"]).optional(),
+  product_type: z.enum(["kerosene", "pvkj", "service"]).nullable().optional(),
   nomenclature_type_id_1c: externalId.nullable().optional(),
   name: z.string().trim().min(1).max(255),
   unit_id_1c: externalId.nullable().optional(),
