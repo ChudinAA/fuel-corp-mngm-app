@@ -59,7 +59,8 @@ async function login() {
         lastName: "Flow",
       }),
     });
-    assert.equal(await registration.text(), (await registration.clone?.()?.text?.()) || "");
+    const registrationText = await registration.text();
+    assert.equal(registration.status, 201, `registration failed: ${registrationText}`);
     response = await loginRequest();
   }
   assert.equal(response.status, 200);

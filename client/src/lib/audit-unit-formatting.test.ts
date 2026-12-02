@@ -4,7 +4,7 @@ import {
   formatPricePerTonne,
   formatTonnes,
 } from "@shared/units";
-import { formatValue } from "./audit-helpers";
+import { formatValue, getEntitySummary } from "./audit-helpers";
 
 test("audit shows legacy kilogram quantities as tonnes", () => {
   assert.equal(formatValue("1234.56789", "quantityKg"), formatTonnes(1.23456789));
@@ -100,4 +100,30 @@ test("audit converts old service summaries while preserving explicit tonne summa
     `Базис: сервис: ${formatPricePerTonne(10)} ₽/т, ПВКЖ: ${formatPricePerTonne(20)} ₽/т, агент: ${formatPricePerTonne(30)} ₽/т`,
   );
   assert.equal(formatValue("kg", "priceUnit"), "За тонну");
+});
+
+test("logistics route history summary shows the scenario, period, and density change", () => {
+  const summary = getEntitySummary(
+    {
+      operation: "CREATE",
+      newData: {
+        fromEntityName: "База А",
+        toEntityName: "Склад Б",
+        periodFrom: "2026-10-01",
+        periodTo: "2026-10-31",
+        scenarioId: "scenario-id",
+      },
+      entityMeta: {
+        "scenario-id": "Сценарий А",
+        __auditNote: "Плотность сценария: 0.800 → 0.900 т/м³",
+      },
+    } as any,
+    "logistics_plan_routes",
+  );
+
+  assert.match(summary ?? "", /База А/);
+  assert.match(summary ?? "", /Склад Б/);
+  assert.match(summary ?? "", /Сценарий А/);
+  assert.match(summary ?? "", /01\.10\.26–31\.10\.26/);
+  assert.match(summary ?? "", /0\.800 → 0\.900 т\/м³/);
 });
