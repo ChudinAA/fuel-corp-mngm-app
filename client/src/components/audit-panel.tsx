@@ -62,6 +62,10 @@ interface AuditPanelProps {
   entityType: string;
   entityId?: string;
   entityName?: string;
+  periodFrom?: string;
+  periodTo?: string;
+  scenarioId?: string | null;
+  allowRollback?: boolean;
 }
 
 // ─── Конфигурация типов действий ─────────────────────────────────────────────
@@ -578,6 +582,10 @@ export function AuditPanel({
   entityType,
   entityId,
   entityName,
+  periodFrom,
+  periodTo,
+  scenarioId,
+  allowRollback = true,
 }: AuditPanelProps) {
   const {
     auditHistory,
@@ -586,10 +594,11 @@ export function AuditPanel({
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useAudit({ entityType, entityId, enabled: open });
+  } = useAudit({ entityType, entityId, periodFrom, periodTo, scenarioId, enabled: open });
 
   const { rollback, isRollingBack } = useRollback();
   const { isAdmin } = useAuth();
+  const canRollback = isAdmin && allowRollback;
 
   const entries = useMemo(
     () => auditHistory?.pages.flatMap((p) => p.data) || [],
@@ -630,7 +639,7 @@ export function AuditPanel({
                 <span className="font-medium text-foreground">{entityName}</span>
               </>
             )}
-            {isAdmin && (
+            {canRollback && (
               <span className="ml-auto inline-flex items-center gap-1 text-amber-600 dark:text-amber-500 text-[11px]">
                 <ShieldAlert className="h-3 w-3" />
                 Откат доступен
@@ -670,7 +679,7 @@ export function AuditPanel({
                     dateKey={dateKey}
                     entries={dateEntries}
                     entityType={entityType}
-                    isAdmin={isAdmin}
+                    isAdmin={canRollback}
                     onRollback={handleRollback}
                   />
                 ))}

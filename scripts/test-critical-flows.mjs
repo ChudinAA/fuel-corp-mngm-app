@@ -163,6 +163,16 @@ async function main({ createDatabase, run }) {
       console.log("Planning scenario UI test passed.");
       return;
     }
+    if (process.argv.includes("--only-planning-logistics")) {
+      await run(
+        process.execPath,
+        ["--test", "tests/planning-logistics-flow.test.mjs"],
+        appEnv,
+      );
+      await stopApp();
+      console.log("Planning and logistics history test passed.");
+      return;
+    }
     if (process.argv.includes("--only-ui-core")) {
       await run(
         process.execPath,

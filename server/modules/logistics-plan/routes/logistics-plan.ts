@@ -20,6 +20,7 @@ import { z } from "zod";
 import { requireAuth, requirePermission as requirePermissionGuard, requireAnyPermission } from "../../../middleware/middleware";
 import { auditLog, auditView } from "../../audit/middleware/audit-middleware";
 import { ENTITY_TYPES, AUDIT_OPERATIONS } from "../../audit/entities/audit";
+import { AuditService } from "../../audit/services/audit-service";
 import { db } from "server/db";
 import { and, isNull, gte, lte, eq, sql, or } from "drizzle-orm";
 import { runAutoAssignment } from "../engine/auto-assign";
@@ -30,6 +31,33 @@ const requirePermission = (module: string, action: string) =>
   module === "planning" && action === "view"
     ? requirePermissionGuard("planning-logistics", "view")
     : requirePermissionGuard(module, action);
+
+async function logRouteAudit(
+  req: any,
+  routes: any[],
+  operation: typeof AUDIT_OPERATIONS.CREATE | typeof AUDIT_OPERATIONS.DELETE,
+  extraMeta?: Record<string, string>,
+) {
+  const context = req.auditContext ?? { userId: req.session?.userId };
+  const results = await Promise.allSettled(
+    routes.map((route) =>
+      AuditService.log({
+        entityType: ENTITY_TYPES.LOGISTICS_PLAN_ROUTE,
+        entityId: route.id,
+        operation,
+        oldData: operation === AUDIT_OPERATIONS.DELETE ? route : undefined,
+        newData: operation === AUDIT_OPERATIONS.CREATE ? route : undefined,
+        context,
+        extraMeta,
+      }),
+    ),
+  );
+  for (const result of results) {
+    if (result.status === "rejected") {
+      console.error("Failed to write logistics route audit entry:", result.reason);
+    }
+  }
+}
 
 export function registerLogisticsPlanRoutes(app: Express) {
 
@@ -610,6 +638,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
         const density = Number(existingSync?.averageDensity ?? 0.8);
 
         let sync: any;
+        let retiredRoutes: any[] = [];
         if (existingSync) {
           await db
             .update(logisticsMonthlySyncs)
@@ -641,6 +670,10 @@ export function registerLogisticsPlanRoutes(app: Express) {
           } else {
             deleteConds.push(isNull(logisticsPlanRoutes.scenarioId));
           }
+          retiredRoutes = await db
+            .select()
+            .from(logisticsPlanRoutes)
+            .where(and(...deleteConds));
           await db
             .update(logisticsPlanRoutes)
             .set({ deletedAt: sql`NOW()` })
@@ -670,14 +703,23 @@ export function registerLogisticsPlanRoutes(app: Express) {
         }
 
         // Run auto-assignment engine — generates logistics_plan_routes from plan_entries
-        const stats = await runAutoAssignment({
-          syncId: sync.id,
-          periodFrom,
-          periodTo,
-          scenarioId: scenarioId || null,
-          userId: req.session.userId as unknown as string,
-          averageDensity: density,
-        });
+        let stats: Awaited<ReturnType<typeof runAutoAssignment>>;
+        try {
+          stats = await runAutoAssignment({
+            syncId: sync.id,
+            periodFrom,
+            periodTo,
+            scenarioId: scenarioId || null,
+            userId: req.session.userId as unknown as string,
+            averageDensity: density,
+          });
+        } catch (error) {
+          await logRouteAudit(req, retiredRoutes, AUDIT_OPERATIONS.DELETE);
+          throw error;
+        }
+        await logRouteAudit(req, retiredRoutes, AUDIT_OPERATIONS.DELETE);
+        await logRouteAudit(req, stats.createdRoutes, AUDIT_OPERATIONS.CREATE);
+        const { createdRoutes: _createdRoutes, ...responseStats } = stats;
 
         // Create summary notification
         const isResync = !!existingSync;
@@ -693,7 +735,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
           periodTo,
         });
 
-        res.status(isResync ? 200 : 201).json({ ...sync, stats });
+        res.status(isResync ? 200 : 201).json({ ...sync, stats: responseStats });
       } catch (error) {
         console.error("Sync error:", error);
         res.status(500).json({ message: "Ошибка запуска синхронизации" });
@@ -726,6 +768,13 @@ export function registerLogisticsPlanRoutes(app: Express) {
         const periodFrom = sync.periodFrom.slice(0, 10);
         const periodTo = sync.periodTo.slice(0, 10);
         const retiredAt = new Date().toISOString();
+        const retiredRoutes = await db.select()
+          .from(logisticsPlanRoutes)
+          .where(and(
+            eq(logisticsPlanRoutes.syncId, sync.id),
+            eq(logisticsPlanRoutes.status, "auto"),
+            isNull(logisticsPlanRoutes.deletedAt),
+          ));
         await db.update(logisticsPlanRoutes)
           .set({ deletedAt: retiredAt })
           .where(and(
@@ -733,7 +782,6 @@ export function registerLogisticsPlanRoutes(app: Express) {
             eq(logisticsPlanRoutes.status, "auto"),
             isNull(logisticsPlanRoutes.deletedAt),
           ));
-
         let stats: any;
         try {
           stats = await runAutoAssignment({
@@ -788,6 +836,13 @@ export function registerLogisticsPlanRoutes(app: Express) {
           throw error;
         }
 
+        const densityAuditNote =
+          `Плотность сценария: ${Number(sync.averageDensity ?? 0.8).toFixed(3)} → ${density.toFixed(3)} т/м³`;
+        const densityAuditMeta = { __auditNote: densityAuditNote };
+        await logRouteAudit(req, retiredRoutes, AUDIT_OPERATIONS.DELETE, densityAuditMeta);
+        await logRouteAudit(req, stats.createdRoutes ?? [], AUDIT_OPERATIONS.CREATE, densityAuditMeta);
+        const { createdRoutes: _createdRoutes, ...responseStats } = stats;
+
         try {
           await storage.logisticsPlan.createNotification({
             syncId: sync.id,
@@ -799,7 +854,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
         } catch (error) {
           console.warn("Density confirmation notification failed:", error);
         }
-        return res.json({ ...updatedSync, stats });
+        return res.json({ ...updatedSync, stats: responseStats });
       } catch (error) {
         console.error("Density confirmation error:", error);
         res.status(500).json({ message: "Не удалось подтвердить плотность и пересчитать маршруты" });
@@ -827,20 +882,21 @@ export function registerLogisticsPlanRoutes(app: Express) {
         const routeScenarioCondition = scenarioId
           ? eq(logisticsPlanRoutes.scenarioId, scenarioId)
           : isNull(logisticsPlanRoutes.scenarioId);
-        await db.transaction(async (tx) => {
-          await tx.update(logisticsPlanRoutes)
+        const retiredRoutes = await db.transaction(async (tx) => {
+          const routes = await tx.update(logisticsPlanRoutes)
             .set({ deletedAt: sql`NOW()` })
             .where(and(
               isNull(logisticsPlanRoutes.deletedAt),
               or(
                 eq(logisticsPlanRoutes.syncId, sync.id),
                 and(
-                  eq(logisticsPlanRoutes.periodFrom, periodFrom),
-                  eq(logisticsPlanRoutes.periodTo, periodTo),
+                  sql`date_trunc('month', ${logisticsPlanRoutes.periodFrom}) = date_trunc('month', ${periodFrom}::timestamp)`,
+                  sql`date_trunc('month', ${logisticsPlanRoutes.periodTo}) = date_trunc('month', ${periodTo}::timestamp)`,
                   routeScenarioCondition,
                 ),
               ),
-            ));
+            ))
+            .returning();
           await tx.update(logisticsMonthlySyncs)
             .set({ status: "cancelled", updatedAt: sql`NOW()` })
             .where(eq(logisticsMonthlySyncs.id, sync.id));
@@ -851,7 +907,9 @@ export function registerLogisticsPlanRoutes(app: Express) {
             periodFrom,
             periodTo,
           });
+          return routes;
         });
+        await logRouteAudit(req, retiredRoutes, AUDIT_OPERATIONS.DELETE);
         res.json({ ok: true });
       } catch (error) {
         console.error("Sync cancellation error:", error);

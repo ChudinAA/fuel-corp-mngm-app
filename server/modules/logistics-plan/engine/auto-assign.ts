@@ -108,7 +108,12 @@ export async function runAutoAssignment(opts: {
   scenarioId?: string | null;
   userId?: string;
   averageDensity: number;
-}): Promise<{ created: number; deadheads: number; unassigned: number }> {
+}): Promise<{
+  created: number;
+  deadheads: number;
+  unassigned: number;
+  createdRoutes: (typeof logisticsPlanRoutes.$inferSelect)[];
+}> {
   const { syncId, periodFrom, periodTo, scenarioId, userId, averageDensity } = opts;
 
   // ── 1. Load all reference data in parallel ──────────────────────────────────
@@ -590,43 +595,46 @@ export async function runAutoAssignment(opts: {
 
   // ── 6. Write to DB ────────────────────────────────────────────────────────────
 
-  if (routesToInsert.length > 0) {
-    await db.insert(logisticsPlanRoutes).values(routesToInsert);
-  }
+  const createdRoutes = await db.transaction(async (tx) => {
+    const insertedRoutes = routesToInsert.length > 0
+      ? await tx.insert(logisticsPlanRoutes).values(routesToInsert).returning()
+      : [];
 
-  for (const n of notificationsToInsert) {
-    await db.insert(logisticsPlanNotifications).values({
-      syncId,
-      type: n.type as any,
-      message: n.message,
-      periodFrom,
-      periodTo,
-    });
-  }
-
-  // Update currentLocation on transport units that moved during assignment
-  for (const unit of allUnits) {
-    const newLoc = unitLocation.get(unit.id);
-    if (
-      newLoc &&
-      (newLoc.entityId !== unit.currentLocationEntityId ||
-        newLoc.entityType !== unit.currentLocationEntityType)
-    ) {
-      await db
-        .update(logisticsTransportUnits)
-        .set({
-          currentLocationEntityType: newLoc.entityType,
-          currentLocationEntityId: newLoc.entityId,
-          currentLocationName: newLoc.name,
-          updatedAt: sql`NOW()`,
-        })
-        .where(eq(logisticsTransportUnits.id, unit.id));
+    for (const n of notificationsToInsert) {
+      await tx.insert(logisticsPlanNotifications).values({
+        syncId,
+        type: n.type as any,
+        message: n.message,
+        periodFrom,
+        periodTo,
+      });
     }
-  }
+
+    // Keep generated routes, notifications and transport positions consistent.
+    for (const unit of allUnits) {
+      const newLoc = unitLocation.get(unit.id);
+      if (
+        newLoc &&
+        (newLoc.entityId !== unit.currentLocationEntityId ||
+          newLoc.entityType !== unit.currentLocationEntityType)
+      ) {
+        await tx
+          .update(logisticsTransportUnits)
+          .set({
+            currentLocationEntityType: newLoc.entityType,
+            currentLocationEntityId: newLoc.entityId,
+            currentLocationName: newLoc.name,
+            updatedAt: sql`NOW()`,
+          })
+          .where(eq(logisticsTransportUnits.id, unit.id));
+      }
+    }
+    return insertedRoutes;
+  });
 
   const created = routesToInsert.filter((r) => r.type === "route").length;
   const deadheads = routesToInsert.filter((r) => r.type === "deadhead").length;
-  return { created, deadheads, unassigned: unassignedCount };
+  return { created, deadheads, unassigned: unassignedCount, createdRoutes };
 }
 
 // ─── factory helper ───────────────────────────────────────────────────────────

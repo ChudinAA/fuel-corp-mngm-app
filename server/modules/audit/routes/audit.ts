@@ -12,6 +12,13 @@ import { eq } from "drizzle-orm";
 
 const router = Router();
 
+function requireEntityAuditPermission(req: any, res: any, next: any) {
+  if (req.params.entityType === ENTITY_TYPES.LOGISTICS_PLAN_ROUTE) {
+    return requirePermission("planning-logistics", "view")(req, res, next);
+  }
+  return next();
+}
+
 /**
  * Get audit history for a specific entity
  * GET /api/audit/:entityType/:entityId
@@ -19,6 +26,7 @@ const router = Router();
 router.get(
   "/audit/:entityType/:entityId",
   requireAuth,
+  requireEntityAuditPermission,
   async (req, res) => {
     try {
       const { entityType, entityId } = req.params;
@@ -52,21 +60,31 @@ router.get(
 router.get(
   "/audit/:entityType",
   requireAuth,
+  requireEntityAuditPermission,
   async (req, res) => {
     try {
       const { entityType } = req.params;
       const limit = parseInt(req.query.limit as string) || 100;
       const offset = parseInt(req.query.offset as string) || 0;
+      const periodFrom = typeof req.query.periodFrom === "string" ? req.query.periodFrom : undefined;
+      const periodTo = typeof req.query.periodTo === "string" ? req.query.periodTo : undefined;
+      const scenarioId = Object.prototype.hasOwnProperty.call(req.query, "scenarioId")
+        ? String(req.query.scenarioId || "") || null
+        : undefined;
 
       // Validate entity type
       if (!Object.values(ENTITY_TYPES).includes(entityType as any)) {
         return res.status(400).json({ message: "Invalid entity type" });
       }
+      if ((periodFrom && !periodTo) || (!periodFrom && periodTo)) {
+        return res.status(400).json({ message: "periodFrom и periodTo должны передаваться вместе" });
+      }
 
       const result = await AuditService.getRecentAuditEntries(
         entityType as any,
         limit,
-        offset
+        offset,
+        { periodFrom, periodTo, scenarioId },
       );
 
       res.json(result);

@@ -23,6 +23,9 @@ export interface AuditEntry {
 interface UseAuditOptions {
   entityType: string;
   entityId?: string;
+  periodFrom?: string;
+  periodTo?: string;
+  scenarioId?: string | null;
   limit?: number;
   enabled?: boolean;
 }
@@ -30,6 +33,9 @@ interface UseAuditOptions {
 export function useAudit({
   entityType,
   entityId,
+  periodFrom,
+  periodTo,
+  scenarioId,
   limit = 50,
   enabled = true,
 }: UseAuditOptions) {
@@ -42,11 +48,25 @@ export function useAudit({
     hasNextPage,
     isFetchingNextPage,
   } = useInfiniteQuery<{ data: AuditEntry[]; total: number }>({
-    queryKey: ["audit", entityType, entityId || "all", limit],
+    queryKey: [
+      "audit",
+      entityType,
+      entityId || "all",
+      limit,
+      periodFrom,
+      periodTo,
+      scenarioId === undefined ? "all-scenarios" : scenarioId ?? "main-scenario",
+    ],
     queryFn: async ({ pageParam = 0 }) => {
+      const params = new URLSearchParams({ limit: String(limit), offset: String(pageParam) });
+      if (!entityId) {
+        if (periodFrom) params.set("periodFrom", periodFrom);
+        if (periodTo) params.set("periodTo", periodTo);
+        if (scenarioId !== undefined) params.set("scenarioId", scenarioId ?? "");
+      }
       const endpoint = entityId
-        ? `/api/audit/${entityType}/${entityId}?limit=${limit}&offset=${pageParam}`
-        : `/api/audit/${entityType}?limit=${limit}&offset=${pageParam}`;
+        ? `/api/audit/${entityType}/${entityId}?${params}`
+        : `/api/audit/${entityType}?${params}`;
 
       const res = await apiRequest("GET", endpoint);
       if (!res.ok) {

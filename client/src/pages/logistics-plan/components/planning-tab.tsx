@@ -44,6 +44,7 @@ import {
   ChevronUp,
   Info,
   Layers,
+  History,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { RoutePlanDialog } from "./route-plan-dialog";
@@ -51,6 +52,7 @@ import { SyncStatusBanner } from "./sync-status-banner";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { formatTonnes } from "@shared/units";
+import { AuditPanel } from "@/components/audit-panel";
 
 interface PlanningTabProps {
   periodFrom: string;
@@ -1462,6 +1464,7 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("week");
   const [selectedDay, setSelectedDay] = useState<Date | null>(null);
   const [routePlanOpen, setRoutePlanOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [densityValue, setDensityValue] = useState("0.8");
 
   const { data: calendarData, isLoading: calendarLoading } = useQuery<any>({
@@ -1608,6 +1611,18 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
         {/* Sync status + alternative scenario banner */}
         <SyncStatusBanner syncData={syncData} periodFrom={periodFrom} periodTo={periodTo} />
 
+        <div className="flex justify-end">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setHistoryOpen(true)}
+            data-testid="button-logistics-plan-history"
+          >
+            <History className="h-4 w-4 mr-1.5" />
+            История изменений
+          </Button>
+        </div>
+
         {!hasSyncedPlan ? (
           <div className="flex flex-col items-center justify-center py-16 text-center gap-3 rounded-md border bg-muted/20">
             <CalendarDays className="h-12 w-12 text-muted-foreground opacity-40" />
@@ -1706,6 +1721,15 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
             unassignedDemands={unassignedDemands}
           />
         )}
+        <AuditPanel
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          entityType="logistics_plan_routes"
+          entityName="Маршруты плана логистики"
+          periodFrom={periodFrom}
+          periodTo={periodTo}
+          allowRollback={false}
+        />
       </div>
     </TooltipProvider>
   );

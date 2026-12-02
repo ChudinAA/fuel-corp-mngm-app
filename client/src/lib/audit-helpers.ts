@@ -102,6 +102,14 @@ const ENTITY_SPECIFIC_SHOW: Record<string, Set<string>> = {
   exchange_deals: new Set(["buyerSupplierId"]),
   // Перемещения ОП: оборудование (FK из equipment таблицы)
   equipment_movement: new Set(["fromEquipmentId", "toEquipmentId", "nomenclatureId"]),
+  logistics_plan_routes: new Set([
+    "scenarioId",
+    "transportUnitId",
+    "deliveryCostId",
+    "isUnplanned",
+    "isOptimal",
+    "unavailabilityReason",
+  ]),
 };
 
 // Поля принудительно скрыты для конкретных сущностей (переопределяют обычную видимость)
@@ -848,12 +856,27 @@ export function getEntitySummary(
       return p(shortDate(data.date), tp, vol ? `${formatTonnes(vol)} т` : null);
     }
 
-    case "logistics_plan_routes":
+    case "logistics_plan_routes": {
+      const scenarioName = resolveName(data.scenarioId);
+      const scenario = scenarioName
+        ? `Сценарий: ${scenarioName}`
+        : data.scenarioId === null
+          ? "Основной сценарий"
+          : null;
+      const periodStart = data.periodFrom || data.dateStart;
+      const periodEnd = data.periodTo;
+      const period = periodStart && periodEnd
+        ? `${shortDate(periodStart)}–${shortDate(periodEnd)}`
+        : shortDate(periodStart);
+      const auditNote = entry.entityMeta?.__auditNote;
       return p(
         data.fromEntityName ? String(data.fromEntityName) : null,
         data.toEntityName ? `→ ${String(data.toEntityName)}` : null,
-        shortDate(data.dateStart)
+        period,
+        scenario,
+        auditNote ? String(auditNote) : null,
       );
+    }
 
     case "logistics_transport_units":
       return shortDate(data.createdAt) || null;

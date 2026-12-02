@@ -1,6 +1,6 @@
 import { db } from "../../../db";
 import { auditLog, InsertAuditLog, AuditOperation, EntityType, AUDIT_OPERATIONS } from "../entities/audit";
-import { eq, and, desc, sql } from "drizzle-orm";
+import { eq, and, desc, or, sql } from "drizzle-orm";
 import { getChangedFields } from "../utils/audit-utils";
 import { storage } from "../../../storage/index";
 import {
@@ -10,6 +10,7 @@ import {
   nomenclatureTypes,
   unitsOfMeasure,
 } from "@shared/schema";
+import { planningScenarios } from "../../planning/entities/planning";
 import { formatPricePerTonne } from "@shared/units";
 
 // Audit payloads may preserve old rates for historical comparison only.
@@ -150,6 +151,36 @@ export class AuditService {
       },
       trailerId: async (id) => {
         try { const e = await storage.logistics.getLogisticsTrailer(id); return e?.regNumber || null; } catch { return null; }
+      },
+      scenarioId: async (id) => {
+        try {
+          const [scenario] = await db
+            .select({ name: planningScenarios.name })
+            .from(planningScenarios)
+            .where(eq(planningScenarios.id, id))
+            .limit(1);
+          return scenario?.name || null;
+        } catch { return null; }
+      },
+      transportUnitId: async (id) => {
+        try {
+          const unit = await storage.logisticsPlan.getTransportUnit(id);
+          if (!unit) return null;
+          const [vehicle, driver, carrier] = await Promise.all([
+            unit.vehicleId ? storage.logistics.getLogisticsVehicle(unit.vehicleId) : null,
+            unit.driverId ? storage.logistics.getLogisticsDriver(unit.driverId) : null,
+            unit.carrierId ? storage.logistics.getLogisticsCarrier(unit.carrierId) : null,
+          ]);
+          return [vehicle?.regNumber, driver?.fullName, carrier?.name]
+            .filter(Boolean)
+            .join(" · ") || null;
+        } catch { return null; }
+      },
+      deliveryCostId: async (id) => {
+        try {
+          const cost = await storage.delivery.getDeliveryCost(id);
+          return cost ? `${cost.fromLocation} → ${cost.toLocation}` : null;
+        } catch { return null; }
       },
       // Перемещения ОП: оборудование
       fromEquipmentId: async (id) => {
@@ -494,8 +525,34 @@ export class AuditService {
   /**
    * Get recent audit entries for an entity type
    */
-  static async getRecentAuditEntries(entityType: EntityType, limit = 100, offset = 0) {
-    const where = eq(auditLog.entityType, entityType);
+  static async getRecentAuditEntries(
+    entityType: EntityType,
+    limit = 100,
+    offset = 0,
+    scope?: { periodFrom?: string; periodTo?: string; scenarioId?: string | null },
+  ) {
+    const conditions: any[] = [eq(auditLog.entityType, entityType)];
+    if (entityType === "logistics_plan_routes") {
+      const matchesPeriod = (data: any) =>
+        sql`(
+          ${data} IS NOT NULL
+          AND COALESCE(NULLIF(${data}->>'periodFrom', ''), NULLIF(${data}->>'dateStart', '')) IS NOT NULL
+          AND (${data}->>'periodFrom') IS DISTINCT FROM ''
+          AND COALESCE(NULLIF(${data}->>'periodFrom', ''), NULLIF(${data}->>'dateStart', ''))::timestamp >= ${scope?.periodFrom}::timestamp
+          AND COALESCE(NULLIF(${data}->>'periodFrom', ''), NULLIF(${data}->>'dateStart', ''))::timestamp < (${scope?.periodTo}::date + INTERVAL '1 day')
+        )`;
+      if (scope?.periodFrom && scope.periodTo) {
+        conditions.push(or(matchesPeriod(auditLog.oldData), matchesPeriod(auditLog.newData))!);
+      }
+      if (scope?.scenarioId !== undefined) {
+        const matchesScenario = (data: any) =>
+          scope.scenarioId === null
+            ? sql`(${data} IS NOT NULL AND (${data}->>'scenarioId') IS NULL)`
+            : sql`(${data} IS NOT NULL AND ${data}->>'scenarioId' = ${scope.scenarioId})`;
+        conditions.push(or(matchesScenario(auditLog.oldData), matchesScenario(auditLog.newData))!);
+      }
+    }
+    const where = and(...conditions);
 
     const [data, totalResult] = await Promise.all([
       db.query.auditLog.findMany({

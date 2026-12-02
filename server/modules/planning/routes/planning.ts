@@ -6,6 +6,7 @@ import { db } from "server/db";
 import { requireAuth, requirePermission as requirePermissionGuard, requireAnyPermission } from "../../../middleware/middleware";
 import { auditLog } from "../../audit/middleware/audit-middleware";
 import { ENTITY_TYPES, AUDIT_OPERATIONS } from "../../audit/entities/audit";
+import { AuditService } from "../../audit/services/audit-service";
 import {
   insertPlanEntrySchema,
   insertFreeVolumeAllocationSchema,
@@ -30,7 +31,35 @@ const requirePermission = (module: string, action: string) =>
     : requirePermissionGuard(module, action);
 
 // Auto-sync helper: if an active sync exists for the same month+scenario, refresh it
-async function autoResyncIfNeeded(entryDate: string, scenarioId?: string | null) {
+async function logAutoRouteChanges(
+  routes: any[],
+  operation: typeof AUDIT_OPERATIONS.CREATE | typeof AUDIT_OPERATIONS.DELETE,
+  context: any,
+) {
+  const results = await Promise.allSettled(
+    routes.map((route) =>
+      AuditService.log({
+        entityType: ENTITY_TYPES.LOGISTICS_PLAN_ROUTE,
+        entityId: route.id,
+        operation,
+        oldData: operation === AUDIT_OPERATIONS.DELETE ? route : undefined,
+        newData: operation === AUDIT_OPERATIONS.CREATE ? route : undefined,
+        context: context ?? {},
+      }),
+    ),
+  );
+  for (const result of results) {
+    if (result.status === "rejected") {
+      console.error("Failed to write auto-resync route audit entry:", result.reason);
+    }
+  }
+}
+
+async function autoResyncIfNeeded(
+  entryDate: string,
+  scenarioId?: string | null,
+  context?: any,
+) {
   try {
     const d = new Date(entryDate);
     const periodFrom = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
@@ -59,6 +88,13 @@ async function autoResyncIfNeeded(entryDate: string, scenarioId?: string | null)
     });
 
     // Re-run auto-assignment engine so calendar routes stay current
+    const retiredRoutes = await db.select()
+      .from(logisticsPlanRoutes)
+      .where(and(
+        eq(logisticsPlanRoutes.syncId, existingSync.id),
+        eq(logisticsPlanRoutes.status, "auto"),
+        isNull(logisticsPlanRoutes.deletedAt),
+      ));
     await db.update(logisticsPlanRoutes)
       .set({ deletedAt: new Date().toISOString() })
       .where(and(
@@ -67,13 +103,22 @@ async function autoResyncIfNeeded(entryDate: string, scenarioId?: string | null)
         isNull(logisticsPlanRoutes.deletedAt),
       ));
     const { runAutoAssignment } = await import("../../logistics-plan/engine/auto-assign");
-    const stats = await runAutoAssignment({
-      syncId: existingSync.id,
-      periodFrom,
-      periodTo,
-      scenarioId: scenarioId || null,
-      averageDensity: Number(existingSync.averageDensity ?? 0.8),
-    });
+    let stats: Awaited<ReturnType<typeof runAutoAssignment>>;
+    try {
+      stats = await runAutoAssignment({
+        syncId: existingSync.id,
+        periodFrom,
+        periodTo,
+        scenarioId: scenarioId || null,
+        userId: context?.userId,
+        averageDensity: Number(existingSync.averageDensity ?? 0.8),
+      });
+    } catch (error) {
+      await logAutoRouteChanges(retiredRoutes, AUDIT_OPERATIONS.DELETE, context);
+      throw error;
+    }
+    await logAutoRouteChanges(retiredRoutes, AUDIT_OPERATIONS.DELETE, context);
+    await logAutoRouteChanges(stats.createdRoutes, AUDIT_OPERATIONS.CREATE, context);
 
     await storage.logisticsPlan.createNotification({
       syncId: existingSync.id,
@@ -137,7 +182,11 @@ export function registerPlanningRoutes(app: Express) {
         const created = await storage.planning.createPlanEntry(data);
         res.status(201).json(created);
         // Auto-resync if this period is already active in logistics
-        autoResyncIfNeeded(created.date, created.scenarioId || undefined).catch(() => {});
+        autoResyncIfNeeded(
+          created.date,
+          created.scenarioId || undefined,
+          (req as any).auditContext,
+        ).catch(() => {});
       } catch (error: any) {
         if (error instanceof z.ZodError) {
           return res.status(400).json({ message: error.errors[0].message });
@@ -201,9 +250,9 @@ export function registerPlanningRoutes(app: Express) {
         const toMonth = (d: string) => d.slice(0, 7); // "yyyy-mm"
         const oldScope = `${toMonth(oldDate ?? newDate)}|${oldScenario ?? ""}`;
         const newScope = `${toMonth(newDate)}|${newScenario ?? ""}`;
-        autoResyncIfNeeded(newDate, newScenario).catch(() => {});
+        autoResyncIfNeeded(newDate, newScenario, (req as any).auditContext).catch(() => {});
         if (oldDate && oldScope !== newScope) {
-          autoResyncIfNeeded(oldDate, oldScenario).catch(() => {});
+          autoResyncIfNeeded(oldDate, oldScenario, (req as any).auditContext).catch(() => {});
         }
       } catch (error: any) {
         console.error("Error updating plan entry:", error);
@@ -243,7 +292,11 @@ export function registerPlanningRoutes(app: Express) {
         res.json({ message: "Запись удалена" });
         // Auto-resync if this period is already active in logistics
         if (entryBeforeDelete) {
-          autoResyncIfNeeded(entryBeforeDelete.date, entryBeforeDelete.scenarioId || undefined).catch(() => {});
+          autoResyncIfNeeded(
+            entryBeforeDelete.date,
+            entryBeforeDelete.scenarioId || undefined,
+            (req as any).auditContext,
+          ).catch(() => {});
         }
       } catch (error: any) {
         console.error("Error deleting plan entry:", error);

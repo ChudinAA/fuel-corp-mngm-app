@@ -620,6 +620,10 @@ export const FIELD_LABELS: Record<string, Record<string, string>> = {
 
   // ── МАРШРУТЫ ─────────────────────────────────────────────────────────────────
   logistics_plan_routes: {
+    scenarioId: "Сценарий",
+    transportUnitId: "Транспортная единица",
+    deliveryCostId: "Тариф доставки",
+    cargoVolumeTonnes: "Объём груза (т)",
     fromEntityName: "Откуда",
     toEntityName: "Куда",
     dateStart: "Дата начала",
@@ -631,6 +635,10 @@ export const FIELD_LABELS: Record<string, Record<string, string>> = {
     type: "Тип",
     notes: "Примечания",
     isDeadline: "Дедлайн",
+    isUnplanned: "Внеплановый маршрут",
+    isOptimal: "Оптимальный маршрут",
+    isLate: "С опозданием",
+    unavailabilityReason: "Причина недоступности",
   },
 
   // ── РЕСУРС ПЛАНИРОВАНИЯ ──────────────────────────────────────────────────────
