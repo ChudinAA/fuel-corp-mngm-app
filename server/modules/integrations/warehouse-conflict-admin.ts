@@ -69,7 +69,7 @@ export function registerWarehouseConflictAdminRoutes(app: Express) {
           operation: AUDIT_OPERATIONS.UPDATE,
           oldData: { supplier1cConflictId: warehouse.supplier1cConflictId },
           newData: { supplier1cConflictId: null },
-          context: {
+          context: (req as any).auditContext || {
             userId: String(req.session.userId),
             ipAddress: req.ip,
             userAgent: String(req.headers["user-agent"] ?? ""),

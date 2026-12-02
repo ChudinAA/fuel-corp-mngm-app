@@ -51,6 +51,7 @@ import { cn } from "@/lib/utils";
 import { ENTITY_TYPE_LABELS } from "@/lib/field-labels";
 import {
   computeChanges,
+  getAuditActorLabel,
   getEntitySummary,
   changeSummary,
   formatValue,
@@ -128,11 +129,6 @@ function rollbackLabel(userName: string): string {
   if (userName.includes("откат изменения")) return "Откат изменения";
   if (userName.includes("откат удаления")) return "Откат удаления";
   return "Откат";
-}
-
-function cleanUserName(userName: string | null | undefined): string {
-  if (!userName) return "Неизвестно";
-  return userName.replace(/\s*\(откат.*?\)\s*/g, "").trim();
 }
 
 // ─── Детальный просмотр изменений ────────────────────────────────────────────
@@ -349,7 +345,7 @@ function AuditEntryRow({
     !isEntityDeleted;
 
   const timeStr = format(new Date(entry.createdAt), "HH:mm");
-  const userName = cleanUserName(entry.userName);
+  const userName = getAuditActorLabel(entry);
 
   // Идентификатор записи (дата/тип/кол-во/название)
   const entityId = useMemo(

@@ -229,6 +229,7 @@ export const FIELD_LABELS: Record<string, Record<string, string>> = {
     name: "Название",
     id1c: "ID 1С",
     id_1c: "ID 1С",
+    supplier1cConflictId: "ID поставщика 1С без привязки",
     warehouseType: "Тип склада 1С",
     responsiblePersonName: "ФИО материально-ответственного лица",
     responsiblePersonPosition: "Должность материально-ответственного лица",

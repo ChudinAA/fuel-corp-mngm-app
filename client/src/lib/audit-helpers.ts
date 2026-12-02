@@ -34,6 +34,21 @@ const UUID_RE =
 export const isUUID = (v: unknown): boolean =>
   typeof v === "string" && UUID_RE.test(v);
 
+export function getAuditActorLabel(
+  entry: Pick<AuditEntry, "userName" | "user">,
+): string {
+  const joinedName = [
+    entry.user?.firstName,
+    entry.user?.lastName,
+  ].filter((part): part is string => typeof part === "string" && !!part.trim())
+    .join(" ")
+    .trim();
+  const fallbackName = joinedName || entry.user?.email?.trim() || "";
+  const userName = entry.userName?.trim() || fallbackName;
+  if (!userName) return "Неизвестно";
+  return userName.replace(/\s*\(откат.*?\)\s*/g, "").trim() || "Неизвестно";
+}
+
 // ─── Технические поля — всегда скрываем ──────────────────────────────────────
 const ALWAYS_SKIP = new Set([
   // PK и аудит-метаданные
@@ -88,6 +103,7 @@ const ENTITY_SPECIFIC_SHOW: Record<string, Set<string>> = {
     "baseIds",
     "services",
     "supplierId",
+    "supplier1cConflictId",
     "id1c",
     "equipmentType",
     "isPinned",
@@ -301,6 +317,11 @@ export function formatValue(
   entityMeta?: Record<string, string> | null,
   unitContext?: Record<string, unknown> | null,
 ): string {
+  if (fieldName === "supplier1cConflictId") {
+    if (value === null || value === undefined || value === "") return "Не задано";
+    if (value === "00000000-0000-0000-0000-000000000000") return "Нулевой ID 1С";
+    return String(value);
+  }
   if (value === null || value === undefined || value === "") return "—";
 
   // ID 1С — внешний идентификатор, а не ссылка на сущность приложения.
@@ -519,6 +540,7 @@ export function computeChanges(
   const rawIsFK = (f: string, v: unknown) =>
     f !== "id1c" &&
     f !== "id_1c" &&
+    f !== "supplier1cConflictId" &&
     (isUUID(v) || isUUID(entry.oldData?.[f]));
 
   const make = (

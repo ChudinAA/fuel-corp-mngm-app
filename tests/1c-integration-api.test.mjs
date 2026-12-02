@@ -1544,7 +1544,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(clearedWarehouseConflict.rows[0].supplier_id, supplierWarehouseRow.rows[0].supplier_id, "clearing a conflict preserves the valid supplier link");
   assert.equal(clearedWarehouseConflict.rows[0].supplier_1c_conflict_id, null);
   const warehouseConflictAudit = await pool.query(
-    `SELECT old_data, new_data FROM audit_log
+    `SELECT old_data, new_data, user_id, user_name FROM audit_log
      WHERE entity_type = 'warehouses' AND entity_id = $1
        AND old_data->>'supplier1cConflictId' = $2
        AND new_data->>'supplier1cConflictId' IS NULL
@@ -1552,6 +1552,8 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     [supplierWarehouseRow.rows[0].id, mismatchedCounterpartyId],
   );
   assert.equal(warehouseConflictAudit.rows.length, 1, "clearing a 1C conflict is recorded in the audit log");
+  assert.ok(warehouseConflictAudit.rows[0].user_id, "clearing a 1C conflict records its actor");
+  assert.ok(warehouseConflictAudit.rows[0].user_name, "clearing a 1C conflict records the actor's name");
 
   const zeroCounterpartyId = "00000000-0000-0000-0000-000000000000";
   await pool.query(

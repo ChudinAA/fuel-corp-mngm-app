@@ -6,9 +6,15 @@ export interface AuditEntry {
   entityType: string;
   entityId: string;
   operation: "CREATE" | "UPDATE" | "DELETE" | "RESTORE";
-  userId: string;
-  userName: string;
-  userEmail: string;
+  userId: string | null;
+  userName: string | null;
+  userEmail: string | null;
+  user?: {
+    id: string;
+    firstName: string | null;
+    lastName: string | null;
+    email: string | null;
+  } | null;
   changedFields: string[] | null;
   oldData: Record<string, any> | null;
   newData: Record<string, any> | null;

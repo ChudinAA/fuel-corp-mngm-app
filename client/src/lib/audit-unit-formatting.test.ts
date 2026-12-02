@@ -7,6 +7,7 @@ import {
 import {
   computeChanges,
   formatValue,
+  getAuditActorLabel,
   getEntitySummary,
   isFieldVisible,
 } from "./audit-helpers";
@@ -179,6 +180,39 @@ test("warehouse audit shows exact 1C IDs and hides calculated stock fields", () 
   assert.equal(isFieldVisible("warehouses", "isPinned"), true);
   assert.equal(isFieldVisible("warehouses", "currentBalanceTonnes"), false);
   assert.equal(isFieldVisible("warehouses", "averageCostPerTonne"), false);
+});
+
+test("warehouse conflict cleanup is visible and names the 1C reference", () => {
+  const changes = computeChanges(
+    {
+      operation: "UPDATE",
+      oldData: { supplier1cConflictId: "00000000-0000-0000-0000-000000000000" },
+      newData: { supplier1cConflictId: null },
+      changedFields: ["supplier1cConflictId"],
+    } as any,
+    "warehouses",
+  );
+
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].label, "ID поставщика 1С без привязки");
+  assert.equal(changes[0].isFK, false);
+  assert.equal(formatValue(changes[0].oldVal, changes[0].field), "Нулевой ID 1С");
+  assert.equal(formatValue(changes[0].newVal, changes[0].field), "Не задано");
+  assert.equal(isFieldVisible("warehouses", "supplier1cConflictId"), true);
+});
+
+test("audit actor label uses the related user when older rows lack a saved name", () => {
+  assert.equal(
+    getAuditActorLabel({
+      userName: null,
+      user: { id: "user-1", firstName: "Иван", lastName: "Петров", email: "ivan@example.test" },
+    } as any),
+    "Иван Петров",
+  );
+  assert.equal(
+    getAuditActorLabel({ userName: null, user: null } as any),
+    "Неизвестно",
+  );
 });
 
 test("warehouse storage-cost audit preserves six decimal places", () => {
