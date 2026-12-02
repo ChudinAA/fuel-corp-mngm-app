@@ -45,6 +45,7 @@ const ids = {
   warehouseCounterparty: randomUUID(),
   mobileTank: randomUUID(),
   manualWarehouse: randomUUID(),
+  zeroCounterpartyWarehouse: randomUUID(),
   manualEquipment: randomUUID(),
   manualSupplier: randomUUID(),
   manualSupplierGroupId: randomUUID(),
@@ -310,7 +311,14 @@ after(async () => {
       ids.supplierWarehouse,
       ids.stationaryWarehouse,
       ids.manualWarehouse,
+      ids.zeroCounterpartyWarehouse,
     ];
+    await pool.query(
+      `DELETE FROM audit_log
+       WHERE entity_type = 'warehouses'
+         AND entity_id IN (SELECT id FROM warehouses WHERE id_1c = ANY($1::uuid[]))`,
+      [testWarehouseIds],
+    );
     await pool.query(
       `UPDATE suppliers SET warehouse_id = NULL, is_warehouse = false
        WHERE warehouse_id IN (SELECT id FROM warehouses WHERE id_1c = ANY($1::uuid[]))`,
@@ -1326,6 +1334,88 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     mismatchedCounterpartyId,
     "the mismatch is exposed to the warehouse UI without replacing the linked supplier",
   );
+  const unauthenticatedWarehouseConflicts = await fetchJson(
+    "/api/admin/integrations/1c/warehouse-conflicts",
+    { cookie: null },
+  );
+  assert.equal(unauthenticatedWarehouseConflicts.response.status, 401, "warehouse conflict management requires an administrator session");
+  const listedWarehouseConflicts = await fetchJson("/api/admin/integrations/1c/warehouse-conflicts");
+  assert.equal(listedWarehouseConflicts.response.status, 200);
+  assert.ok(listedWarehouseConflicts.data.conflicts.some((conflict) =>
+    conflict.id === supplierWarehouseRow.rows[0].id &&
+    conflict.supplier1cConflictId === mismatchedCounterpartyId,
+  ), "admin conflict list includes the linked warehouse and its unresolved 1C ID");
+  const unauthenticatedConflictClear = await fetchJson(
+    `/api/admin/integrations/1c/warehouse-conflicts/${supplierWarehouseRow.rows[0].id}`,
+    { method: "DELETE", cookie: null },
+  );
+  assert.equal(unauthenticatedConflictClear.response.status, 401, "clearing a warehouse conflict requires an administrator session");
+  const clearWarehouseConflict = await fetchJson(
+    `/api/admin/integrations/1c/warehouse-conflicts/${supplierWarehouseRow.rows[0].id}`,
+    { method: "DELETE" },
+  );
+  assert.equal(clearWarehouseConflict.response.status, 200);
+  const clearedWarehouseConflict = await pool.query(
+    "SELECT supplier_id, supplier_1c_conflict_id FROM warehouses WHERE id = $1",
+    [supplierWarehouseRow.rows[0].id],
+  );
+  assert.equal(clearedWarehouseConflict.rows[0].supplier_id, supplierWarehouseRow.rows[0].supplier_id, "clearing a conflict preserves the valid supplier link");
+  assert.equal(clearedWarehouseConflict.rows[0].supplier_1c_conflict_id, null);
+  const warehouseConflictAudit = await pool.query(
+    `SELECT old_data, new_data FROM audit_log
+     WHERE entity_type = 'warehouses' AND entity_id = $1
+       AND old_data->>'supplier1cConflictId' = $2
+       AND new_data->>'supplier1cConflictId' IS NULL
+     ORDER BY created_at DESC LIMIT 1`,
+    [supplierWarehouseRow.rows[0].id, mismatchedCounterpartyId],
+  );
+  assert.equal(warehouseConflictAudit.rows.length, 1, "clearing a 1C conflict is recorded in the audit log");
+
+  const zeroCounterpartyId = "00000000-0000-0000-0000-000000000000";
+  await pool.query(
+    "UPDATE warehouses SET supplier_1c_conflict_id = $1 WHERE id = $2",
+    [zeroCounterpartyId, supplierWarehouseRow.rows[0].id],
+  );
+  const zeroCounterpartySync = await fetchJson(`${apiRoot}/warehouses/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.supplierWarehouse,
+      warehouse_type: "supplier_warehouse",
+      name: `1C supplier warehouse updated ${suffix}`,
+      counterparty_id_1c: zeroCounterpartyId,
+      status: "active",
+    }] },
+  });
+  assert.equal(zeroCounterpartySync.data.results[0].outcome, "updated");
+  const zeroCounterpartyExistingState = await pool.query(
+    "SELECT supplier_id, supplier_1c_conflict_id FROM warehouses WHERE id = $1",
+    [supplierWarehouseRow.rows[0].id],
+  );
+  assert.equal(zeroCounterpartyExistingState.rows[0].supplier_id, supplierWarehouseRow.rows[0].supplier_id, "nil UUID does not replace a valid local supplier");
+  assert.equal(zeroCounterpartyExistingState.rows[0].supplier_1c_conflict_id, null, "resync removes a previously stored nil-UUID conflict");
+
+  const zeroCounterpartyCreate = await fetchJson(`${apiRoot}/warehouses/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.zeroCounterpartyWarehouse,
+      warehouse_type: "supplier_warehouse",
+      name: `1C warehouse with empty counterparty ${suffix}`,
+      counterparty_id_1c: zeroCounterpartyId,
+      status: "active",
+    }] },
+  });
+  assert.equal(zeroCounterpartyCreate.data.results[0].outcome, "created");
+  const zeroCounterpartyCreatedWarehouse = await pool.query(
+    "SELECT supplier_id, supplier_1c_conflict_id FROM warehouses WHERE id_1c = $1::uuid",
+    [ids.zeroCounterpartyWarehouse],
+  );
+  assert.equal(zeroCounterpartyCreatedWarehouse.rows[0].supplier_id, null, "nil UUID does not create an untrusted supplier");
+  assert.equal(zeroCounterpartyCreatedWarehouse.rows[0].supplier_1c_conflict_id, null, "nil UUID is not stored as a conflict");
+
   await pool.query(
     "INSERT INTO warehouse_bases (warehouse_id, base_id) VALUES ($1, $2)",
     [supplierWarehouseRow.rows[0].id, localBaseId],

@@ -20,6 +20,7 @@ const numberMissingContractId1c = randomUUID();
 const dateMissingContractId1c = randomUUID();
 const orphanCounterpartyId1c = randomUUID();
 const warehouseId1c = randomUUID();
+const warehouseConflictId1c = randomUUID();
 const equipmentId1c = randomUUID();
 const nomenclatureId1c = randomUUID();
 const linkHistoryId1c = randomUUID();
@@ -45,7 +46,14 @@ after(async () => {
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [numberMissingContractId1c]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [dateMissingContractId1c]);
     await pool.query("DELETE FROM counterparty_contracts WHERE contract_number = $1", [`UI-LOCAL-${suffix}`]);
-  await pool.query("DELETE FROM warehouses WHERE id_1c = $1::uuid", [warehouseId1c]);
+    await pool.query(
+      `DELETE FROM audit_log
+       WHERE entity_type = 'warehouses'
+         AND entity_id IN (SELECT id FROM warehouses WHERE id_1c = $1::uuid)`,
+      [warehouseConflictId1c],
+    );
+    await pool.query("DELETE FROM warehouses WHERE id_1c = $1::uuid", [warehouseId1c]);
+    await pool.query("DELETE FROM warehouses WHERE id_1c = $1::uuid", [warehouseConflictId1c]);
   await pool.query("DELETE FROM equipments WHERE id_1c = $1::uuid", [equipmentId1c]);
     await pool.query("DELETE FROM nomenclature WHERE id_1c = $1::uuid", [nomenclatureId1c]);
     await pool.query("DELETE FROM integration_change_logs WHERE id_1c = $1", [id1c]);
@@ -314,6 +322,13 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     "INSERT INTO suppliers (id, name, inn, is_active) VALUES ($1, $2, $3, true)",
     [linkHistoryEntityId, `History supplier ${suffix}`, linkHistoryInn],
   );
+    await pool.query(
+      `INSERT INTO warehouses
+         (id_1c, name, warehouse_type, supplier_1c_conflict_id,
+          current_balance_tonnes, pvkj_balance_tonnes, equipment_type, is_active)
+       VALUES ($1, $2, 'supplier_warehouse', $3, '0', '0', 'common', true)`,
+      [warehouseConflictId1c, `UI conflict warehouse ${suffix}`, randomUUID()],
+    );
   const unitlessNomenclature = await pool.query(
     `INSERT INTO nomenclature (id_1c, name, product_type, unit_id)
      VALUES ($1, $2, NULL, NULL) RETURNING id`,
@@ -327,7 +342,8 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     if (method !== "Network.responseReceived" || !params.response?.url) return;
     const url = new URL(params.response.url);
     if ((url.pathname.startsWith("/api/admin/integrations/1c/conflicts") ||
-      url.pathname.startsWith("/api/admin/integrations/1c/counterparty-links")) && params.response.status >= 400) {
+      url.pathname.startsWith("/api/admin/integrations/1c/counterparty-links") ||
+      url.pathname.startsWith("/api/admin/integrations/1c/warehouse-conflicts")) && params.response.status >= 400) {
       failures.push(`${params.response.status} ${url.pathname}`);
     }
   });
@@ -395,9 +411,40 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     })()`);
     await waitFor(
       cdp,
-      `document.body.innerText.includes("Неоднозначные ИНН") &&
-        ${JSON.stringify(types.map((entry) => entry.incomingName))}.every((name) => document.body.innerText.includes(name))`,
-      "all three conflict records",
+      `Boolean(document.querySelector('[data-testid="button-open-warehouse-conflicts-dialog"]')) &&
+       Boolean(document.querySelector('[data-testid="button-open-ambiguous-conflicts-dialog"]'))`,
+      "compact conflict summaries",
+    );
+    await cdp.evaluate(`document.querySelector('[data-testid="button-open-warehouse-conflicts-dialog"]')?.click()`);
+    await waitFor(
+      cdp,
+      `document.body.innerText.includes(${JSON.stringify(`UI conflict warehouse ${suffix}`)})`,
+      "warehouse conflict details",
+    );
+    const warehouseConflictClearButton = await cdp.evaluate(`(() => {
+      const button = document.querySelector('[aria-label=${JSON.stringify(`Очистить ошибочный ID для склада UI conflict warehouse ${suffix}`)}]');
+      window.confirm = () => true;
+      button?.click();
+      return Boolean(button);
+    })()`);
+    assert.equal(warehouseConflictClearButton, true, "warehouse conflict detail exposes an explicit clear action");
+    await waitFor(
+      cdp,
+      `!document.body.innerText.includes(${JSON.stringify(`UI conflict warehouse ${suffix}`)})`,
+      "warehouse conflict to disappear after clearing",
+    );
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+    await waitFor(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="button-open-ambiguous-conflicts-dialog"]'))`,
+      "integration page after closing warehouse detail",
+    );
+    await cdp.evaluate(`document.querySelector('[data-testid="button-open-ambiguous-conflicts-dialog"]')?.click()`);
+    await waitFor(
+      cdp,
+      `${JSON.stringify(types.map((entry) => entry.incomingName))}.every((name) => document.body.innerText.includes(name))`,
+      "all three ambiguous-ИНН records in their detail dialog",
     );
 
     for (const entry of types) {
@@ -491,6 +538,8 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       );
     }
 
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
     const linkedEntities = await Promise.all(types.map(async ({ table, inn }) => {
       const result = await pool.query(`SELECT id, id_1c, integration_mapping_id FROM ${table} WHERE inn = $1 ORDER BY name`, [inn]);
       return result.rows;
@@ -510,7 +559,7 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     await waitFor(
       cdp,
       `document.body.innerText.includes("Общие связи контрагентов")`,
-      "the shared-link manager section",
+      "the shared-link summary",
     );
     const sharedLinkPageState = await cdp.evaluate(`fetch("/api/admin/integrations/1c/counterparty-links")
       .then(async (response) => ({ status: response.status, groups: (await response.json()).groups ?? [] }))`);
@@ -523,6 +572,7 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
       group.type === "supplier" && group.id1c === id1c &&
       expectedSupplierMemberNames.every((name) => group.members.some((member) => member.name === name)),
     ), "the admin API lists the selected shared supplier group");
+    await cdp.evaluate(`document.querySelector('[data-testid="button-open-counterparty-links-dialog"]')?.click()`);
     await waitFor(
       cdp,
       `Boolean(document.querySelector('[aria-label=${JSON.stringify(`ID 1С группы ${id1c}`)}]')) &&

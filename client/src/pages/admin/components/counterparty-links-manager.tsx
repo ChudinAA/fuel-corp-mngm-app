@@ -6,7 +6,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Loader2, Link2, Plus, Save, Trash2 } from "lucide-react";
+import {
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
+import { Eye, Loader2, Link2, Plus, Save, Trash2 } from "lucide-react";
 
 type LinkEntity = { id: string; name: string; fullName?: string | null; inn?: string | null };
 type LinkGroup = {
@@ -33,6 +36,7 @@ async function checkResponse(response: Response) {
 
 export function CounterpartyLinksManager() {
   const { toast } = useToast();
+  const [open, setOpen] = useState(false);
   const [idDrafts, setIdDrafts] = useState<Record<string, string>>({});
   const [candidateIds, setCandidateIds] = useState<Record<string, string>>({});
   const { data, isLoading, error } = useQuery<{ groups: LinkGroup[] }>({
@@ -57,21 +61,40 @@ export function CounterpartyLinksManager() {
 
   const groups = data?.groups ?? [];
   return (
-    <Card className="min-w-0">
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-lg"><Link2 className="h-5 w-5" />Общие связи контрагентов</CardTitle>
-        <CardDescription>
-          Здесь можно менять состав существующих групп. Карточки, сделки и операции не объединяются; участники добавляются только при совпадающем ИНН.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {isLoading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Загрузка связей…</div>
-        ) : error ? (
-          <p role="alert" className="text-sm text-destructive">{error.message}</p>
-        ) : groups.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Общих связей пока нет. Одиночные связи остаются в карточках контрагентов.</p>
-        ) : groups.map((group) => {
+    <>
+      <Card className="min-w-0">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
+          <div className="min-w-0">
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <Link2 className="h-5 w-5" />Общие связи контрагентов
+              <Badge variant={groups.length ? "secondary" : "outline"}>{isLoading ? "…" : groups.length}</Badge>
+            </CardTitle>
+            <CardDescription className="mt-1">
+              Управление составом групп и ID связи; карточки и связанные операции не объединяются.
+            </CardDescription>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => setOpen(true)} data-testid="button-open-counterparty-links-dialog">
+            <Eye className="mr-2 h-4 w-4" />Открыть детализацию
+          </Button>
+        </CardHeader>
+      </Card>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="flex max-h-[90vh] w-[calc(100vw-1rem)] max-w-5xl flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 text-left">
+            <DialogTitle>Общие связи контрагентов</DialogTitle>
+            <DialogDescription>
+              Изменяйте состав существующих групп. Карточки, сделки и операции не объединяются; добавить можно только запись с совпадающим ИНН.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+            {isLoading ? (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Загрузка связей…</div>
+            ) : error ? (
+              <p role="alert" className="text-sm text-destructive">{error.message}</p>
+            ) : groups.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Общих связей пока нет. Одиночные связи остаются в карточках контрагентов.</p>
+            ) : groups.map((group) => {
           const draft = idDrafts[group.mappingId] ?? group.id1c;
           const candidateId = candidateIds[group.mappingId] ?? "";
           const basePath = `/api/admin/integrations/1c/counterparty-links/${group.type}/${group.mappingId}`;
@@ -151,9 +174,11 @@ export function CounterpartyLinksManager() {
                 </Button>
               </div>
             </article>
-          );
-        })}
-      </CardContent>
-    </Card>
+            );
+          })}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

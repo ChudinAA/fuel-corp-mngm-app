@@ -48,6 +48,7 @@ import {
 } from "@shared/schema";
 import { SSEService } from "../../../services/sse-service";
 import { registerCounterpartyLinkAdminRoutes } from "../counterparty-link-admin";
+import { registerWarehouseConflictAdminRoutes } from "../warehouse-conflict-admin";
 
 const allowedEntities = allowedCounterpartyTypes;
 const reviewableEntityTypes = [
@@ -964,6 +965,7 @@ export function registerIntegrationRoutes(app: Express) {
 
   const adminBase = "/api/admin/integrations/1c";
   registerCounterpartyLinkAdminRoutes(app);
+  registerWarehouseConflictAdminRoutes(app);
   app.get(`${adminBase}/status`, requireAdministrator, asyncRoute(async (_req, res) => {
     const [activeKey] = await db.select({
       id: integrationApiKeys.id,

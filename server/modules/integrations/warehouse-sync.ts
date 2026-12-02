@@ -11,6 +11,8 @@ import {
 import { getCatalogStatusKind } from "./catalog-sync-contract";
 import { WAREHOUSE_1C_TYPE } from "@shared/constants";
 
+const EMPTY_1C_UUID = "00000000-0000-0000-0000-000000000000";
+
 type WarehouseSyncItem = {
   id_1c: string;
   warehouse_type: string;
@@ -276,7 +278,17 @@ async function syncOne(item: WarehouseSyncItem, requestId: string): Promise<Sync
       let outcome: string = current ? "updated" : "created";
       let code = current ? "id_1c" : undefined;
       let message: string | undefined;
-      if (type === "warehouses" && item.counterparty_id_1c) {
+      const counterpartyId = item.counterparty_id_1c?.toLowerCase() ?? null;
+      if (type === "warehouses" && counterpartyId === EMPTY_1C_UUID) {
+        // 1C sometimes sends the nil UUID instead of a supplier reference.
+        // Treat it as absent and preserve any valid local supplier assignment.
+        if (entity.supplier1cConflictId?.toLowerCase() === EMPTY_1C_UUID) {
+          [entity] = await tx.update(warehouses).set({
+            supplier1cConflictId: null,
+            updatedAt: sql`NOW()`,
+          }).where(eq(warehouses.id, entity.id)).returning();
+        }
+      } else if (type === "warehouses" && counterpartyId) {
         const supplierResult = await resolveWarehouseSupplier(tx, entity, item);
         if (supplierResult?.kind === "conflict") {
           await tx.update(warehouses).set({

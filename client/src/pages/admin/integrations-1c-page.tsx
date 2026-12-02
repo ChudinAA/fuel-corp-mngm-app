@@ -15,6 +15,7 @@ import { Separator } from "@/components/ui/separator";
 import { Input } from "@/components/ui/input";
 import { AlertTriangle, Check, Clipboard, Eye, KeyRound, Loader2, RefreshCw, Search, ShieldCheck, Trash2, X } from "lucide-react";
 import { CounterpartyLinksManager } from "./components/counterparty-links-manager";
+import { WarehouseConflictsManager } from "./components/warehouse-conflicts-manager";
 
 type IntegrationStatus = {
   activeKey: { id: string; keyPrefix: string; createdAt: string } | null;
@@ -165,6 +166,7 @@ export default function Integration1CPage() {
   const [pendingDialogOpen, setPendingDialogOpen] = useState(false);
   const [changesDialogOpen, setChangesDialogOpen] = useState(false);
   const [requestLogsDialogOpen, setRequestLogsDialogOpen] = useState(false);
+  const [ambiguousConflictsOpen, setAmbiguousConflictsOpen] = useState(false);
   const [changesSearchInput, setChangesSearchInput] = useState("");
   const [requestLogsSearchInput, setRequestLogsSearchInput] = useState("");
   const [pendingSearchInput, setPendingSearchInput] = useState("");
@@ -521,6 +523,7 @@ export default function Integration1CPage() {
       </Card>
 
       <CounterpartyLinksManager key={counterpartyLinksVersion} />
+      <WarehouseConflictsManager />
 
       <Card className="min-w-0">
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 pb-3">
@@ -568,18 +571,33 @@ export default function Integration1CPage() {
       </Card>
 
       <Card className="min-w-0">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
-            Неоднозначные ИНН
-            <Badge variant={conflictsData?.conflicts.length ? "destructive" : "outline"}>
-              {conflictsData?.conflicts.length ?? 0}
-            </Badge>
-          </CardTitle>
-          <CardDescription className="text-sm">
-            Выберите запись того же справочника с совпадающим ИНН. Данные и связанные операции не объединяются.
-          </CardDescription>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
+          <div className="min-w-0">
+            <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
+              Неоднозначные ИНН
+              <Badge variant={conflictsData?.conflicts.length ? "destructive" : "outline"}>
+                {conflictsData?.conflicts.length ?? 0}
+              </Badge>
+            </CardTitle>
+            <CardDescription className="mt-1 text-sm">
+              Записи требуют ручного выбора контрагента с совпадающим ИНН.
+            </CardDescription>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => setAmbiguousConflictsOpen(true)} data-testid="button-open-ambiguous-conflicts-dialog">
+            <Eye className="mr-2 h-4 w-4" />Открыть детализацию
+          </Button>
         </CardHeader>
-        <CardContent className="min-w-0 space-y-3">
+      </Card>
+
+      <Dialog open={ambiguousConflictsOpen} onOpenChange={setAmbiguousConflictsOpen}>
+        <DialogContent className="flex h-[82vh] max-h-[90vh] w-[calc(100vw-1rem)] max-w-5xl flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 text-left">
+            <DialogTitle>Неоднозначные ИНН</DialogTitle>
+            <DialogDescription>
+              Выберите запись того же справочника с совпадающим ИНН. Данные и связанные операции не объединяются.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
           {conflictsLoading ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Загрузка конфликтов…</div>
           ) : (conflictsData?.conflicts.length ?? 0) === 0 ? (
@@ -688,8 +706,9 @@ export default function Integration1CPage() {
               </article>
             );
           })}
-        </CardContent>
-      </Card>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Card className="min-w-0">
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 pb-3">
