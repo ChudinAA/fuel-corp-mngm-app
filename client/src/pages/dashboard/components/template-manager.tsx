@@ -8,9 +8,11 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useErrorModal } from "@/hooks/use-error-modal";
+import { useAuth } from "@/hooks/use-auth";
 import { Trash2, Download, Upload, CheckCircle2, Loader2, WandSparkles } from "lucide-react";
 import { CustomWidgetBuilderDialog } from "./custom-widget-builder-dialog";
 import { CustomWidgetLibraryDialog } from "./custom-widget-library-dialog";
+import { getMatchingRoleTemplateNames } from "./template-display";
 import type { WidgetDefinition } from "../types";
 
 interface DashboardTemplate {
@@ -34,12 +36,18 @@ interface ShareRole {
   name: string;
 }
 
+interface AvailableWidget {
+  widgetKey: string;
+  name: string;
+}
+
 export function TemplateManager() {
   const [showCustomWidgetBuilder, setShowCustomWidgetBuilder] = useState(false);
   const [showCustomWidgetLibrary, setShowCustomWidgetLibrary] = useState(false);
   const [sharingRoleIds, setSharingRoleIds] = useState<Record<string, string>>({});
   const { toast } = useToast();
   const { showError, ErrorModalComponent } = useErrorModal();
+  const { user } = useAuth();
   const queryClient = useQueryClient();
 
   // Загрузка всех шаблонов
@@ -59,6 +67,17 @@ export function TemplateManager() {
       return res.json();
     },
   });
+  const { data: availableWidgets = [] } = useQuery<AvailableWidget[]>({
+    queryKey: ["/api/dashboard/widgets/available"],
+    queryFn: async () => {
+      const res = await fetch("/api/dashboard/widgets/available", { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to load widget names");
+      return res.json();
+    },
+  });
+  const roleNames = new Map(roles.map((role) => [role.id, role.name]));
+  const widgetNames = new Map(availableWidgets.map((widget) => [widget.widgetKey, widget.name]));
+  const roleTemplates = templates.filter((template) => template.category === "role" && template.roleId);
 
   // Применить шаблон
   const applyTemplateMutation = useMutation({
@@ -215,13 +234,56 @@ export function TemplateManager() {
                   <div className="text-sm text-muted-foreground">
                     Виджетов: {template.widgets.length}
                   </div>
-                  {template.roleId && !template.canDelete && (
-                    <Badge variant="outline">Для вашей роли</Badge>
+                  {template.roleId && (
+                    <div className="flex flex-wrap gap-2">
+                      <Badge variant="outline">
+                        {template.category === "role" ? "Для роли" : "Опубликован для роли"}:{" "}
+                        {roleNames.get(template.roleId) ?? "Роль удалена"}
+                      </Badge>
+                      {template.roleId === user?.role?.id && (
+                        <Badge variant="default">Текущая роль</Badge>
+                      )}
+                    </div>
+                  )}
+                  {template.category === "role" && template.roleId && (
+                    <div className="text-xs text-muted-foreground">
+                      {(() => {
+                        const matchingRoles = getMatchingRoleTemplateNames(template, roleTemplates, roleNames);
+                        return matchingRoles.length ? (
+                          <details>
+                            <summary className="cursor-pointer">
+                              Такая конфигурация, как у{" "}
+                              {matchingRoles.length === 1
+                                ? "другой роли"
+                                : `${matchingRoles.length} других ролей`}
+                            </summary>
+                            <p className="mt-1">{matchingRoles.join(", ")}</p>
+                          </details>
+                        ) : (
+                          <p>Уникальный состав и расположение виджетов</p>
+                        );
+                      })()}
+                    </div>
                   )}
                   {template.widgets.length === 0 && (
                     <p className="text-xs text-muted-foreground">
                       В этом шаблоне нет блоков, доступных вашей роли.
                     </p>
+                  )}
+                  {template.widgets.length > 0 && (
+                    <details className="text-xs text-muted-foreground">
+                      <summary className="cursor-pointer">Состав и расположение виджетов</summary>
+                      <ul className="mt-2 space-y-1 pl-4">
+                        {template.widgets.map((widget, index) => (
+                          <li key={widget.id ?? `${widget.widgetKey}-${index}`}>
+                            {widgetNames.get(widget.widgetKey) ?? widget.widgetKey}
+                            {Number.isFinite(widget.x) && Number.isFinite(widget.y)
+                              ? ` · строка ${widget.y + 1}, столбец ${widget.x + 1}, размер ${widget.w}×${widget.h}`
+                              : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
                   )}
                   <div className="flex gap-2">
                     <Button

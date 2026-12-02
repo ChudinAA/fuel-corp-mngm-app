@@ -783,4 +783,69 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(removedCustomTemplate.response.status, 200);
   const deletedUnusedWidget = await api(`/api/dashboard/widgets/custom/${createdCustomWidget.body.id}`, { method: "DELETE" });
   assert.equal(deletedUnusedWidget.response.status, 200);
+
+  const selectedRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`dashboard-template-selected-${randomUUID()}`, ["opt.view", "refueling.view"]],
+  );
+  const otherRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`dashboard-template-other-${randomUUID()}`, ["opt.view", "refueling.view"]],
+  );
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [selectedRole.rows[0].id, registeredUser.id]);
+  await pool.query("DELETE FROM dashboard_configurations WHERE user_id = $1", [registeredUser.id]);
+
+  const selectedRoleLayout = [{ i: "role-opt-summary", x: 0, y: 0, w: 6, h: 3 }];
+  const selectedRoleWidgets = [{
+    id: "role-opt-summary",
+    widgetKey: "opt_summary",
+    x: 0,
+    y: 0,
+    w: 6,
+    h: 3,
+    config: { range: "month" },
+  }];
+  const otherRoleLayout = [{ i: "role-refueling-summary", x: 0, y: 0, w: 6, h: 3 }];
+  const otherRoleWidgets = [{
+    id: "role-refueling-summary",
+    widgetKey: "refueling_summary",
+    x: 0,
+    y: 0,
+    w: 6,
+    h: 3,
+    config: { range: "month" },
+  }];
+  await pool.query(
+    `INSERT INTO dashboard_templates
+       (name, category, role_id, config_version, layout, widgets, is_system, is_active)
+     VALUES
+       ('Ролевой дашборд по умолчанию', 'role', $1, 2, $2::jsonb, $3::jsonb, true, true),
+       ('Ролевой дашборд по умолчанию', 'role', $4, 2, $5::jsonb, $6::jsonb, true, true)`,
+    [
+      selectedRole.rows[0].id,
+      JSON.stringify(selectedRoleLayout),
+      JSON.stringify(selectedRoleWidgets),
+      otherRole.rows[0].id,
+      JSON.stringify(otherRoleLayout),
+      JSON.stringify(otherRoleWidgets),
+    ],
+  );
+
+  const roleDefaultCards = await api("/api/dashboard/templates?category=role");
+  const roleDefaultRows = roleDefaultCards.body.filter(
+    (template) => template.name === "Ролевой дашборд по умолчанию",
+  );
+  assert.equal(roleDefaultRows.length, 2, "role defaults for different roles are separate templates, not duplicates");
+  assert.deepEqual(
+    roleDefaultRows.map((template) => template.roleId).sort(),
+    [selectedRole.rows[0].id, otherRole.rows[0].id].sort(),
+  );
+
+  const selectedRoleConfiguration = await api("/api/dashboard/configuration");
+  assert.equal(selectedRoleConfiguration.response.status, 200);
+  assert.deepEqual(
+    selectedRoleConfiguration.body.widgets.map((item) => item.widgetKey),
+    ["opt_summary"],
+    "the API must select the role-bound template, not another role's same-named template",
+  );
 });

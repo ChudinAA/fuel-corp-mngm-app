@@ -63,6 +63,10 @@ const fixtures = {
     service: `ui-operations-service-${runId}`,
   },
   nomenclatureUnitShortName: `t-ui-${runId}`,
+  dashboardTemplateRoleNames: [
+    `ui-dashboard-template-role-a-${runId}`,
+    `ui-dashboard-template-role-b-${runId}`,
+  ],
   receiptNote: `ui-operations-receipt-${runId}`,
   secondReceiptNote: `ui-operations-second-receipt-${runId}`,
   warehouseRefuelingFirstReceiptNote: `ui-refueling-first-receipt-${runId}`,
@@ -646,9 +650,49 @@ async function seedUiFixtures() {
       nomenclatureIds.kerosene,
     ],
   );
+
+  const templateRoles = await pool.query(
+    `INSERT INTO roles (name, description, permissions)
+     VALUES ($1, 'Dashboard template display fixture', ARRAY['opt.view']::text[]),
+            ($2, 'Dashboard template display fixture', ARRAY['opt.view']::text[])
+     RETURNING id`,
+    fixtures.dashboardTemplateRoleNames,
+  );
+  const roleDefaultLayout = [
+    { i: "opt_summary-1", x: 0, y: 0, w: 6, h: 3 },
+    { i: "refueling_summary-1", x: 6, y: 0, w: 6, h: 3 },
+    { i: "profit_month-1", x: 0, y: 3, w: 4, h: 2 },
+    { i: "week_stats-1", x: 4, y: 3, w: 8, h: 3 },
+    { i: "warehouse_balances-1", x: 0, y: 6, w: 6, h: 4 },
+    { i: "recent_operations-1", x: 6, y: 6, w: 6, h: 4 },
+  ];
+  const roleDefaultWidgets = [
+    { id: "opt_summary-1", widgetKey: "opt_summary", x: 0, y: 0, w: 6, h: 3, config: { range: "month" } },
+    { id: "refueling_summary-1", widgetKey: "refueling_summary", x: 6, y: 0, w: 6, h: 3, config: { range: "month" } },
+    { id: "profit_month-1", widgetKey: "profit_month", x: 0, y: 3, w: 4, h: 2 },
+    { id: "week_stats-1", widgetKey: "week_stats", x: 4, y: 3, w: 8, h: 3 },
+    { id: "warehouse_balances-1", widgetKey: "warehouse_balances", x: 0, y: 6, w: 6, h: 4 },
+    { id: "recent_operations-1", widgetKey: "recent_operations", x: 6, y: 6, w: 6, h: 4 },
+  ];
+  await pool.query(
+    `INSERT INTO dashboard_templates
+       (name, description, category, role_id, config_version, layout, widgets, is_system, is_active)
+     VALUES
+       ('Ролевой дашборд по умолчанию', 'UI test fixture', 'role', $1, 2, $3::jsonb, $4::jsonb, true, true),
+       ('Ролевой дашборд по умолчанию', 'UI test fixture', 'role', $2, 2, $3::jsonb, $4::jsonb, true, true)`,
+    [
+      templateRoles.rows[0].id,
+      templateRoles.rows[1].id,
+      JSON.stringify(roleDefaultLayout),
+      JSON.stringify(roleDefaultWidgets),
+    ],
+  );
 }
 
 async function cleanUiFixtures() {
+  await pool.query("DELETE FROM roles WHERE name = ANY($1::text[])", [
+    fixtures.dashboardTemplateRoleNames,
+  ]);
   const [
     refuelings,
     abroadRefuelings,
@@ -2357,6 +2401,18 @@ test("authenticated browser can load the core business pages", async () => {
 
       if (route === "/dashboard") {
         await verifyDashboardEditorCancel(cdp);
+        await clickExactButton(cdp, "Шаблоны");
+        await waitForExpression(
+          cdp,
+          `(() => {
+            const text = document.querySelector("main")?.innerText || "";
+            return text.includes(${JSON.stringify(`Для роли: ${fixtures.dashboardTemplateRoleNames[0]}`)})
+              && text.includes(${JSON.stringify(`Для роли: ${fixtures.dashboardTemplateRoleNames[1]}`)})
+              && text.includes("Такая конфигурация у 1 других ролей")
+              && text.includes("Состав и расположение виджетов");
+          })()`,
+          "role names and configuration differences on dashboard templates",
+        );
       }
 
       if (route === "/activity") {
