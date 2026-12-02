@@ -367,6 +367,54 @@ async function runSelectedScenario(periodFrom) {
   await waitForElement('[data-testid="panel-density-confirmation"]', "confirmed density panel to close", true);
 }
 
+async function verifyPlanEntryForms(warehouseId, scenarioId, otherScenarioId, month, suffix) {
+  await openSelect('[data-testid="tab-warehouses"]', "warehouse plan and actuals");
+  await waitForElement(`[data-testid="tab-warehouse-${warehouseId}"]`, "isolated warehouse tab");
+  await openSelect(`[data-testid="tab-warehouse-${warehouseId}"]`, "isolated warehouse");
+  await waitForElement('[data-testid="button-add-plan-entry"]', "ordinary entry form control");
+  for (const type of ["income", "expense"]) {
+    await click('[data-testid="button-add-plan-entry"]');
+    await waitForElement('[data-testid="dialog-plan-entry"]', "ordinary entry form");
+    await click(`[data-testid="radio-type-${type}"]`);
+    await setInput('[data-testid="input-plan-entry-volume"]', type === "income" ? "3.25" : "1.5");
+    await setInput('[data-testid="input-notes"]', `ordinary-${type}-${suffix}`);
+    await click('[data-testid="button-save-plan-entry"]');
+    await waitForElement('[data-testid="dialog-plan-entry"]', "saved ordinary entry form", true);
+    await click(`[data-testid^="button-quick-add-${type}-"]`, "quick entry form control");
+    await waitForElement('[data-testid="dialog-quick-plan"]', "quick entry form");
+    await setInput('[data-testid="input-volume-0"]', type === "income" ? "2.75" : "0.5");
+    await setInput('[data-testid="textarea-notes-0"]', `quick-${type}-${suffix}`);
+    await click('[data-testid="button-save-quick-plan"]');
+    await waitForElement('[data-testid="dialog-quick-plan"]', "saved quick entry form", true);
+  }
+  const rows = (await pool.query(
+    "SELECT * FROM plan_entries WHERE warehouse_id = $1 AND deleted_at IS NULL ORDER BY created_at",
+    [warehouseId],
+  )).rows;
+  assert.equal(rows.length, 4, "both forms must persist both income and expense");
+  assert.ok(rows.every((row) => row.scenario_id === scenarioId));
+  assert.ok(rows.every((row) => new Date(row.date).toISOString().startsWith(month.from.slice(0, 7))));
+  assert.equal(rows.filter((row) => row.type === "income").length, 2);
+  const scenarios = [null, otherScenarioId];
+  for (const scenario of scenarios) {
+    const url = `/api/planning/entries?warehouseId=${warehouseId}&dateFrom=${month.from}&dateTo=${month.to}` +
+      (scenario ? `&scenarioId=${scenario}` : "");
+    const otherRows = await cdp.evaluate(`fetch(${JSON.stringify(url)}).then(r => r.json())`);
+    assert.deepEqual(otherRows, [], "form writes must not appear in another scenario");
+  }
+  await click('[data-testid="button-audit-history"]', "planning history");
+  await waitFor(
+    async () => await cdp.evaluate(`!!document.querySelector('[data-testid="audit-planning-context"]')`),
+    "scenario and month in history",
+  );
+  const contexts = await cdp.evaluate(`[...document.querySelectorAll('[data-testid="audit-planning-context"]')].map(e => e.innerText)`);
+  assert.ok(contexts.some((text) => text.includes(month.from.slice(0, 7).split("-").reverse().join("."))));
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+  await waitForElement('[data-testid="audit-planning-context"]', "history closed", true);
+  await openSelect('[data-testid="tab-volumes"]', "volumes");
+}
+
 test("browser keeps monthly scenarios and comments separate and cancels the active plan", async () => {
   assert.ok(baseUrl, "E2E_BASE_URL is required");
   assert.ok(process.env.E2E_ADMIN_EMAIL, "E2E_ADMIN_EMAIL is required");
@@ -418,6 +466,10 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     )
   ).rows[0].id;
   await pool.query("INSERT INTO planning_resources (supplier_id) VALUES ($1)", [supplierId]);
+  const warehouseId = (await pool.query(
+    "INSERT INTO warehouses (name, current_balance_tonnes, average_cost_per_tonne, pvkj_balance_tonnes, pvkj_average_cost_per_tonne) VALUES ($1, 0, 0, 0, 0) RETURNING id",
+    [`scenario-ui-warehouse-${suffix}`],
+  )).rows[0].id;
 
   profileDir = await mkdtemp(path.join(os.tmpdir(), "planning-scenario-ui-"));
   const chromium = process.env.CHROMIUM_PATH || "/repl/tools/bin/chromium";
@@ -556,6 +608,7 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   await assertOnlyScenarioComment(supplierId, commentA, commentA2);
   await selectScenario(scenarioA2, scenarioA2Name);
   await assertOnlyScenarioComment(supplierId, commentA2, commentA);
+  await verifyPlanEntryForms(warehouseId, scenarioA2, scenarioA, monthA, suffix);
 
   await runSelectedScenario(monthA.from);
   await selectCustomMonth("logistics", "2037-05");

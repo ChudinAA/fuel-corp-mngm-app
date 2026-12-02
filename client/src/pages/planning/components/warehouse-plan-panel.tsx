@@ -699,7 +699,7 @@ export function WarehousePlanPanel({
       if (editingEntry) {
         await apiRequest("PATCH", `/api/planning/entries/${editingEntry.id}`, values);
       } else {
-        await apiRequest("POST", "/api/planning/entries", { ...values, warehouseId });
+        await apiRequest("POST", "/api/planning/entries", { ...values, warehouseId, scenarioId: scenarioId || null });
       }
       invalidateAll();
       toast({ title: "Запись сохранена" });
@@ -827,6 +827,19 @@ export function WarehousePlanPanel({
         <CardHeader className="flex flex-row items-center justify-between gap-2 flex-wrap pb-3">
           <CardTitle>План / Факт</CardTitle>
           <div className="flex items-center gap-2">
+            {hasPermission("planning", "create") && (!lockEnabled || !isPastMonth(dateFrom)) && (
+              <Button size="sm" variant="outline" data-testid="button-add-plan-entry"
+                onClick={() => {
+                  setEditingEntry(null);
+                  setEditingPeriodDates(Array.from(
+                    { length: differenceInDays(period.to, period.from) + 1 },
+                    (_, i) => format(addDays(period.from, i), "yyyy-MM-dd"),
+                  ));
+                  setEntryDialogOpen(true);
+                }}>
+                <Plus className="h-4 w-4 mr-1" />Добавить запись
+              </Button>
+            )}
             {isAdmin && (
               <TooltipProvider>
                 <Tooltip>
@@ -1360,7 +1373,7 @@ export function WarehousePlanPanel({
           defaultType={quickAddType}
           warehouseId={warehouseId}
           onSubmitEntry={async (values: any) => {
-            await apiRequest("POST", "/api/planning/entries", { ...values, warehouseId });
+            await apiRequest("POST", "/api/planning/entries", { ...values, warehouseId, scenarioId: scenarioId || null });
           }}
         />
       )}

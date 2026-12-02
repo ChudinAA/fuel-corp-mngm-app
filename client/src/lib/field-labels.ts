@@ -600,11 +600,20 @@ export const FIELD_LABELS: Record<string, Record<string, string>> = {
     type: "Тип",
     warehouseId: "Склад",
     volume: "Объём",
+    volumeTonnes: "Объём (т)",
+    balanceAfterTonnes: "Остаток после (т)",
+    isManualBalance: "Ручной остаток",
+    counterpartyId: "Контрагент",
+    basisId: "Базис",
     notes: "Примечания",
   },
 
   // ── СВОБОДНЫЕ ОБЪЁМЫ ─────────────────────────────────────────────────────────
   free_volume_allocations: {
+    date: "Дата",
+    volumeTonnes: "Объём (т)",
+    fromCounterpartyId: "От кого",
+    toCounterpartyId: "Кому",
     allocDate: "Дата",
     warehouseId: "Склад",
     productType: "Тип топлива",
@@ -613,6 +622,17 @@ export const FIELD_LABELS: Record<string, Record<string, string>> = {
     basisId: "Базис",
     notes: "Примечания",
   },
+  supplier_allocated_volumes: {
+    supplierId: "Поставщик", periodFrom: "Начало месяца", periodTo: "Конец месяца",
+    volumeTonnes: "Выделенный объём (т)",
+  },
+  planning_top_level_volumes: {
+    supplierId: "Поставщик", warehouseId: "Склад", type: "Тип",
+    periodFrom: "Начало месяца", periodTo: "Конец месяца", volumeTonnes: "Объём (т)", notes: "Примечания",
+  },
+  planning_comments: { text: "Комментарий", isHighPriority: "Высокий приоритет", fieldKey: "Поле" },
+  planning_scenarios: { name: "Название", description: "Описание", periodFrom: "Начало месяца", periodTo: "Конец месяца" },
+  warehouse_supply_tags: { label: "Метка", type: "Тип", color: "Цвет", supplierId: "Поставщик", warehouseId: "Склад" },
 
   // ── ТРАНСПОРТНЫЕ ЕДИНИЦЫ ─────────────────────────────────────────────────────
   logistics_transport_units: {

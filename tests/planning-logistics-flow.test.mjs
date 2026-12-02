@@ -12,6 +12,99 @@ after(async () => {
   await pool.end();
 });
 
+test("allocations, volumes, comments and tags retain their scenario and month on CRUD and copy", async () => {
+  await login();
+  const warehouseId = (await pool.query(
+    `INSERT INTO warehouses (name, current_balance_tonnes, average_cost_per_tonne, pvkj_balance_tonnes, pvkj_average_cost_per_tonne)
+     VALUES ($1, 0, 0, 0, 0) RETURNING id`, [`scoped-crud-${randomUUID()}`],
+  )).rows[0].id;
+  const supplierId = (await pool.query("INSERT INTO suppliers (name) VALUES ($1) RETURNING id", [`scoped-${randomUUID()}`])).rows[0].id;
+  const scopes = [{ id: null, from: "2027-01-01", to: "2027-01-31" }];
+  for (const [name, from, to] of [
+    ["A", "2027-01-01", "2027-01-31"], ["B", "2027-01-01", "2027-01-31"], ["Next", "2027-02-01", "2027-02-28"],
+  ]) {
+    const row = await api("/api/planning/scenarios", {
+      method: "POST", status: 201, body: { name: `${name}-${randomUUID()}`, periodFrom: from, periodTo: to },
+    });
+    scopes.push({ id: row.id, from, to });
+  }
+  for (const [index, scope] of scopes.entries()) {
+    const volumeTonnes = String(index + 1);
+    scope.allocation = await api("/api/planning/allocations", {
+      method: "POST", status: 201,
+      body: { warehouseId, date: `${scope.to}T23:30:00.000Z`, volumeTonnes, scenarioId: scope.id },
+    });
+    scope.top = await api("/api/planning/top-level-volumes", {
+      method: "POST", status: 201,
+      body: { warehouseId, supplierId, type: "income", periodFrom: scope.from, periodTo: scope.to, volumeTonnes, scenarioId: scope.id },
+    });
+    await api("/api/planning/allocated-volumes", {
+      method: "POST", status: 201,
+      body: { supplierId, periodFrom: scope.from, periodTo: scope.to, volumeTonnes, scenarioId: scope.id },
+    });
+    scope.comment = await api("/api/planning/comments", {
+      method: "POST", status: 201,
+      body: { entityType: "planning_resource", entityId: supplierId, fieldKey: "allocatedVolume",
+        periodFrom: scope.from, periodTo: scope.to, scenarioId: scope.id, text: `comment-${index}` },
+    });
+    scope.tag = await api("/api/planning/warehouse-tags", {
+      method: "POST", status: 201,
+      body: { warehouseId, type: "custom", label: `tag-${index}`, scenarioId: scope.id },
+    });
+  }
+  async function assertScope(scope, index) {
+    const scenario = scope.id ? `&scenarioId=${scope.id}` : "";
+    const period = `periodFrom=${scope.from}&periodTo=${scope.to}${scenario}`;
+    const allocations = await api(`/api/planning/allocations?warehouseId=${warehouseId}&dateFrom=${scope.from}&dateTo=${scope.to}${scenario}`);
+    assert.deepEqual(allocations.map((row) => row.id), [scope.allocation.id]);
+    const top = await api(`/api/planning/top-level-volumes?supplierId=${supplierId}&${period}`);
+    assert.deepEqual(top.map((row) => row.id), [scope.top.id]);
+    const allocated = await api(`/api/planning/allocated-volumes?${period}`);
+    assert.equal(Number(allocated.find((row) => row.supplierId === supplierId).volumeTonnes), index + 1);
+    const comments = await api(`/api/planning/comments?entityType=planning_resource&entityId=${supplierId}&fieldKey=allocatedVolume&${period}`);
+    assert.deepEqual(comments.map((row) => row.id), [scope.comment.id]);
+    const tags = await api(`/api/planning/warehouse-tags?warehouseId=${warehouseId}${scenario}`);
+    assert.deepEqual(tags.map((row) => row.id), [scope.tag.id]);
+  }
+  for (const [index, scope] of scopes.entries()) await assertScope(scope, index);
+  const selected = scopes[1];
+  for (const [endpoint, id] of [["allocations", selected.allocation.id], ["top-level-volumes", selected.top.id]]) {
+    await api(`/api/planning/${endpoint}/${id}`, { method: "PATCH", body: { notes: "only selected scenario" } });
+    await api(`/api/planning/${endpoint}/${id}`, { method: "PATCH", status: 400, body: { scenarioId: scopes[2].id } });
+    const wrongDate = endpoint === "allocations" ? { date: "2027-02-01" } : { periodFrom: "2027-02-01", periodTo: "2027-02-28" };
+    await api(`/api/planning/${endpoint}/${id}`, { method: "PATCH", status: 400, body: wrongDate });
+  }
+  const updatedComment = await api(`/api/planning/comments/${selected.comment.id}`, {
+    method: "PATCH", body: { text: "updated", scenarioId: scopes[2].id, periodFrom: scopes[3].from },
+  });
+  assert.equal(updatedComment.scenarioId, selected.id);
+  assert.equal(updatedComment.periodFrom.slice(0, 10), selected.from);
+  const copy = await api("/api/planning/scenarios", {
+    method: "POST", status: 201,
+    body: { name: `copy-${randomUUID()}`, cloneFrom: selected.id, periodFrom: selected.from, periodTo: selected.to },
+  });
+  const copiedAllocs = await api(`/api/planning/allocations?warehouseId=${warehouseId}&dateFrom=${selected.from}&dateTo=${selected.to}&scenarioId=${copy.id}`);
+  assert.equal(copiedAllocs.length, 1);
+  assert.equal(Number(copiedAllocs[0].volumeTonnes), 2);
+  const copiedTags = await api(`/api/planning/warehouse-tags?warehouseId=${warehouseId}&scenarioId=${copy.id}`);
+  assert.deepEqual(copiedTags.map((row) => row.label), ["tag-1"]);
+  const copiedComments = await api(`/api/planning/comments?entityType=planning_resource&entityId=${supplierId}&fieldKey=allocatedVolume&periodFrom=${selected.from}&periodTo=${selected.to}&scenarioId=${copy.id}`);
+  assert.deepEqual(copiedComments.map((row) => row.text), ["updated"]);
+  await api("/api/planning/scenarios", {
+    method: "POST", status: 400,
+    body: { name: `invalid-copy-${randomUUID()}`, cloneFrom: selected.id, periodFrom: scopes[3].from, periodTo: scopes[3].to },
+  });
+  for (const [endpoint, id] of [
+    ["allocations", selected.allocation.id], ["top-level-volumes", selected.top.id],
+    ["comments", selected.comment.id], ["warehouse-tags", selected.tag.id],
+  ]) await api(`/api/planning/${endpoint}/${id}`, { method: "DELETE" });
+  await assertScope(scopes[0], 0);
+  await assertScope(scopes[2], 2);
+  await assertScope(scopes[3], 3);
+  const summary = await api("/api/audit/planning?limit=100");
+  assert.ok(summary.data.some((row) => row.entityType === "free_volume_allocations"));
+});
+
 async function api(path, { method = "GET", body, status = 200 } = {}) {
   const response = await fetch(new URL(path, baseUrl), {
     method,
@@ -192,6 +285,41 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       0.54321,
       "2026-10-05T12:00:00.000Z",
     );
+    const mainEntry = await createEntry(null, "1.25", "2026-10-31T23:59:59.000Z");
+    const nextMonthEntry = await createEntry(null, "7.5", "2026-11-01T12:00:00.000Z");
+    const priorMonthEntry = await createEntry(null, "8.5", "2026-09-30T23:59:59.000Z");
+    const balances = await pool.query(
+      "SELECT id, balance_after_tonnes FROM plan_entries WHERE id = ANY($1::uuid[])",
+      [[entryA1.id, entryA2.id, entryB.id, mainEntry.id, nextMonthEntry.id, priorMonthEntry.id]],
+    );
+    const byId = new Map(balances.rows.map((row) => [row.id, Number(row.balance_after_tonnes)]));
+    assert.equal(byId.get(entryA2.id), 0.1469, "scenario B must not change scenario A's balance");
+    assert.equal(byId.get(entryB.id), 0.54321);
+    assert.equal(byId.get(mainEntry.id), 1.25, "main scenario must not include alternative or adjacent-month balances");
+    assert.equal(byId.get(nextMonthEntry.id), 7.5);
+    assert.equal(byId.get(priorMonthEntry.id), 8.5);
+    await api(`/api/planning/entries/${entryA1.id}`, {
+      method: "PATCH", status: 400, body: { scenarioId: scenarioB.id },
+    });
+    await api(`/api/planning/entries/${entryA1.id}`, {
+      method: "PATCH", status: 400, body: { date: "2026-11-01" },
+    });
+    await api("/api/logistics-plan/sync", {
+      method: "POST", status: 400,
+      body: { scenarioId: scenarioA.id, periodFrom: "2026-11-01", periodTo: "2026-11-30" },
+    });
+    await api(`/api/planning/entries/${entryA1.id}`, {
+      method: "PATCH", body: { notes: "isolation audit update" },
+    });
+    const cloned = await api("/api/planning/scenarios", {
+      method: "POST", status: 201,
+      body: { name: `Clone ${randomUUID()}`, cloneFrom: null, periodFrom: "2026-10-01", periodTo: "2026-10-31" },
+    });
+    scenarioIds.push(cloned.id);
+    const clonedRows = await pool.query("SELECT * FROM plan_entries WHERE scenario_id = $1", [cloned.id]);
+    planEntryIds.push(...clonedRows.rows.map((row) => row.id));
+    assert.equal(clonedRows.rowCount, 1, "copy only the selected month, including the last day's late entry");
+    assert.equal(Number(clonedRows.rows[0].volume_tonnes), 1.25);
 
     const entryQuery = (scenarioId) => {
       const params = new URLSearchParams({
@@ -204,6 +332,8 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     };
     const entriesA = await api(entryQuery(scenarioA.id));
     const entriesB = await api(entryQuery(scenarioB.id));
+    const mainEntries = await api(entryQuery(null));
+    assert.deepEqual(mainEntries.map((entry) => entry.id), [mainEntry.id]);
     assert.deepEqual(
       entriesA.map((entry) => entry.id).sort(),
       [entryA1.id, entryA2.id].sort(),
@@ -333,7 +463,7 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     const firstAutoRouteId = generatedRoutes[0].id;
     await api(`/api/planning/entries/${entryA1.id}`, {
       method: "PATCH",
-      body: { basisId: sourceBaseId, notes: "auto-resync audit coverage" },
+      body: { basisId: sourceBaseId, notes: "auto-resync audit coverage", volumeTonnes: "0.22345" },
     });
     await waitForAudit(firstAutoRouteId, "DELETE");
     let autoResyncedRoutes = [];
@@ -361,6 +491,9 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       ),
       "auto-resync records the retired route",
     );
+    const activeASnapshot = await api("/api/logistics-plan/sync/status?periodFrom=2026-10-01&periodTo=2026-10-31");
+    assert.equal(Number(activeASnapshot.sync.snapshotData.find((row) => row.id === entryA1.id).volumeTonnes), 0.22345);
+    assert.ok(activeASnapshot.sync.snapshotData.every((row) => row.scenarioId === scenarioA.id));
 
     const routeBeforeDensityId = generatedRoutes[0].id;
     await api(`/api/logistics-plan/sync/${syncA.id}/confirm-density`, {
@@ -419,6 +552,17 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       [routeB.id],
       "launching the second scenario replaces the first scenario in logistics",
     );
+    const resynced = await api("/api/logistics-plan/sync", {
+      method: "POST",
+      body: { scenarioId: scenarioB.id, periodFrom: "2026-10-01", periodTo: "2026-10-31" },
+    });
+    assert.deepEqual(resynced.snapshotData.map((entry) => entry.id), [entryB.id]);
+    const novemberSync = await api("/api/logistics-plan/sync", {
+      method: "POST", status: 201,
+      body: { scenarioId: null, periodFrom: "2026-11-01", periodTo: "2026-11-30" },
+    });
+    syncIds.push(novemberSync.id);
+    assert.deepEqual(novemberSync.snapshotData.map((entry) => entry.id), [nextMonthEntry.id]);
     await api("/api/logistics-plan/sync/cancel", {
       method: "POST",
       body: {
@@ -445,6 +589,28 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       deletedManualHistory.data.some((entry) => entry.operation === "DELETE"),
       "manually deleting a route is retained in history",
     );
+    const novemberStatus = await api("/api/logistics-plan/sync/status?periodFrom=2026-11-01&periodTo=2026-11-30");
+    assert.equal(novemberStatus.sync.id, novemberSync.id, "cancellation must not affect the adjacent month");
+    await api(`/api/planning/entries/${entryA2.id}`, { method: "DELETE" });
+    assert.deepEqual((await api(entryQuery(scenarioA.id))).map((row) => row.id), [entryA1.id]);
+    assert.equal((await api(entryQuery(scenarioB.id))).length, 1);
+    const auditDeadline = Date.now() + 5000;
+    let auditRows;
+    do {
+      auditRows = (await pool.query(
+        "SELECT * FROM audit_log WHERE entity_id = $1 AND operation = 'UPDATE'", [entryA1.id],
+      )).rows;
+      if (auditRows.length) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } while (Date.now() < auditDeadline);
+    const notesAudit = auditRows.filter((row) => row.new_data?.notes === "isolation audit update");
+    assert.equal(notesAudit.length, 1, "a partial update must produce one audit record");
+    assert.equal(notesAudit[0].entity_meta.__planningScenario, scenarioA.name);
+    assert.equal(notesAudit[0].entity_meta.__planningMonth, "2026-10");
+    assert.equal(notesAudit[0].old_data.scenarioId, scenarioA.id);
+    assert.equal(notesAudit[0].new_data.scenarioId, scenarioA.id);
+    assert.ok(notesAudit[0].user_id);
+    assert.deepEqual(notesAudit[0].changed_fields, ["notes"]);
   } finally {
     if (syncIds.length) {
       const generated = await pool.query(
@@ -487,6 +653,9 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       ]);
     }
     if (scenarioIds.length) {
+      for (const table of ["warehouse_supply_tags", "planning_comments", "free_volume_allocations", "supplier_allocated_volumes", "planning_top_level_volumes"]) {
+        await pool.query(`DELETE FROM ${table} WHERE scenario_id = ANY($1::uuid[])`, [scenarioIds]);
+      }
       await pool.query(
         "DELETE FROM audit_log WHERE entity_id = ANY($1::uuid[])",
         [scenarioIds],

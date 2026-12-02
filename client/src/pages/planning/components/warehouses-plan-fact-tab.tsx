@@ -60,7 +60,7 @@ export function WarehousesPlanFactTab({ period, scenarioId }: { period: Planning
 
       {warehouses.map((wh) => (
         <TabsContent key={wh.id} value={wh.id} className="mt-4">
-          <WarehousePlanPanel warehouseId={wh.id} period={period} scenarioId={scenarioId} />
+          <WarehousePlanPanel key={`${wh.id}:${period.from.toISOString()}:${scenarioId || ""}`} warehouseId={wh.id} period={period} scenarioId={scenarioId} />
         </TabsContent>
       ))}
     </Tabs>

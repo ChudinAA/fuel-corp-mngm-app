@@ -16,7 +16,7 @@
  */
 
 import { db } from "server/db";
-import { and, isNull, gte, lte, eq, sql } from "drizzle-orm";
+import { and, isNull, gte, lte, eq, sql, or } from "drizzle-orm";
 import {
   planEntries,
   warehouseBases,
@@ -140,7 +140,7 @@ export async function runAutoAssignment(opts: {
         and(
           isNull(planEntries.deletedAt),
           gte(planEntries.date, periodFrom),
-          lte(planEntries.date, periodTo),
+          sql`${planEntries.date} < ${periodTo}::date + interval '1 day'`,
           scenarioId ? eq(planEntries.scenarioId, scenarioId) : isNull(planEntries.scenarioId),
         ),
       ),
@@ -197,7 +197,10 @@ export async function runAutoAssignment(opts: {
           eq(logisticsPlanRoutes.status, "manual"),
           lte(logisticsPlanRoutes.dateStart, periodTo),
           gte(logisticsPlanRoutes.dateEnd, periodFrom),
-          ...(scenarioId ? [eq(logisticsPlanRoutes.scenarioId, scenarioId)] : []),
+          scenarioId ? eq(logisticsPlanRoutes.scenarioId, scenarioId) : isNull(logisticsPlanRoutes.scenarioId),
+          sql`${logisticsPlanRoutes.periodFrom}::date = ${periodFrom}::date`,
+          sql`${logisticsPlanRoutes.periodTo}::date = ${periodTo}::date`,
+          or(eq(logisticsPlanRoutes.syncId, syncId), isNull(logisticsPlanRoutes.syncId)),
         ),
       ),
 

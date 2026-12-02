@@ -26,6 +26,7 @@ import {
   type InsertLogisticsPlanNotification,
 } from "@shared/schema";
 import type { ILogisticsPlanStorage } from "./types";
+import { preservePlanningScope, validatePlanningScope } from "../../planning/scope";
 
 export class LogisticsPlanStorage implements ILogisticsPlanStorage {
   // ========== TRANSPORT UNITS ==========
@@ -172,10 +173,15 @@ export class LogisticsPlanStorage implements ILogisticsPlanStorage {
   async getPlanRoutes(filters?: { periodFrom?: string; periodTo?: string; scenarioId?: string; transportUnitId?: string }): Promise<LogisticsPlanRoute[]> {
     const conditions = [isNull(logisticsPlanRoutes.deletedAt)];
     if (filters?.periodFrom) {
-      conditions.push(gte(logisticsPlanRoutes.dateStart, filters.periodFrom));
+      conditions.push(sql`${logisticsPlanRoutes.periodFrom}::date = ${filters.periodFrom}::date`);
     }
     if (filters?.periodTo) {
-      conditions.push(lte(logisticsPlanRoutes.dateStart, filters.periodTo));
+      conditions.push(sql`${logisticsPlanRoutes.periodTo}::date = ${filters.periodTo}::date`);
+    }
+    if (filters?.periodFrom && filters?.periodTo) {
+      const active = (await this.getActiveSyncs(filters.periodFrom, filters.periodTo))[0];
+      if (!active) return [];
+      conditions.push(or(eq(logisticsPlanRoutes.syncId, active.id), isNull(logisticsPlanRoutes.syncId))!);
     }
     if (filters?.scenarioId) {
       conditions.push(eq(logisticsPlanRoutes.scenarioId, filters.scenarioId));
@@ -203,11 +209,33 @@ export class LogisticsPlanStorage implements ILogisticsPlanStorage {
   }
 
   async createPlanRoute(data: InsertLogisticsPlanRoute): Promise<LogisticsPlanRoute> {
+    await validatePlanningScope(data);
+    if (data.planEntryId) {
+      const [entry] = await db.select().from(planEntries).where(and(
+        eq(planEntries.id, data.planEntryId), isNull(planEntries.deletedAt),
+      ));
+      if (!entry || (entry.scenarioId || null) !== (data.scenarioId || null) ||
+          entry.date.slice(0, 7) !== data.periodFrom?.slice(0, 7)) {
+        throw new Error("Запись плана не принадлежит сценарию и месяцу маршрута");
+      }
+    }
+    if (data.periodFrom && data.periodTo) {
+      const sync = await this.getSyncByPeriodAndScenario(data.periodFrom, data.periodTo, data.scenarioId);
+      if (data.syncId && data.syncId !== sync?.id) throw new Error("Запуск маршрута не совпадает с активным планом");
+      data = { ...data, syncId: sync?.id || null };
+    }
     const [created] = await db.insert(logisticsPlanRoutes).values(data).returning();
     return created;
   }
 
   async updatePlanRoute(id: string, data: Partial<InsertLogisticsPlanRoute>): Promise<LogisticsPlanRoute | undefined> {
+    const existing = await this.getPlanRoute(id);
+    if (!existing) return undefined;
+    preservePlanningScope(existing, data);
+    if (("syncId" in data && data.syncId !== existing.syncId) ||
+        ("planEntryId" in data && data.planEntryId !== existing.planEntryId)) {
+      throw new Error("Нельзя менять запуск или исходную запись маршрута");
+    }
     const [updated] = await db
       .update(logisticsPlanRoutes)
       .set({ ...data, updatedAt: sql`NOW()` })
@@ -228,7 +256,7 @@ export class LogisticsPlanStorage implements ILogisticsPlanStorage {
     const conditions = [
       isNull(planEntries.deletedAt),
       gte(planEntries.date, periodFrom),
-      lte(planEntries.date, periodTo),
+      sql`${planEntries.date} < ${periodTo}::date + interval '1 day'`,
     ];
     if (scenarioId) {
       conditions.push(eq(planEntries.scenarioId, scenarioId));
@@ -239,6 +267,11 @@ export class LogisticsPlanStorage implements ILogisticsPlanStorage {
 
     // Fetch all assigned planEntryIds regardless of dateStart (route may start before period)
     const routeConds = [isNull(logisticsPlanRoutes.deletedAt)];
+    const active = await this.getSyncByPeriodAndScenario(periodFrom, periodTo, scenarioId);
+    if (!active) return [];
+    routeConds.push(sql`${logisticsPlanRoutes.periodFrom}::date = ${periodFrom}::date`);
+    routeConds.push(sql`${logisticsPlanRoutes.periodTo}::date = ${periodTo}::date`);
+    routeConds.push(or(eq(logisticsPlanRoutes.syncId, active.id), isNull(logisticsPlanRoutes.syncId))!);
     if (scenarioId) {
       routeConds.push(eq(logisticsPlanRoutes.scenarioId, scenarioId));
     } else {
@@ -351,6 +384,7 @@ export class LogisticsPlanStorage implements ILogisticsPlanStorage {
     const conditions: any[] = [
       eq(logisticsMonthlySyncs.status, "active"),
       sql`date_trunc('month', ${logisticsMonthlySyncs.periodFrom}) = date_trunc('month', ${periodFrom}::timestamp)`,
+      sql`date_trunc('month', ${logisticsMonthlySyncs.periodTo}) = date_trunc('month', ${periodTo}::timestamp)`,
     ];
     if (scenarioId) {
       conditions.push(eq(logisticsMonthlySyncs.scenarioId, scenarioId));

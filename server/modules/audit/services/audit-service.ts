@@ -1,6 +1,6 @@
 import { db } from "../../../db";
 import { auditLog, InsertAuditLog, AuditOperation, EntityType, AUDIT_OPERATIONS } from "../entities/audit";
-import { eq, and, desc, or, sql } from "drizzle-orm";
+import { eq, and, desc, or, sql, inArray } from "drizzle-orm";
 import { getChangedFields } from "../utils/audit-utils";
 import { storage } from "../../../storage/index";
 import {
@@ -9,8 +9,10 @@ import {
   nomenclature,
   nomenclatureTypes,
   unitsOfMeasure,
+  planningScenarios,
+  planEntries,
+  freeVolumeAllocations,
 } from "@shared/schema";
-import { planningScenarios } from "../../planning/entities/planning";
 import { formatPricePerTonne } from "@shared/units";
 
 // Audit payloads may preserve old rates for historical comparison only.
@@ -339,6 +341,24 @@ export class AuditService {
 
       // Resolve human-readable names for FK fields (buyerId, supplierId, etc.)
       const resolvedMeta = await this.resolveFkNames(oldData, newData);
+      if (["plan_entries", "free_volume_allocations", "supplier_allocated_volumes",
+        "planning_top_level_volumes", "planning_comments", "planning_scenarios", "warehouse_supply_tags"].includes(entityType)) {
+        const snapshot = operation === "DELETE" ? oldData : { ...oldData, ...newData };
+        const scenarioId = entityType === "planning_scenarios" ? entityId : snapshot?.scenarioId;
+        let scenario;
+        if (scenarioId) {
+          [scenario] = await db.select().from(planningScenarios).where(eq(planningScenarios.id, scenarioId));
+        }
+        resolvedMeta.__planningScenario = scenario?.name || (scenarioId ? "Сценарий удалён" : "Основной");
+        let parentDate: string | undefined;
+        if (entityType === "planning_comments" && ["plan_entry", "free_volume_allocation"].includes(snapshot?.entityType)) {
+          const table = snapshot.entityType === "plan_entry" ? planEntries : freeVolumeAllocations;
+          const [parent] = await db.select({ date: table.date }).from(table).where(eq(table.id, snapshot.entityId));
+          parentDate = parent?.date;
+        }
+        const month = (snapshot?.date || snapshot?.periodFrom || parentDate || scenario?.periodFrom)?.slice(0, 7);
+        if (month) resolvedMeta.__planningMonth = month;
+      }
       // Merge extra metadata (e.g. __dealLabel) if provided
       const entityMeta = options.extraMeta
         ? { ...resolvedMeta, ...options.extraMeta }
@@ -560,7 +580,10 @@ export class AuditService {
     offset = 0,
     scope?: { periodFrom?: string; periodTo?: string; scenarioId?: string | null },
   ) {
-    const conditions: any[] = [eq(auditLog.entityType, entityType)];
+    const conditions: any[] = [entityType === "planning"
+      ? inArray(auditLog.entityType, ["plan_entries", "free_volume_allocations", "supplier_allocated_volumes",
+          "planning_top_level_volumes", "planning_comments", "planning_scenarios", "warehouse_supply_tags"])
+      : eq(auditLog.entityType, entityType)];
     if (entityType === "logistics_plan_routes") {
       const matchesPeriod = (data: any) =>
         sql`(

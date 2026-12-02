@@ -272,7 +272,7 @@ export default function PlanningPage() {
         </TabsList>
 
         <TabsContent value="volumes" className="mt-4">
-          <VolumesTab period={period} scenarioId={scenarioId} />
+          <VolumesTab key={`${periodFrom}:${scenarioId || ""}`} period={period} scenarioId={scenarioId} />
         </TabsContent>
 
         <TabsContent value="warehouses" className="mt-4">
@@ -283,7 +283,7 @@ export default function PlanningPage() {
       <AuditPanel
         open={auditOpen}
         onOpenChange={setAuditOpen}
-        entityType="plan_entries"
+        entityType="planning"
         entityName="Планирование"
       />
       <AlertDialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>

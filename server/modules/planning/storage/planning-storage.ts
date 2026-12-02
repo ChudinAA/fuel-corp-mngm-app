@@ -1,4 +1,5 @@
 import { eq, and, gte, lte, isNull, asc, or, sql, inArray } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import { db } from "server/db";
 import {
   planEntries,
@@ -22,6 +23,7 @@ import {
   movement,
 } from "@shared/schema";
 import { SOURCE_TYPE } from "@shared/constants";
+import { planningMonth, preservePlanningScope, validatePlanningScope } from "../scope";
 import type {
   IPlanningStorage,
   PlanEntry,
@@ -89,7 +91,8 @@ function buildScenarioFilter(col: any, scenarioId?: string | null) {
 }
 
 export class PlanningStorage implements IPlanningStorage {
-  private async recalculateWarehouseChain(warehouseId: string): Promise<void> {
+  private async recalculateWarehouseChain(warehouseId: string, date: string, scenarioId?: string | null): Promise<void> {
+    const { periodFrom, periodTo } = planningMonth(date);
     const warehouse = await db.query.warehouses.findFirst({
       where: eq(warehouses.id, warehouseId),
     });
@@ -97,7 +100,10 @@ export class PlanningStorage implements IPlanningStorage {
       .select()
       .from(planEntries)
       .where(
-        and(eq(planEntries.warehouseId, warehouseId), isNull(planEntries.deletedAt)),
+        and(eq(planEntries.warehouseId, warehouseId), isNull(planEntries.deletedAt),
+          buildScenarioFilter(planEntries.scenarioId, scenarioId),
+          gte(planEntries.date, periodFrom),
+          sql`${planEntries.date} < ${periodTo}::date + interval '1 day'`),
       )
       .orderBy(asc(planEntries.date), asc(planEntries.createdAt));
 
@@ -142,7 +148,7 @@ export class PlanningStorage implements IPlanningStorage {
           eq(planEntries.warehouseId, warehouseId),
           isNull(planEntries.deletedAt),
           gte(planEntries.date, dateFrom),
-          lte(planEntries.date, dateTo),
+          sql`${planEntries.date} < ${dateTo}::date + interval '1 day'`,
           buildScenarioFilter(planEntries.scenarioId, scenarioId),
         ),
       )
@@ -197,6 +203,7 @@ export class PlanningStorage implements IPlanningStorage {
   }
 
   async createPlanEntry(data: InsertPlanEntry): Promise<PlanEntry> {
+    await validatePlanningScope(data);
     const [created] = await db
       .insert(planEntries)
       .values({
@@ -205,7 +212,7 @@ export class PlanningStorage implements IPlanningStorage {
         ...normalizePlanningBalanceFields(data),
       })
       .returning();
-    await this.recalculateWarehouseChain(created.warehouseId);
+    await this.recalculateWarehouseChain(created.warehouseId, created.date, created.scenarioId);
     const refreshed = await this.getPlanEntry(created.id);
     return refreshed!;
   }
@@ -217,6 +224,8 @@ export class PlanningStorage implements IPlanningStorage {
   ): Promise<PlanEntry | undefined> {
     const existing = await this.getPlanEntry(id);
     if (!existing) return undefined;
+    preservePlanningScope(existing, data);
+    await validatePlanningScope({ ...existing, ...data });
 
     const [updated] = await db
       .update(planEntries)
@@ -230,7 +239,10 @@ export class PlanningStorage implements IPlanningStorage {
       .where(eq(planEntries.id, id))
       .returning();
 
-    await this.recalculateWarehouseChain(updated.warehouseId);
+    await this.recalculateWarehouseChain(updated.warehouseId, updated.date, updated.scenarioId);
+    if (existing.warehouseId !== updated.warehouseId) {
+      await this.recalculateWarehouseChain(existing.warehouseId, existing.date, existing.scenarioId);
+    }
     return this.getPlanEntry(id);
   }
 
@@ -243,7 +255,7 @@ export class PlanningStorage implements IPlanningStorage {
       .set({ deletedAt: sql`NOW()`, deletedById: userId })
       .where(eq(planEntries.id, id));
 
-    await this.recalculateWarehouseChain(existing.warehouseId);
+    await this.recalculateWarehouseChain(existing.warehouseId, existing.date, existing.scenarioId);
     return true;
   }
 
@@ -258,7 +270,7 @@ export class PlanningStorage implements IPlanningStorage {
           eq(freeVolumeAllocations.warehouseId, warehouseId),
           isNull(freeVolumeAllocations.deletedAt),
           gte(freeVolumeAllocations.date, dateFrom),
-          lte(freeVolumeAllocations.date, dateTo),
+          sql`${freeVolumeAllocations.date} < ${dateTo}::date + interval '1 day'`,
           buildScenarioFilter(freeVolumeAllocations.scenarioId, scenarioId),
         )
       : isNull(freeVolumeAllocations.deletedAt);
@@ -304,6 +316,7 @@ export class PlanningStorage implements IPlanningStorage {
   async createFreeVolumeAllocation(
     data: InsertFreeVolumeAllocation,
   ): Promise<FreeVolumeAllocation> {
+    await validatePlanningScope(data);
     const [created] = await db
       .insert(freeVolumeAllocations)
       .values({ ...data, ...normalizePlanningVolumeFields(data) })
@@ -316,6 +329,12 @@ export class PlanningStorage implements IPlanningStorage {
     data: Partial<InsertFreeVolumeAllocation>,
     userId?: string,
   ): Promise<FreeVolumeAllocation | undefined> {
+    const existing = await db.query.freeVolumeAllocations.findFirst({
+      where: and(eq(freeVolumeAllocations.id, id), isNull(freeVolumeAllocations.deletedAt)),
+    });
+    if (!existing) return undefined;
+    preservePlanningScope(existing, data);
+    await validatePlanningScope({ ...existing, ...data });
     const [updated] = await db
       .update(freeVolumeAllocations)
       .set({
@@ -375,6 +394,7 @@ export class PlanningStorage implements IPlanningStorage {
   async upsertSupplierAllocatedVolume(
     data: InsertSupplierAllocatedVolume,
   ): Promise<SupplierAllocatedVolume> {
+    await validatePlanningScope(data);
     const existing = await db.query.supplierAllocatedVolumes.findFirst({
       where: and(
         eq(supplierAllocatedVolumes.supplierId, data.supplierId),
@@ -501,6 +521,8 @@ export class PlanningStorage implements IPlanningStorage {
     periodTo?: string,
     scenarioId?: string | null,
   ): Promise<PlanningCommentWithUser[]> {
+    // Individual row IDs already identify the scope; old comments may have no scenario.
+    const rowComment = entityType === "plan_entry" || entityType === "free_volume_allocation";
     const rows = await db
       .select()
       .from(planningComments)
@@ -511,7 +533,7 @@ export class PlanningStorage implements IPlanningStorage {
           eq(planningComments.fieldKey, fieldKey),
           periodFrom ? eq(planningComments.periodFrom, periodFrom) : isNull(planningComments.periodFrom),
           periodTo ? eq(planningComments.periodTo, periodTo) : isNull(planningComments.periodTo),
-          buildScenarioFilter(planningComments.scenarioId, scenarioId),
+          rowComment ? undefined : buildScenarioFilter(planningComments.scenarioId, scenarioId),
         ),
       )
       .orderBy(asc(planningComments.createdAt));
@@ -538,6 +560,15 @@ export class PlanningStorage implements IPlanningStorage {
   }
 
   async createPlanningComment(data: InsertPlanningComment): Promise<PlanningComment> {
+    await validatePlanningScope(data);
+    // Comments on individual rows inherit that row's context, including legacy comments.
+    const table = data.entityType === "plan_entry" ? planEntries
+      : data.entityType === "free_volume_allocation" ? freeVolumeAllocations : null;
+    if (table) {
+      const [parent] = await db.select().from(table).where(and(eq(table.id, data.entityId), isNull(table.deletedAt)));
+      if (!parent) throw new Error("Запись комментария не найдена");
+      data = { ...data, scenarioId: parent.scenarioId, periodFrom: null, periodTo: null };
+    }
     const [created] = await db.insert(planningComments).values(data).returning();
     return created;
   }
@@ -798,7 +829,7 @@ export class PlanningStorage implements IPlanningStorage {
           isNull(planEntries.deletedAt),
           eq(planEntries.type, "income"),
           gte(planEntries.date, periodFrom),
-          lte(planEntries.date, periodTo),
+          sql`${planEntries.date} < ${periodTo}::date + interval '1 day'`,
           buildScenarioFilter(planEntries.scenarioId, scenarioId),
         ),
       );
@@ -810,7 +841,7 @@ export class PlanningStorage implements IPlanningStorage {
         and(
           isNull(freeVolumeAllocations.deletedAt),
           gte(freeVolumeAllocations.date, periodFrom),
-          lte(freeVolumeAllocations.date, periodTo),
+          sql`${freeVolumeAllocations.date} < ${periodTo}::date + interval '1 day'`,
           buildScenarioFilter(freeVolumeAllocations.scenarioId, scenarioId),
         ),
       );
@@ -954,7 +985,7 @@ export class PlanningStorage implements IPlanningStorage {
         and(
           isNull(planEntries.deletedAt),
           gte(planEntries.date, periodFrom),
-          lte(planEntries.date, periodTo),
+          sql`${planEntries.date} < ${periodTo}::date + interval '1 day'`,
           buildScenarioFilter(planEntries.scenarioId, scenarioId),
         ),
       )
@@ -1014,7 +1045,7 @@ export class PlanningStorage implements IPlanningStorage {
           isNull(planEntries.deletedAt),
           eq(planEntries.type, "expense"),
           gte(planEntries.date, periodFrom),
-          lte(planEntries.date, periodTo),
+          sql`${planEntries.date} < ${periodTo}::date + interval '1 day'`,
           buildScenarioFilter(planEntries.scenarioId, scenarioId),
         ),
       );
@@ -1107,9 +1138,11 @@ export class PlanningStorage implements IPlanningStorage {
     data: Partial<InsertPlanningScenario>,
     userId?: string,
   ): Promise<PlanningScenario | undefined> {
+    // A scenario's month is its identity; renaming must not move all of its data.
+    const { name, description, isActive } = data;
     const [updated] = await db
       .update(planningScenarios)
-      .set({ ...data, updatedAt: sql`NOW()`, updatedById: userId })
+      .set({ name, description, isActive, updatedAt: sql`NOW()`, updatedById: userId })
       .where(eq(planningScenarios.id, id))
       .returning();
     return updated;
@@ -1127,7 +1160,9 @@ export class PlanningStorage implements IPlanningStorage {
     sourceScenarioId: string | null,
     newScenarioData: InsertPlanningScenario,
   ): Promise<PlanningScenario> {
-    const [created] = await db.insert(planningScenarios).values(newScenarioData).returning();
+    await validatePlanningScope({ ...newScenarioData, scenarioId: sourceScenarioId });
+    return db.transaction(async (tx) => {
+    const [created] = await tx.insert(planningScenarios).values(newScenarioData).returning();
     const newId = created.id;
     const monthFrom = newScenarioData.periodFrom;
     const monthTo = newScenarioData.periodTo;
@@ -1145,16 +1180,18 @@ export class PlanningStorage implements IPlanningStorage {
 
     const monthConditions = monthFrom && monthTo;
     const [sourcePlanEntries, sourceAllocatedVols, sourceFreeAllocs, sourceTopLevel] = await Promise.all([
-      db.select().from(planEntries).where(and(isNull(planEntries.deletedAt), scenarioFilter, ...(monthConditions ? [gte(planEntries.date, monthFrom), lte(planEntries.date, monthTo)] : []))),
-      db.select().from(supplierAllocatedVolumes).where(and(isNull(supplierAllocatedVolumes.deletedAt), allocFilter, ...(monthConditions ? [eq(supplierAllocatedVolumes.periodFrom, monthFrom), eq(supplierAllocatedVolumes.periodTo, monthTo)] : []))),
-      db.select().from(freeVolumeAllocations).where(and(isNull(freeVolumeAllocations.deletedAt), freeAllocFilter, ...(monthConditions ? [gte(freeVolumeAllocations.date, monthFrom), lte(freeVolumeAllocations.date, monthTo)] : []))),
-      db.select().from(planningTopLevelVolumes).where(and(isNull(planningTopLevelVolumes.deletedAt), topLevelFilter, ...(monthConditions ? [lte(planningTopLevelVolumes.periodFrom, monthTo), gte(planningTopLevelVolumes.periodTo, monthFrom)] : []))),
+      tx.select().from(planEntries).where(and(isNull(planEntries.deletedAt), scenarioFilter, ...(monthConditions ? [gte(planEntries.date, monthFrom), sql`${planEntries.date} < ${monthTo}::date + interval '1 day'`] : []))),
+      tx.select().from(supplierAllocatedVolumes).where(and(isNull(supplierAllocatedVolumes.deletedAt), allocFilter, ...(monthConditions ? [eq(supplierAllocatedVolumes.periodFrom, monthFrom), eq(supplierAllocatedVolumes.periodTo, monthTo)] : []))),
+      tx.select().from(freeVolumeAllocations).where(and(isNull(freeVolumeAllocations.deletedAt), freeAllocFilter, ...(monthConditions ? [gte(freeVolumeAllocations.date, monthFrom), sql`${freeVolumeAllocations.date} < ${monthTo}::date + interval '1 day'`] : []))),
+      tx.select().from(planningTopLevelVolumes).where(and(isNull(planningTopLevelVolumes.deletedAt), topLevelFilter, ...(monthConditions ? [lte(planningTopLevelVolumes.periodFrom, monthTo), gte(planningTopLevelVolumes.periodTo, monthFrom)] : []))),
     ]);
+    const copiedIds = new Map([...sourcePlanEntries, ...sourceFreeAllocs].map((row) => [row.id, randomUUID()]));
 
     if (sourcePlanEntries.length > 0) {
-      await db.insert(planEntries).values(
+      await tx.insert(planEntries).values(
         sourcePlanEntries.map(({ id, createdAt, updatedAt, deletedAt, deletedById, ...rest }) => ({
           ...rest,
+          id: copiedIds.get(id),
           scenarioId: newId,
           createdById: newScenarioData.createdById,
         })),
@@ -1162,7 +1199,7 @@ export class PlanningStorage implements IPlanningStorage {
     }
 
     if (sourceAllocatedVols.length > 0) {
-      await db.insert(supplierAllocatedVolumes).values(
+      await tx.insert(supplierAllocatedVolumes).values(
         sourceAllocatedVols.map(({ id, createdAt, updatedAt, deletedAt, deletedById, ...rest }) => ({
           ...rest,
           scenarioId: newId,
@@ -1172,9 +1209,10 @@ export class PlanningStorage implements IPlanningStorage {
     }
 
     if (sourceFreeAllocs.length > 0) {
-      await db.insert(freeVolumeAllocations).values(
+      await tx.insert(freeVolumeAllocations).values(
         sourceFreeAllocs.map(({ id, createdAt, updatedAt, deletedAt, deletedById, ...rest }) => ({
           ...rest,
+          id: copiedIds.get(id),
           scenarioId: newId,
           createdById: newScenarioData.createdById,
         })),
@@ -1182,7 +1220,7 @@ export class PlanningStorage implements IPlanningStorage {
     }
 
     if (sourceTopLevel.length > 0) {
-      await db.insert(planningTopLevelVolumes).values(
+      await tx.insert(planningTopLevelVolumes).values(
         sourceTopLevel.map(({ id, createdAt, updatedAt, deletedAt, deletedById, ...rest }) => ({
           ...rest,
           ...(monthConditions ? { periodFrom: monthFrom, periodTo: monthTo } : {}),
@@ -1192,7 +1230,30 @@ export class PlanningStorage implements IPlanningStorage {
       );
     }
 
+    const tags = await tx.select().from(warehouseSupplyTags).where(and(
+      isNull(warehouseSupplyTags.deletedAt), buildScenarioFilter(warehouseSupplyTags.scenarioId, sourceScenarioId),
+    ));
+    if (tags.length) await tx.insert(warehouseSupplyTags).values(tags.map(({ id, createdAt, deletedAt, deletedById, ...row }) => ({
+      ...row, scenarioId: newId, createdById: newScenarioData.createdById,
+    })));
+    const parentIds = [...copiedIds.keys()];
+    const comments = await tx.select().from(planningComments).where(or(
+      and(
+        buildScenarioFilter(planningComments.scenarioId, sourceScenarioId),
+        monthFrom ? eq(planningComments.periodFrom, monthFrom) : undefined,
+        monthTo ? eq(planningComments.periodTo, monthTo) : undefined,
+      ),
+      parentIds.length ? and(
+        inArray(planningComments.entityType, ["plan_entry", "free_volume_allocation"]),
+        inArray(planningComments.entityId, parentIds),
+      ) : undefined,
+    ));
+    if (comments.length) await tx.insert(planningComments).values(comments.map(({ id, createdAt, ...row }) => ({
+      ...row, entityId: copiedIds.get(row.entityId) || row.entityId, scenarioId: newId,
+      userId: newScenarioData.createdById || row.userId,
+    })));
     return created;
+    });
   }
 
   // ============ TOP-LEVEL VOLUMES ============
@@ -1245,6 +1306,7 @@ export class PlanningStorage implements IPlanningStorage {
   }
 
   async createTopLevelVolume(data: InsertPlanningTopLevelVolume): Promise<PlanningTopLevelVolume> {
+    await validatePlanningScope(data);
     const [created] = await db
       .insert(planningTopLevelVolumes)
       .values({ ...data, ...normalizePlanningVolumeFields(data) })
@@ -1257,6 +1319,12 @@ export class PlanningStorage implements IPlanningStorage {
     data: Partial<InsertPlanningTopLevelVolume>,
     userId?: string,
   ): Promise<PlanningTopLevelVolume | undefined> {
+    const existing = await db.query.planningTopLevelVolumes.findFirst({
+      where: and(eq(planningTopLevelVolumes.id, id), isNull(planningTopLevelVolumes.deletedAt)),
+    });
+    if (!existing) return undefined;
+    preservePlanningScope(existing, data);
+    await validatePlanningScope({ ...existing, ...data });
     const [updated] = await db
       .update(planningTopLevelVolumes)
       .set({
@@ -1351,6 +1419,7 @@ export class PlanningStorage implements IPlanningStorage {
   }
 
   async createWarehouseSupplyTag(data: InsertWarehouseSupplyTag): Promise<WarehouseSupplyTag> {
+    await validatePlanningScope(data);
     const [created] = await db.insert(warehouseSupplyTags).values(data).returning();
     return created;
   }

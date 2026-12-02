@@ -81,6 +81,7 @@ const ALWAYS_SKIP = new Set([
 
 // Поля разрешены только для конкретных сущностей (переопределяют ALWAYS_SKIP)
 const ENTITY_SPECIFIC_SHOW: Record<string, Set<string>> = {
+  plan_entries: new Set(["counterpartyId", "basisId"]),
   exchange_advance_cards: new Set(["currentBalance"]),
   // Склады: базисы, услуги, связанный поставщик
   warehouses: new Set([
@@ -232,7 +233,7 @@ const ENUM_MAP: Record<string, Record<string, string>> = {
     // logistics_plan_routes
     route: "Маршрут", return: "Возврат", idle: "Простой",
     // plan_entries
-    supply: "Приход", expense: "Расход", balance: "Остаток",
+    supply: "Приход", income: "Приход", expense: "Расход", balance: "Остаток",
   },
   status: {
     active: "Активен", inactive: "Неактивен", pending: "Ожидает",
@@ -649,6 +650,7 @@ export function getEntitySummary(
   entry: AuditEntry,
   entityType: string
 ): string | null {
+  if (entityType === "planning") entityType = entry.entityType;
   const data =
     entry.operation === "DELETE" ? entry.oldData : entry.newData;
   if (!data) return null;
@@ -896,8 +898,8 @@ export function getEntitySummary(
       const tp = data.type
         ? (ENUM_MAP.type[String(data.type)] || String(data.type))
         : null;
-      const vol = normalizeNum(data.volume);
-      return p(shortDate(data.date), tp, vol ? `${formatTonnes(vol)} т` : null);
+      const vol = normalizeNum(data.volumeTonnes ?? data.volume);
+      return p(shortDate(data.date), tp, vol !== null ? `${formatTonnes(vol)} т` : null);
     }
 
     case "logistics_plan_routes": {

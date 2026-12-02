@@ -14,3 +14,9 @@ The shared Combobox clears its current value when its already-selected option is
 **Why:** the foreign-refueling browser flow appeared to lose its basis because the test clicked the auto-selected option, triggering the component's explicit toggle-off behavior.
 
 **How to apply:** inspect the target trigger after changing prerequisite fields. Assert an automatic selection directly; click an option only when it differs from the current value. Continue to verify the trigger label and dependent prices after each change.
+
+Radix tab triggers may not activate through a programmatic DOM `.click()`. Use focus plus Enter, or a real pointer action, and then wait for the target tab's content.
+
+**Why:** A planning browser test successfully found and clicked the warehouse tab but never activated it; waiting longer could not fix the missing activation.
+
+**How to apply:** Distinguish tab activation from content loading before adding waits or diagnosing missing fixture rows.

@@ -1,10 +1,9 @@
 import type { Express } from "express";
 import { z } from "zod";
-import { eq, and, isNull, gte, lte } from "drizzle-orm";
+import { eq, and, isNull, gte, lte, sql } from "drizzle-orm";
 import { storage } from "../../../storage/index";
 import { db } from "server/db";
 import { requireAuth, requirePermission as requirePermissionGuard, requireAnyPermission } from "../../../middleware/middleware";
-import { auditLog } from "../../audit/middleware/audit-middleware";
 import { ENTITY_TYPES, AUDIT_OPERATIONS } from "../../audit/entities/audit";
 import { AuditService } from "../../audit/services/audit-service";
 import {
@@ -22,6 +21,8 @@ import {
   logisticsPlanRoutes,
 } from "@shared/schema";
 import { normalizePlanningVolumeFields } from "../unit-calculations";
+import { planningMonth, PlanningScopeError } from "../scope";
+import { registerPlanningAudit } from "../audit";
 
 // The monthly planning routes keep their existing action permissions, but page
 // reads are isolated from the logistics planning page.
@@ -61,9 +62,7 @@ async function autoResyncIfNeeded(
   context?: any,
 ) {
   try {
-    const d = new Date(entryDate);
-    const periodFrom = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
-    const periodTo = new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().slice(0, 10);
+    const { periodFrom, periodTo } = planningMonth(entryDate);
 
     const existingSync = await storage.logisticsPlan.getSyncByPeriodAndScenario(
       periodFrom,
@@ -76,7 +75,7 @@ async function autoResyncIfNeeded(
     const conditions: any[] = [
       isNull(planEntries.deletedAt),
       gte(planEntries.date, periodFrom),
-      lte(planEntries.date, periodTo),
+      sql`${planEntries.date} < ${periodTo}::date + interval '1 day'`,
       scenarioId ? eq(planEntries.scenarioId, scenarioId) : isNull(planEntries.scenarioId),
     ];
     const entries = await db.select().from(planEntries).where(and(...conditions));
@@ -134,6 +133,7 @@ async function autoResyncIfNeeded(
 }
 
 export function registerPlanningRoutes(app: Express) {
+  registerPlanningAudit(app);
   // ---- Plan entries ----
   app.get(
     "/api/planning/entries",
@@ -163,11 +163,6 @@ export function registerPlanningRoutes(app: Express) {
     "/api/planning/entries",
     requireAuth,
     requirePermission("planning", "create"),
-    auditLog({
-      entityType: ENTITY_TYPES.PLAN_ENTRY,
-      operation: AUDIT_OPERATIONS.CREATE,
-      getNewData: (req) => req.body,
-    }),
     async (req, res) => {
       try {
         const body = req.body;
@@ -192,7 +187,7 @@ export function registerPlanningRoutes(app: Express) {
           return res.status(400).json({ message: error.errors[0].message });
         }
         console.error("Error creating plan entry:", error);
-        res.status(500).json({ message: "Ошибка создания плановой записи" });
+        res.status(error instanceof PlanningScopeError ? 400 : 500).json({ message: error instanceof PlanningScopeError ? error.message : "Ошибка создания плановой записи" });
       }
     },
   );
@@ -201,13 +196,6 @@ export function registerPlanningRoutes(app: Express) {
     "/api/planning/entries/:id",
     requireAuth,
     requirePermission("planning", "edit"),
-    auditLog({
-      entityType: ENTITY_TYPES.PLAN_ENTRY,
-      operation: AUDIT_OPERATIONS.UPDATE,
-      getEntityId: (req) => req.params.id,
-      getOldData: async (req) => storage.planning.getPlanEntry(req.params.id),
-      getNewData: (req) => req.body,
-    }),
     async (req, res) => {
       try {
         const settings = await storage.planning.getPlanningSettings();
@@ -228,8 +216,8 @@ export function registerPlanningRoutes(app: Express) {
         const body = req.body;
         const sanitized = {
           ...body,
-          counterpartyId: body.counterpartyId || null,
-          basisId: body.basisId || null,
+          ...(body.counterpartyId !== undefined ? { counterpartyId: body.counterpartyId || null } : {}),
+          ...(body.basisId !== undefined ? { basisId: body.basisId || null } : {}),
           updatedById: String(req.session.userId),
         };
         const updated = await storage.planning.updatePlanEntry(
@@ -265,12 +253,6 @@ export function registerPlanningRoutes(app: Express) {
     "/api/planning/entries/:id",
     requireAuth,
     requirePermission("planning", "delete"),
-    auditLog({
-      entityType: ENTITY_TYPES.PLAN_ENTRY,
-      operation: AUDIT_OPERATIONS.DELETE,
-      getEntityId: (req) => req.params.id,
-      getOldData: async (req) => storage.planning.getPlanEntry(req.params.id),
-    }),
     async (req, res) => {
       try {
         const settings = await storage.planning.getPlanningSettings();
@@ -334,11 +316,6 @@ export function registerPlanningRoutes(app: Express) {
     "/api/planning/allocations",
     requireAuth,
     requirePermission("planning", "create"),
-    auditLog({
-      entityType: ENTITY_TYPES.FREE_VOLUME_ALLOCATION,
-      operation: AUDIT_OPERATIONS.CREATE,
-      getNewData: (req) => req.body,
-    }),
     async (req, res) => {
       try {
         const data = insertFreeVolumeAllocationSchema.parse({
@@ -353,7 +330,7 @@ export function registerPlanningRoutes(app: Express) {
           return res.status(400).json({ message: error.errors[0].message });
         }
         console.error("Error creating allocation:", error);
-        res.status(500).json({ message: "Ошибка создания распределения" });
+        res.status(error instanceof PlanningScopeError ? 400 : 500).json({ message: error instanceof PlanningScopeError ? error.message : "Ошибка создания распределения" });
       }
     },
   );
@@ -362,16 +339,6 @@ export function registerPlanningRoutes(app: Express) {
     "/api/planning/allocations/:id",
     requireAuth,
     requirePermission("planning", "edit"),
-    auditLog({
-      entityType: ENTITY_TYPES.FREE_VOLUME_ALLOCATION,
-      operation: AUDIT_OPERATIONS.UPDATE,
-      getEntityId: (req) => req.params.id,
-      getOldData: async (req) => {
-        const rows = await storage.planning.getFreeVolumeAllocations("", "", "");
-        return rows.find((r: any) => r.id === req.params.id);
-      },
-      getNewData: (req) => req.body,
-    }),
     async (req, res) => {
       try {
         const updated = await storage.planning.updateFreeVolumeAllocation(
@@ -383,7 +350,7 @@ export function registerPlanningRoutes(app: Express) {
         res.json(updated);
       } catch (error: any) {
         console.error("Error updating allocation:", error);
-        res.status(500).json({ message: "Ошибка обновления распределения" });
+        res.status(error instanceof PlanningScopeError ? 400 : 500).json({ message: error instanceof PlanningScopeError ? error.message : "Ошибка обновления распределения" });
       }
     },
   );
@@ -392,11 +359,6 @@ export function registerPlanningRoutes(app: Express) {
     "/api/planning/allocations/:id",
     requireAuth,
     requirePermission("planning", "delete"),
-    auditLog({
-      entityType: ENTITY_TYPES.FREE_VOLUME_ALLOCATION,
-      operation: AUDIT_OPERATIONS.DELETE,
-      getEntityId: (req) => req.params.id,
-    }),
     async (req, res) => {
       try {
         await storage.planning.deleteFreeVolumeAllocation(req.params.id, String(req.session.userId));
@@ -462,7 +424,7 @@ export function registerPlanningRoutes(app: Express) {
           return res.status(400).json({ message: error.errors[0].message });
         }
         console.error("Error upserting allocated volume:", error);
-        res.status(500).json({ message: "Ошибка сохранения выделенного объема" });
+        res.status(error instanceof PlanningScopeError ? 400 : 500).json({ message: error instanceof PlanningScopeError ? error.message : "Ошибка сохранения выделенного объема" });
       }
     },
   );
@@ -638,7 +600,7 @@ export function registerPlanningRoutes(app: Express) {
           return res.status(400).json({ message: error.errors[0].message });
         }
         console.error("Error creating planning comment:", error);
-        res.status(500).json({ message: "Ошибка создания комментария" });
+        res.status(error instanceof PlanningScopeError ? 400 : 500).json({ message: error instanceof PlanningScopeError ? error.message : "Ошибка создания комментария" });
       }
     },
   );
@@ -822,7 +784,7 @@ export function registerPlanningRoutes(app: Express) {
         res.status(201).json(scenario);
       } catch (error: any) {
         console.error("Error creating planning scenario:", error);
-        res.status(500).json({ message: "Ошибка создания сценария" });
+        res.status(error instanceof PlanningScopeError ? 400 : 500).json({ message: error instanceof PlanningScopeError ? error.message : "Ошибка создания сценария" });
       }
     },
   );
@@ -931,7 +893,7 @@ export function registerPlanningRoutes(app: Express) {
           return res.status(400).json({ message: error.errors[0].message });
         }
         console.error("Error creating top-level volume:", error);
-        res.status(500).json({ message: "Ошибка создания верхнеуровневого объёма" });
+        res.status(error instanceof PlanningScopeError ? 400 : 500).json({ message: error instanceof PlanningScopeError ? error.message : "Ошибка создания верхнеуровневого объёма" });
       }
     },
   );
@@ -951,7 +913,7 @@ export function registerPlanningRoutes(app: Express) {
         res.json(updated);
       } catch (error: any) {
         console.error("Error updating top-level volume:", error);
-        res.status(500).json({ message: "Ошибка обновления верхнеуровневого объёма" });
+        res.status(error instanceof PlanningScopeError ? 400 : 500).json({ message: error instanceof PlanningScopeError ? error.message : "Ошибка обновления верхнеуровневого объёма" });
       }
     },
   );
@@ -1010,7 +972,7 @@ export function registerPlanningRoutes(app: Express) {
           return res.status(400).json({ message: error.errors[0].message });
         }
         console.error("Error creating warehouse supply tag:", error);
-        res.status(500).json({ message: "Ошибка создания метки склада" });
+        res.status(error instanceof PlanningScopeError ? 400 : 500).json({ message: error instanceof PlanningScopeError ? error.message : "Ошибка создания метки склада" });
       }
     },
   );

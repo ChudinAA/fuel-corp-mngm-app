@@ -24,6 +24,7 @@ import { AuditService } from "../../audit/services/audit-service";
 import { db } from "server/db";
 import { and, isNull, gte, lte, eq, sql, or } from "drizzle-orm";
 import { runAutoAssignment } from "../engine/auto-assign";
+import { validatePlanningScope } from "../../planning/scope";
 
 // The logistics API keeps its existing action permissions, while page reads
 // require access to the logistics planning page.
@@ -370,6 +371,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
         const activeSync = periodFrom && periodTo
           ? (await storage.logisticsPlan.getActiveSyncs(periodFrom, periodTo))[0]
           : null;
+        if ("scenarioId" in req.query && (scenarioId || null) !== (activeSync?.scenarioId || null)) return res.json([]);
         const routes = activeSync
           ? await storage.logisticsPlan.getPlanRoutes({
               periodFrom,
@@ -396,6 +398,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
           return res.status(400).json({ message: "Необходимо указать период" });
         }
         const activeSync = (await storage.logisticsPlan.getActiveSyncs(periodFrom, periodTo))[0];
+        if ("scenarioId" in req.query && (scenarioId || null) !== (activeSync?.scenarioId || null)) return res.json([]);
         const unassigned = activeSync
           ? await storage.logisticsPlan.getUnassignedRoutes(
               periodFrom,
@@ -620,10 +623,15 @@ export function registerLogisticsPlanRoutes(app: Express) {
         if (day !== 1 || monthEnd !== periodTo) {
           return res.status(400).json({ message: "Синхронизация должна охватывать ровно один календарный месяц" });
         }
+        try {
+          await validatePlanningScope({ scenarioId, periodFrom, periodTo });
+        } catch (error: any) {
+          return res.status(400).json({ message: error.message });
+        }
         // Fetch only the selected scenario and month as the logistics snapshot.
         const conditions: any[] = [isNull(planEntries.deletedAt)];
         conditions.push(gte(planEntries.date, periodFrom));
-        conditions.push(lte(planEntries.date, periodTo));
+        conditions.push(sql`${planEntries.date} < ${periodTo}::date + interval '1 day'`);
         if (scenarioId) conditions.push(eq(planEntries.scenarioId, scenarioId));
         else conditions.push(isNull(planEntries.scenarioId));
 
@@ -662,8 +670,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
           const deleteConds: any[] = [
             eq(logisticsPlanRoutes.status, "auto"),
             isNull(logisticsPlanRoutes.deletedAt),
-            gte(logisticsPlanRoutes.dateStart, periodFrom),
-            lte(logisticsPlanRoutes.dateStart, periodTo),
+            eq(logisticsPlanRoutes.syncId, existingSync.id),
           ];
           if (scenarioId) {
             deleteConds.push(eq(logisticsPlanRoutes.scenarioId, scenarioId));

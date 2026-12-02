@@ -341,6 +341,7 @@ function AuditEntryRow({
   const isRollback = isRollbackEntry(entry);
   const canRollback =
     isAdmin &&
+    !entry.entityMeta?.__planningScenario &&
     ["CREATE", "UPDATE", "DELETE"].includes(entry.operation) &&
     !isRolledBack &&
     !isEntityDeleted;
@@ -419,6 +420,12 @@ function AuditEntryRow({
               </div>
 
               {/* Идентификатор сущности (из данных или из метки сделки для дочерних записей) */}
+              {entry.entityMeta?.__planningScenario && (
+                <p className="text-xs text-foreground/70 mt-0.5" data-testid="audit-planning-context">
+                  Сценарий: {entry.entityMeta.__planningScenario}
+                  {entry.entityMeta.__planningMonth && ` · Месяц: ${entry.entityMeta.__planningMonth.split("-").reverse().join(".")}`}
+                </p>
+              )}
               {(entityId || entry.entityMeta?.__dealLabel) && (
                 <p className="text-xs text-foreground/70 font-medium mt-0.5 truncate">
                   {entityId || `Сделка: ${entry.entityMeta!.__dealLabel}`}
@@ -563,7 +570,7 @@ function DateGroup({
             <AuditEntryRow
               key={entry.id}
               entry={entry}
-              entityType={entityType}
+              entityType={entityType === "planning" ? entry.entityType : entityType}
               isAdmin={isAdmin}
               onRollback={onRollback}
             />

@@ -151,13 +151,14 @@ export function PlanEntryDialog({
   }, [selectedResource?.basisId, type]);
 
   const handleSubmit = async (values: FormValues) => {
+    const { volume, ...fields } = values;
     setSaving(true);
     try {
       await onSubmit({
-        ...values,
+        ...fields,
         counterpartyId: values.counterpartyId || null,
         basisId: values.basisId || null,
-        volumeTonnes: values.volume,
+        volumeTonnes: volume,
         isManualBalance: false,
         balanceAfterTonnes: null,
       });
