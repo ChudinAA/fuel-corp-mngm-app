@@ -173,6 +173,16 @@ async function main({ createDatabase, run }) {
       console.log("Planning and logistics history test passed.");
       return;
     }
+    if (process.argv.includes("--only-warehouse-audit")) {
+      await run(
+        process.execPath,
+        ["--test", "tests/warehouse-audit.test.mjs"],
+        appEnv,
+      );
+      await stopApp();
+      console.log("Warehouse audit integration test passed.");
+      return;
+    }
     if (process.argv.includes("--only-ui-core")) {
       await run(
         process.execPath,
@@ -201,6 +211,11 @@ async function main({ createDatabase, run }) {
     await run(
       process.execPath,
       ["--test", "tests/critical-user-flows.test.mjs"],
+      appEnv,
+    );
+    await run(
+      process.execPath,
+      ["--test", "tests/warehouse-audit.test.mjs"],
       appEnv,
     );
     await run(

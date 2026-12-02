@@ -83,7 +83,14 @@ const ALWAYS_SKIP = new Set([
 const ENTITY_SPECIFIC_SHOW: Record<string, Set<string>> = {
   exchange_advance_cards: new Set(["currentBalance"]),
   // Склады: базисы, услуги, связанный поставщик
-  warehouses: new Set(["baseIds", "services", "supplierId"]),
+  warehouses: new Set([
+    "baseIds",
+    "services",
+    "supplierId",
+    "id1c",
+    "equipmentType",
+    "isPinned",
+  ]),
   // Поставщики: базисы, привязанный склад и базисные цены (услуги)
   suppliers: new Set(["baseIds", "warehouseId", "basisPrices"]),
   // Покупатели: базисы
@@ -118,7 +125,16 @@ const ENTITY_SPECIFIC_HIDE: Record<string, Set<string>> = {
   // У цен есть dateFrom/dateTo для периода действия — статус isActive избыточен
   prices: new Set(["isActive"]),
   // Склады: не показываем технический флаг активности и баланс (не нужны пользователю)
-  warehouses: new Set(["isActive", "currentBalance"]),
+  warehouses: new Set([
+    "isActive",
+    "currentBalance",
+    "currentBalanceTonnes",
+    "pvkjBalanceTonnes",
+    "averageCostPerTonne",
+    "pvkjAverageCostPerTonne",
+    "integrationStatus",
+    "supplier1cConflictId",
+  ]),
   // Контрагенты: статус активности не нужен в аудите
   suppliers: new Set(["isActive"]),
   customers: new Set(["isActive"]),
@@ -167,6 +183,12 @@ const ENUM_MAP: Record<string, Record<string, string>> = {
   },
   inputMode: { kg: "по массе", tonnes: "по массе", ton: "по массе", liters: "по литрам", liter: "по литрам" },
   equipmentType: { common: "ОП", lik: "ЛИК", pvkj: "ПВКЖ" },
+  warehouseType: {
+    supplier_warehouse: "Склад поставщика",
+    custodian_warehouse: "Склад хранителя",
+    stationary_warehouse: "Стационарный склад",
+    mobile_tank: "Передвижная ёмкость",
+  },
   productTypeFull: {
     kerosene: "Керосин", diesel: "Дизельное топливо", pvkj: "ПВКЖ",
     pvkj_tk: "ПВКЖ ТК", gasoline: "Бензин", jet_fuel: "Авиакеросин",
@@ -240,24 +262,34 @@ function translateEnum(fieldName: string, value: string): string | null {
  *  Строки с пробелом, запятой, дефисом (даты), T/Z (timestamp) — НЕ числа,
  *  чтобы parseFloat("1.68, 2") = 1.68 или parseFloat("2026-09-10") = 2026
  *  не вызывали ложного совпадения при сравнении. */
-function normalizeNum(v: unknown): number | null {
+function normalizeNum(v: unknown, precision = 5): number | null {
   if (typeof v === "number" && isFinite(v))
-    return Math.round(v * 1e5) / 1e5;
+    return Math.round(v * 10 ** precision) / 10 ** precision;
   if (typeof v === "string") {
     // Только чистые числовые строки: опциональный минус, цифры, опциональная точка+цифры
     if (!/^-?\d+(\.\d+)?$/.test(v)) return null;
     const n = parseFloat(v);
-    if (!isNaN(n) && isFinite(n)) return Math.round(n * 1e5) / 1e5;
+    if (!isNaN(n) && isFinite(n)) return Math.round(n * 10 ** precision) / 10 ** precision;
   }
   return null;
 }
 
-/** Числа считаются равными если разница < 0.00001 */
-export function areApproxEqual(a: unknown, b: unknown): boolean {
-  const na = normalizeNum(a);
-  const nb = normalizeNum(b);
+/** Numeric values are compared at the precision used by their field. */
+export function areApproxEqual(a: unknown, b: unknown, precision = 5): boolean {
+  const na = normalizeNum(a, precision);
+  const nb = normalizeNum(b, precision);
   if (na !== null && nb !== null) return na === nb;
   return false;
+}
+
+function areAuditFieldValuesEqual(
+  entityType: string,
+  field: string,
+  oldValue: unknown,
+  newValue: unknown,
+): boolean {
+  const precision = entityType === "warehouses" && field === "storageCost" ? 6 : 5;
+  return areApproxEqual(oldValue, newValue, precision);
 }
 
 // ─── Форматирование значений ──────────────────────────────────────────────────
@@ -269,6 +301,9 @@ export function formatValue(
   unitContext?: Record<string, unknown> | null,
 ): string {
   if (value === null || value === undefined || value === "") return "—";
+
+  // ID 1С — внешний идентификатор, а не ссылка на сущность приложения.
+  if (fieldName === "id1c" || fieldName === "id_1c") return String(value);
 
   if (fieldName === "priceValues") {
     try {
@@ -344,6 +379,11 @@ export function formatValue(
           ? pricePerLitreToPerTonne(numericValue, density)
           : historicalPricePerKilogramToPerTonne(numericValue);
       return formatPricePerTonne(pricePerTonne);
+    }
+    if (fieldName === "storageCost") {
+      return new Intl.NumberFormat("ru-RU", {
+        maximumFractionDigits: 6,
+      }).format(numericValue);
     }
     if (fieldName === "quantityKg") {
       return formatTonnes(historicalKilogramsToTonnes(numericValue));
@@ -475,7 +515,10 @@ export function computeChanges(
     return { val: v, resolved: false };
   };
 
-  const rawIsFK = (f: string, v: unknown) => isUUID(v) || isUUID(entry.oldData?.[f]);
+  const rawIsFK = (f: string, v: unknown) =>
+    f !== "id1c" &&
+    f !== "id_1c" &&
+    (isUUID(v) || isUUID(entry.oldData?.[f]));
 
   const make = (
     field: string,
@@ -526,7 +569,7 @@ export function computeChanges(
         // Оба пустых — не показываем
         if (isEmpty(o) && isEmpty(n)) return false;
         // Числа с float-погрешностью — не показываем
-        if (areApproxEqual(o, n)) return false;
+        if (areAuditFieldValuesEqual(entityType, f, o, n)) return false;
         return true;
       })
       .map((f) => make(f, entry.oldData?.[f], entry.newData?.[f]));
@@ -544,13 +587,14 @@ export function computeChanges(
         const o = entry.oldData?.[f];
         const n = entry.newData?.[f];
         if (isEmpty(o) && isEmpty(n)) return false;
-        if (areApproxEqual(o, n)) return false;
+        if (areAuditFieldValuesEqual(entityType, f, o, n)) return false;
         // Строки — точное сравнение
         if (typeof o === "string" && typeof n === "string" && o === n) return false;
         // Числа с нормализацией
-        const oN = normalizeNum(o);
-        const nN = normalizeNum(n);
-        if (oN !== null && nN !== null && Math.abs(oN - nN) < 1e-5) return false;
+        const precision = entityType === "warehouses" && f === "storageCost" ? 6 : 5;
+        const oN = normalizeNum(o, precision);
+        const nN = normalizeNum(n, precision);
+        if (oN !== null && nN !== null && Math.abs(oN - nN) < 10 ** -precision) return false;
         return true;
       })
       .map((f) => make(f, entry.oldData?.[f], entry.newData?.[f]));
@@ -912,7 +956,12 @@ export function changeSummary(
     const visible = entry.changedFields.filter(
       (f) =>
         isFieldVisible(entityType, f) &&
-        !areApproxEqual(entry.oldData?.[f], entry.newData?.[f])
+        !areAuditFieldValuesEqual(
+          entityType,
+          f,
+          entry.oldData?.[f],
+          entry.newData?.[f],
+        )
     );
     if (visible.length === 0) return null;
     const labels = visible.slice(0, 3).map((f) => getFieldLabel(entityType, f));

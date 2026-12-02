@@ -105,33 +105,13 @@ export function registerWarehousesOperationsRoutes(app: Express) {
     auditLog({
       entityType: ENTITY_TYPES.WAREHOUSE,
       operation: AUDIT_OPERATIONS.CREATE,
-      // Трансформируем тело запроса: bases [{baseId}] → baseIds [uuid],
-      // чтобы аудит хранил данные в том же формате, что и DB.
-      getNewData: (req) => {
-        const {
-          bases,
-          supplierLinkMode,
-          linkedSupplierId,
-          newSupplierData,
-          createSupplier,
-          ...rest
-        } = req.body;
-        const result: any = { ...rest };
-        if (bases !== undefined) {
-          result.baseIds = Array.isArray(bases)
-            ? bases.map((b: { baseId: string } | string) =>
-                typeof b === "string" ? b : b.baseId
-              ).filter(Boolean)
-            : [];
-        }
-        if (supplierLinkMode === "link" && linkedSupplierId) {
-          result.supplierId = linkedSupplierId;
-        } else if (supplierLinkMode === "create" && (req as any)._auditCreatedSupplierId) {
-          // Поставщик создан в хендлере — UUID известен к моменту вызова getNewData
-          // (middleware вызывает getNewData внутри res.send, ПОСЛЕ того как хендлер отработал)
-          result.supplierId = (req as any)._auditCreatedSupplierId;
-        }
-        return result;
+      // Читаем фактически сохранённую запись после всех связей с базисами,
+      // услугами и поставщиком, а не повторно собираем её из формы.
+      getNewData: async (req) => {
+        const warehouseId = (req as any)._auditWarehouseId;
+        return warehouseId
+          ? await storage.warehouses.getWarehouse(warehouseId)
+          : undefined;
       },
     }),
     async (req, res) => {
@@ -173,6 +153,7 @@ export function registerWarehousesOperationsRoutes(app: Express) {
         };
 
         const item = await storage.warehouses.createWarehouse(data);
+        (req as any)._auditWarehouseId = item.id;
 
         // Determine effective link mode (support both new and legacy field)
         const effectiveLinkMode = supplierLinkMode || (createSupplier ? "create" : "none");
@@ -214,10 +195,6 @@ export function registerWarehousesOperationsRoutes(app: Express) {
             };
 
             const supplier = await storage.suppliers.createSupplier(supplierData);
-            // Сохраняем UUID созданного поставщика, чтобы middleware аудита смог
-            // захватить supplierId в getNewData (вызывается внутри res.send, уже после хендлера)
-            (req as any)._auditCreatedSupplierId = supplier.id;
-
             await storage.warehouses.updateWarehouse(item.id, {
               supplierId: supplier.id,
               updatedById: req.session.userId ? String(req.session.userId) : null,
@@ -264,46 +241,10 @@ export function registerWarehousesOperationsRoutes(app: Express) {
       getOldData: async (req) => {
         return await storage.warehouses.getWarehouse(req.params.id);
       },
-      // Трансформируем тело запроса в формат, совпадающий с полями DB,
-      // чтобы сравнение старых и новых данных было корректным.
-      getNewData: (req) => {
-        const {
-          bases,
-          supplierLinkMode,
-          linkedSupplierId,
-          newSupplierData,
-          createSupplier,
-          ...rest
-        } = req.body;
-        const result: any = { ...rest };
-        // Преобразуем bases [{baseId}] → baseIds [uuid] (как в DB)
-        if (bases !== undefined) {
-          result.baseIds = Array.isArray(bases)
-            ? bases.map((b: { baseId: string } | string) =>
-                typeof b === "string" ? b : b.baseId
-              ).filter(Boolean)
-            : [];
-        }
-        // Резолвим supplierId из supplierLinkMode для корректного сравнения:
-        // "link"     → поставщик ИЗМЕНЁН на linkedSupplierId
-        // "existing" → поставщик НЕ ИЗМЕНЁН (форма передаёт текущий linkedSupplierId)
-        // "unlink"   → поставщик ОТВЯЗАН
-        // "create"   → поставщик будет создан (UUID неизвестен до ответа; оставляем пустым)
-        // "none"     → поставщик не был и не будет (оставляем пустым, null в DB)
-        if (supplierLinkMode === "link" && linkedSupplierId) {
-          result.supplierId = linkedSupplierId;
-        } else if (supplierLinkMode === "existing" && linkedSupplierId) {
-          // Поставщик не изменился — передаём ту же UUID чтобы diff не показывал ложное изменение
-          result.supplierId = linkedSupplierId;
-        } else if (supplierLinkMode === "unlink") {
-          result.supplierId = null;
-        } else if (!supplierLinkMode || supplierLinkMode === "none" || supplierLinkMode === "create") {
-          // Поставщик не задан или создаётся сейчас (UUID неизвестен) — убираем поле
-          // из result полностью, чтобы не было ложного diff со старым значением.
-          delete result.supplierId;
-        }
-        return result;
-      },
+      // После обновления берём полное сохранённое состояние: PATCH может быть
+      // частичным, а действия с поставщиком и связями выполняются отдельно.
+      getNewData: async (req) =>
+        await storage.warehouses.getWarehouse(req.params.id),
     }),
     async (req, res) => {
       try {
@@ -470,6 +411,12 @@ export function registerWarehousesOperationsRoutes(app: Express) {
     "/api/warehouses/:id/pin",
     requireAuth,
     requirePermission("warehouses", "edit"),
+    auditLog({
+      entityType: ENTITY_TYPES.WAREHOUSE,
+      operation: AUDIT_OPERATIONS.UPDATE,
+      getOldData: async (req) => storage.warehouses.getWarehouse(req.params.id),
+      getNewData: async (req) => storage.warehouses.getWarehouse(req.params.id),
+    }),
     async (req, res) => {
       try {
         const warehouseId = req.params.id;
@@ -501,6 +448,12 @@ export function registerWarehousesOperationsRoutes(app: Express) {
     "/api/warehouses/:id/set-limit",
     requireAuth,
     requirePermission("warehouses", "edit"),
+    auditLog({
+      entityType: ENTITY_TYPES.WAREHOUSE,
+      operation: AUDIT_OPERATIONS.UPDATE,
+      getOldData: async (req) => storage.warehouses.getWarehouse(req.params.id),
+      getNewData: async (req) => storage.warehouses.getWarehouse(req.params.id),
+    }),
     async (req, res) => {
       try {
         const warehouseId = req.params.id;

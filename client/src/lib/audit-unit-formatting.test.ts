@@ -4,7 +4,13 @@ import {
   formatPricePerTonne,
   formatTonnes,
 } from "@shared/units";
-import { formatValue, getEntitySummary } from "./audit-helpers";
+import {
+  computeChanges,
+  formatValue,
+  getEntitySummary,
+  isFieldVisible,
+} from "./audit-helpers";
+import { getFieldLabel } from "./field-labels";
 
 test("audit shows legacy kilogram quantities as tonnes", () => {
   assert.equal(formatValue("1234.56789", "quantityKg"), formatTonnes(1.23456789));
@@ -126,4 +132,67 @@ test("logistics route history summary shows the scenario, period, and density ch
   assert.match(summary ?? "", /Сценарий А/);
   assert.match(summary ?? "", /01\.10\.26–31\.10\.26/);
   assert.match(summary ?? "", /0\.800 → 0\.900 т\/м³/);
+});
+
+test("warehouse audit shows exact 1C IDs and hides calculated stock fields", () => {
+  const oldId = "00000000-0000-4000-8000-000000000001";
+  const newId = "00000000-0000-4000-8000-000000000002";
+  const changes = computeChanges(
+    {
+      operation: "UPDATE",
+      oldData: {
+        id1c: oldId,
+        baseIds: ["base-old"],
+        equipmentType: "common",
+        currentBalanceTonnes: "10.00000",
+        averageCostPerTonne: "123.450000",
+      },
+      newData: {
+        id1c: newId,
+        baseIds: ["base-new"],
+        equipmentType: "lik",
+        currentBalanceTonnes: "12.00000",
+        averageCostPerTonne: "234.560000",
+      },
+      changedFields: [
+        "id1c",
+        "baseIds",
+        "equipmentType",
+        "currentBalanceTonnes",
+        "averageCostPerTonne",
+      ],
+    } as any,
+    "warehouses",
+  );
+
+  assert.deepEqual(
+    changes.map((change) => change.field),
+    ["id1c", "baseIds", "equipmentType"],
+  );
+  assert.equal(changes.find((change) => change.field === "id1c")?.isFK, false);
+  assert.equal(formatValue(oldId, "id1c"), oldId);
+  assert.equal(formatValue(newId, "id1c"), newId);
+  assert.equal(getFieldLabel("warehouses", "id1c"), "ID 1С");
+  assert.equal(getFieldLabel("warehouses", "baseIds"), "Базисы");
+  assert.equal(getFieldLabel("warehouses", "services"), "Услуги склада");
+  assert.equal(getFieldLabel("warehouses", "isPinned"), "Закреплён сверху");
+  assert.equal(isFieldVisible("warehouses", "isPinned"), true);
+  assert.equal(isFieldVisible("warehouses", "currentBalanceTonnes"), false);
+  assert.equal(isFieldVisible("warehouses", "averageCostPerTonne"), false);
+});
+
+test("warehouse storage-cost audit preserves six decimal places", () => {
+  const changes = computeChanges(
+    {
+      operation: "UPDATE",
+      oldData: { storageCost: "1.123456" },
+      newData: { storageCost: "1.123457" },
+      changedFields: ["storageCost"],
+    } as any,
+    "warehouses",
+  );
+
+  assert.equal(changes.length, 1);
+  assert.equal(formatValue("1.123456", "storageCost"), "1,123456");
+  assert.equal(formatValue("1.123457", "storageCost"), "1,123457");
 });

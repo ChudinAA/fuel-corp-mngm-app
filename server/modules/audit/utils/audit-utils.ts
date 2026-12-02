@@ -1,7 +1,7 @@
 /**
  * Normalize a value for consistent comparison and storage
  */
-export function normalizeAuditValue(value: any): string {
+export function normalizeAuditValue(value: any, precision = 5): string {
   if (value === null || value === undefined) {
     return "";
   }
@@ -20,17 +20,17 @@ export function normalizeAuditValue(value: any): string {
     return (value as string).slice(0, 10);
   }
 
-  // Handle numbers - round to 5 decimal places to eliminate floating-point drift
+  // Round to the requested precision (5 places by default) to eliminate float drift.
   // e.g. 79497.60500000001 and 79497.61 should not be treated as different values
   if (typeof value === "number") {
-    return parseFloat(value.toFixed(5)).toString();
+    return parseFloat(value.toFixed(precision)).toString();
   }
 
   // Handle strings that look like numbers with decimals
   if (typeof value === "string" && /^-?\d+\.?\d*$/.test(value)) {
     const num = parseFloat(value);
     if (!isNaN(num)) {
-      return parseFloat(num.toFixed(5)).toString();
+      return parseFloat(num.toFixed(precision)).toString();
     }
   }
 
@@ -85,9 +85,13 @@ export function normalizeAuditData(data: any): any {
 /**
  * Compare two values and determine if they are actually different
  */
-export function areValuesDifferent(oldValue: any, newValue: any): boolean {
-  const normalizedOld = normalizeAuditValue(oldValue);
-  const normalizedNew = normalizeAuditValue(newValue);
+export function areValuesDifferent(
+  oldValue: any,
+  newValue: any,
+  precision = 5,
+): boolean {
+  const normalizedOld = normalizeAuditValue(oldValue, precision);
+  const normalizedNew = normalizeAuditValue(newValue, precision);
   if (normalizedOld === normalizedNew) return false;
   // Treat null/undefined (→ "") as equivalent to false for boolean fields
   // to prevent false-positive changes like "false → null" or "null → false"
@@ -128,7 +132,7 @@ export function getChangedFields(oldData: any, newData: any): string[] {
     const oldValue = oldData?.[key];
     const newValue = newData?.[key];
 
-    if (areValuesDifferent(oldValue, newValue)) {
+    if (areValuesDifferent(oldValue, newValue, key === "storageCost" ? 6 : 5)) {
       changed.push(key);
     }
   }

@@ -227,6 +227,13 @@ export const FIELD_LABELS: Record<string, Record<string, string>> = {
   // ── СКЛАДЫ ────────────────────────────────────────────────────────────────────
   warehouses: {
     name: "Название",
+    id1c: "ID 1С",
+    id_1c: "ID 1С",
+    warehouseType: "Тип склада 1С",
+    responsiblePersonName: "ФИО материально-ответственного лица",
+    responsiblePersonPosition: "Должность материально-ответственного лица",
+    equipmentType: "Тип склада",
+    isPinned: "Закреплён сверху",
     supplierId: "Связанный поставщик",
     storageCost: "Стоимость хранения (руб./т)",
     isExport: "Экспортный склад",

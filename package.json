@@ -15,6 +15,7 @@
     "test:restore-stock": "npm run test:restore-stock-guards && node scripts/test-restore-stock.mjs",
     "test:restore-stock-guards": "node --test tests/test-restore-stock-runner.test.mjs",
     "test:critical-flows": "node scripts/test-critical-flows.mjs",
+    "test:warehouse-audit": "node scripts/test-critical-flows.mjs --only-warehouse-audit",
     "test:assistant-analytics": "node scripts/test-critical-flows.mjs --only-assistant",
     "test:onboarding": "node scripts/test-critical-flows.mjs --only-onboarding",
     "test:1c-integration": "node scripts/test-critical-flows.mjs --only-1c",

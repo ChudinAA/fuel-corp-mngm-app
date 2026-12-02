@@ -320,8 +320,12 @@ export class AuditService {
       }
 
       // Normalize data to ensure consistent formatting
-      const normalizedOldData = oldData ? this.normalizeDataForAudit(oldData) : null;
-      const normalizedNewData = newData ? this.normalizeDataForAudit(newData) : null;
+      const normalizedOldData = oldData
+        ? this.normalizeDataForAudit(oldData, entityType)
+        : null;
+      const normalizedNewData = newData
+        ? this.normalizeDataForAudit(newData, entityType)
+        : null;
 
       // Calculate changed fields for UPDATE operations
       let changedFields: string[] | null = null;
@@ -395,7 +399,7 @@ export class AuditService {
    * Normalize data for consistent audit logging
    * Converts numeric strings to consistent format and handles objects/arrays
    */
-  private static normalizeDataForAudit(data: any): any {
+  private static normalizeDataForAudit(data: any, entityType?: EntityType): any {
     if (data === null || data === undefined) {
       return data;
     }
@@ -416,27 +420,48 @@ export class AuditService {
         // Услуги склада (services): форматируем как читаемую строку
         if (key === 'services') {
           const typeLabels: Record<string, string> = {
-            fixed: 'фикс.',
-            per_kg: 'за т',
-            per_liter: 'за л',
-            per_ton: 'за т',
-            royalty_per_ton: 'роялти/т',
-            percent_of_amount: '% от суммы',
+            fixed: 'Фиксированная сумма',
+            per_kg: 'За тонну',
+            per_liter: 'За литр',
+            per_ton: 'За тонну',
+            royalty_per_ton: 'Роялти с тонны',
+            percent_of_amount: 'Процент от суммы',
           };
           const formatted = (value as any[])
             .filter((s) => s?.serviceType && s?.serviceValue != null)
+            .sort((a, b) => {
+              const keyOf = (service: any) =>
+                [
+                  service.serviceName || "",
+                  service.serviceType,
+                  String(Number(service.serviceValue)),
+                ].join("\u0000");
+              return keyOf(a).localeCompare(keyOf(b), "ru");
+            })
             .map((s) => {
               const name = s.serviceName ? `${s.serviceName}: ` : '';
               const type = typeLabels[s.serviceType] || s.serviceType;
               const rawRate = Number(s.serviceValue);
-              const displayedValue = Number.isFinite(rawRate)
-                ? formatPricePerTonne(
-                    s.serviceType === "per_kg"
-                      ? historicalPricePerKilogramToPerTonne(rawRate)
-                      : rawRate,
-                  )
+              const rate = s.serviceType === "per_kg"
+                ? historicalPricePerKilogramToPerTonne(rawRate)
+                : rawRate;
+              const displayedValue = Number.isFinite(rate)
+                ? new Intl.NumberFormat("ru-RU", {
+                    maximumFractionDigits: 6,
+                  }).format(rate)
                 : String(s.serviceValue);
-              return `${name}${displayedValue} (${type})`;
+              const unit = s.serviceType === "fixed"
+                ? " ₽"
+                : s.serviceType === "percent_of_amount"
+                  ? "%"
+                  : s.serviceType === "per_liter"
+                    ? " ₽/л"
+                    : s.serviceType === "per_kg" ||
+                        s.serviceType === "per_ton" ||
+                        s.serviceType === "royalty_per_ton"
+                      ? " ₽/т"
+                      : "";
+              return `${name}${displayedValue}${unit} (${type})`;
             }).join('; ');
           if (formatted) normalized[key] = formatted;
         }
@@ -456,7 +481,9 @@ export class AuditService {
         }
         // Массивы примитивов (baseIds и др.): оставляем как есть для резолвинга UUID на клиенте
         else if (value.every((v: any) => v === null || typeof v === 'string' || typeof v === 'number')) {
-          normalized[key] = value;
+          normalized[key] = key === "baseIds"
+            ? [...value].sort((a, b) => String(a).localeCompare(String(b)))
+            : value;
         }
         // Прочие массивы объектов: пропускаем
         continue;
@@ -472,12 +499,14 @@ export class AuditService {
         continue;
       }
 
-      // Normalize numeric values: round to 5 decimal places to eliminate float drift
+      // Normalize numeric values; warehouse storage cost retains the form's sixth decimal.
       if (typeof value === 'number') {
-        normalized[key] = parseFloat(value.toFixed(5));
+        const precision = entityType === "warehouses" && key === "storageCost" ? 6 : 5;
+        normalized[key] = parseFloat(value.toFixed(precision));
       } else if (typeof value === 'string' && /^-?\d+\.?\d*$/.test(value)) {
         const num = parseFloat(value);
-        normalized[key] = isNaN(num) ? value : parseFloat(num.toFixed(5));
+        const precision = entityType === "warehouses" && key === "storageCost" ? 6 : 5;
+        normalized[key] = isNaN(num) ? value : parseFloat(num.toFixed(precision));
       } else {
         normalized[key] = value;
       }
