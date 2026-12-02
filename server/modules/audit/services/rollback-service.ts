@@ -150,7 +150,7 @@ export class RollbackService {
         newData: null,
         context: {
           ...context,
-          userName: `${context.userName} (откат создания)`,
+          userName: context.userName ? `${context.userName} (откат создания)` : undefined,
         },
       }, db, true);
 
@@ -202,7 +202,7 @@ export class RollbackService {
         newData: normalizedOldData,
         context: {
           ...context,
-          userName: `${context.userName} (откат изменения)`,
+          userName: context.userName ? `${context.userName} (откат изменения)` : undefined,
         },
       }, db, true);
 
@@ -291,7 +291,7 @@ export class RollbackService {
               newData: restoredDeals[0],
               context: {
                 ...context,
-                userName: `${context.userName} (откат удаления заказа)`,
+                userName: context.userName ? `${context.userName} (откат удаления заказа)` : undefined,
               },
               extraMeta: { orderProducts: productSummary },
             },
@@ -334,7 +334,7 @@ export class RollbackService {
             newData: oldData,
             context: {
               ...context,
-              userName: `${context.userName} (откат удаления)`,
+              userName: context.userName ? `${context.userName} (откат удаления)` : undefined,
             },
           },
           tx,

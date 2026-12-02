@@ -83,6 +83,14 @@ Audit history must refresh when the panel is reopened; avoid a positive stale wi
 
 **How to apply:** Keep the audit query fresh on reopen and test open → write → close → reopen, selecting the exact audit row rather than the first rollback action.
 
+## Audit author attribution
+
+Every new audit entry must have a readable author. When a caller provides a user ID without a name, resolve the name centrally; when no user identity exists, save the author as `Система`. If a user lookup fails, use a label containing the user ID rather than leaving the author blank.
+
+**Why:** Many modules write audit entries directly, and route-specific fixes leave gaps as new audit paths are added.
+
+**How to apply:** Keep author normalization in the shared audit service so middleware, manual HTTP handlers, and background operations receive the same behavior.
+
 ## Session 4 fixes
 
 **UUID массивы (baseIds) показывали UUID в строке детали записи, но не в превью:**

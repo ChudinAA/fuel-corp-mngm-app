@@ -68,19 +68,19 @@ async function login() {
   assert.ok(sessionCookie);
 }
 
-async function waitForAudit(warehouseId, operation, count = 1) {
+async function waitForAudit(entityId, operation, count = 1, entityType = "warehouses") {
   const deadline = Date.now() + 8_000;
   while (Date.now() < deadline) {
     const result = await pool.query(
       `SELECT * FROM audit_log
-       WHERE entity_type = 'warehouses' AND entity_id = $1 AND operation = $2
+       WHERE entity_type = $1 AND entity_id = $2 AND operation = $3
        ORDER BY created_at ASC`,
-      [warehouseId, operation],
+      [entityType, entityId, operation],
     );
     if (result.rows.length >= count) return result.rows;
     await new Promise((resolve) => setTimeout(resolve, 40));
   }
-  assert.fail(`Timed out waiting for ${operation} audit row for warehouse ${warehouseId}`);
+  assert.fail(`Timed out waiting for ${operation} audit row for ${entityType} ${entityId}`);
 }
 
 async function getAuditRows(warehouseId, operation) {
@@ -189,6 +189,9 @@ test("warehouse history records exact form values and supplier changes", async (
     }
     supplierId = createdAudit.new_data.supplierId;
     assert.ok(supplierId, "create-supplier form action is reflected in the saved warehouse snapshot");
+    const [supplierAudit] = await waitForAudit(supplierId, "CREATE", 1, "suppliers");
+    assert.equal(supplierAudit.user_id, createdAudit.user_id);
+    assert.equal(supplierAudit.user_name, createdAudit.user_name);
     assert.equal(
       createdAudit.entity_meta[supplierId],
       `warehouse-audit-supplier-${fixtureId}`,

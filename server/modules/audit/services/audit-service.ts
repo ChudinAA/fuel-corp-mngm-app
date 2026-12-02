@@ -2,6 +2,7 @@ import { db } from "../../../db";
 import { auditLog, InsertAuditLog, AuditOperation, EntityType, AUDIT_OPERATIONS } from "../entities/audit";
 import { eq, and, desc, or, sql, inArray } from "drizzle-orm";
 import { getChangedFields } from "../utils/audit-utils";
+import { resolveAuditAuthor } from "./audit-author";
 import { storage } from "../../../storage/index";
 import {
   bases,
@@ -32,7 +33,7 @@ export interface AuditOptions {
   operation: AuditOperation;
   oldData?: any;
   newData?: any;
-  context: AuditContext;
+  context?: AuditContext | null;
   /** Extra metadata to merge into entityMeta (e.g. { __dealLabel: "01.01.2026, KGCN" }) */
   extraMeta?: Record<string, string>;
 }
@@ -305,8 +306,11 @@ export class AuditService {
       entityType,
       entityId,
       operation,
-      context,
     } = options;
+    const context = await resolveAuditAuthor(
+      options.context,
+      (userId) => storage.users.getUser(userId),
+    );
     let { oldData, newData } = options;
 
     try {

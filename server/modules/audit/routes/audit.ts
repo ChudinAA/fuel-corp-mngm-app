@@ -197,7 +197,7 @@ router.post(
       const { auditLogId } = req.params;
 
       // Get audit context
-      const context = getAuditContext(req);
+      const context = req.auditContext ?? getAuditContext(req);
       
       // Enrich with user data and check restore permission
       if (context.userId) {
