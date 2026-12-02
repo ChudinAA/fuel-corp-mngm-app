@@ -1,4 +1,4 @@
-import { eq, and, gte, lte, isNull, asc, or, sql, inArray } from "drizzle-orm";
+import { eq, and, gte, lte, isNull, isNotNull, asc, or, sql, inArray } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db } from "server/db";
 import {
@@ -1113,6 +1113,12 @@ export class PlanningStorage implements IPlanningStorage {
 
   // ============ PLANNING SCENARIOS ============
 
+  async getPlanningScenario(id: string): Promise<PlanningScenario | undefined> {
+    return db.query.planningScenarios.findFirst({
+      where: and(eq(planningScenarios.id, id), isNull(planningScenarios.deletedAt)),
+    });
+  }
+
   async getPlanningScenarios(periodFrom?: string, periodTo?: string): Promise<PlanningScenario[]> {
     const conditions: any[] = [isNull(planningScenarios.deletedAt)];
     if (periodFrom && periodTo) {
@@ -1149,11 +1155,31 @@ export class PlanningStorage implements IPlanningStorage {
   }
 
   async deletePlanningScenario(id: string, userId?: string): Promise<boolean> {
-    await db
+    const [deleted] = await db
       .update(planningScenarios)
       .set({ deletedAt: sql`NOW()`, deletedById: userId })
-      .where(eq(planningScenarios.id, id));
-    return true;
+      .where(and(eq(planningScenarios.id, id), isNull(planningScenarios.deletedAt)))
+      .returning({ id: planningScenarios.id });
+    return !!deleted;
+  }
+
+  async restorePlanningScenario(
+    id: string,
+    userId?: string,
+    executor: any = db,
+  ): Promise<PlanningScenario> {
+    const [restored] = await executor
+      .update(planningScenarios)
+      .set({
+        deletedAt: null,
+        deletedById: null,
+        updatedAt: sql`NOW()`,
+        updatedById: userId,
+      })
+      .where(and(eq(planningScenarios.id, id), isNotNull(planningScenarios.deletedAt)))
+      .returning();
+    if (!restored) throw new Error("Сценарий не найден или уже восстановлен");
+    return restored;
   }
 
   async clonePlanningScenario(

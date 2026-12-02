@@ -815,7 +815,22 @@ export function registerPlanningRoutes(app: Express) {
     requirePermission("planning", "allocate"),
     async (req, res) => {
       try {
-        await storage.planning.deletePlanningScenario(req.params.id, String(req.session.userId));
+        const scenario = await storage.planning.getPlanningScenario(req.params.id);
+        if (!scenario) return res.status(404).json({ message: "Сценарий не найден" });
+
+        if (!scenario.periodFrom) {
+          const user = await storage.users.getUser(String(req.session.userId));
+          const role = user?.roleId ? await storage.roles.getRole(user.roleId) : undefined;
+          if (role?.name !== "Админ" && role?.name !== "Ген.дир") {
+            return res.status(403).json({ message: "Удалять общие сценарии может только администратор" });
+          }
+        }
+
+        const deleted = await storage.planning.deletePlanningScenario(
+          req.params.id,
+          String(req.session.userId),
+        );
+        if (!deleted) return res.status(404).json({ message: "Сценарий не найден" });
         res.json({ ok: true });
       } catch (error: any) {
         console.error("Error deleting planning scenario:", error);

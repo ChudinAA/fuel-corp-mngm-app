@@ -612,6 +612,8 @@ export class RollbackService {
       opt: (id, oldData, userId, tx) => storage.opt.restoreOpt(id, oldData, userId, tx),
       aircraft_refueling: (id, oldData, userId, tx) => storage.aircraftRefueling.restoreRefueling(id, oldData, userId, tx),
       aircraft_refueling_abroad: (id, _oldData, userId) => storage.refuelingAbroad.restore(id, userId),
+      planning_scenarios: (id, _oldData, userId, tx) =>
+        storage.planning.restorePlanningScenario(id, userId, tx),
       movement: (id, oldData, userId, tx) => storage.movement.restoreMovement(id, oldData, userId, tx),
       exchange: (id, oldData, userId, tx) => storage.exchangeDeals.restoreDeal(id, oldData, userId, tx),
       warehouses: (id, oldData, userId, tx) => storage.warehouses.restoreWarehouse(id, userId, tx),

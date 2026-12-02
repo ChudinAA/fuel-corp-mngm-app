@@ -339,9 +339,11 @@ function AuditEntryRow({
   const isRolledBack = !!entry.rolledBackAt;
   const isEntityDeleted = !!entry.entityDeleted;
   const isRollback = isRollbackEntry(entry);
+  const isPlanningScenarioDelete =
+    entry.entityType === "planning_scenarios" && entry.operation === "DELETE";
   const canRollback =
     isAdmin &&
-    !entry.entityMeta?.__planningScenario &&
+    (isPlanningScenarioDelete || !entry.entityMeta?.__planningScenario) &&
     ["CREATE", "UPDATE", "DELETE"].includes(entry.operation) &&
     !isRolledBack &&
     !isEntityDeleted;
@@ -464,13 +466,14 @@ function AuditEntryRow({
                   variant="ghost"
                   size="sm"
                   className="h-6 px-2 text-[10px] text-muted-foreground hover:text-destructive hover:bg-destructive/10 opacity-0 group-hover:opacity-100 transition-opacity"
+                  data-testid={`button-audit-rollback-${entry.id}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     setShowConfirm(true);
                   }}
                 >
                   <Undo2 className="h-3 w-3 mr-1" />
-                  Откатить
+                  {isPlanningScenarioDelete ? "Восстановить" : "Откатить"}
                 </Button>
               )}
               <ChevronRight
@@ -511,12 +514,13 @@ function AuditEntryRow({
             <AlertDialogCancel>Отмена</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              data-testid="button-confirm-audit-rollback"
               onClick={() => {
                 setShowConfirm(false);
                 onRollback(entry.id);
               }}
             >
-              Откатить
+              {isPlanningScenarioDelete ? "Восстановить" : "Откатить"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

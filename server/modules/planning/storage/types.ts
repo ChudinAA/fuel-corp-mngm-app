@@ -138,10 +138,12 @@ export interface WarehouseSupplyTagWithSupplier extends WarehouseSupplyTag {
 
 export interface IPlanningStorage {
   // Scenarios
+  getPlanningScenario(id: string): Promise<PlanningScenario | undefined>;
   getPlanningScenarios(periodFrom?: string, periodTo?: string): Promise<PlanningScenario[]>;
   createPlanningScenario(data: InsertPlanningScenario): Promise<PlanningScenario>;
   updatePlanningScenario(id: string, data: Partial<InsertPlanningScenario>, userId?: string): Promise<PlanningScenario | undefined>;
   deletePlanningScenario(id: string, userId?: string): Promise<boolean>;
+  restorePlanningScenario(id: string, userId?: string, executor?: any): Promise<PlanningScenario>;
   clonePlanningScenario(sourceScenarioId: string | null, newScenario: InsertPlanningScenario): Promise<PlanningScenario>;
 
   getPlanEntries(warehouseId: string, dateFrom: string, dateTo: string, scenarioId?: string | null): Promise<PlanEntryWithMeta[]>;

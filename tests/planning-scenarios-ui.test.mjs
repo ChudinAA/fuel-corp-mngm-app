@@ -367,7 +367,7 @@ async function runSelectedScenario(periodFrom) {
   await waitForElement('[data-testid="panel-density-confirmation"]', "confirmed density panel to close", true);
 }
 
-async function verifyPlanEntryForms(warehouseId, scenarioId, otherScenarioId, month, suffix) {
+async function verifyPlanEntryForms(warehouseId, scenarioId, otherScenarioId, month, suffix, legacyDeleteAuditId) {
   await openSelect('[data-testid="tab-warehouses"]', "warehouse plan and actuals");
   await waitForElement(`[data-testid="tab-warehouse-${warehouseId}"]`, "isolated warehouse tab");
   await openSelect(`[data-testid="tab-warehouse-${warehouseId}"]`, "isolated warehouse");
@@ -409,8 +409,38 @@ async function verifyPlanEntryForms(warehouseId, scenarioId, otherScenarioId, mo
   );
   const contexts = await cdp.evaluate(`[...document.querySelectorAll('[data-testid="audit-planning-context"]')].map(e => e.innerText)`);
   assert.ok(contexts.some((text) => text.includes(month.from.slice(0, 7).split("-").reverse().join("."))));
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+  await waitForElement(
+    `[data-testid="audit-entry-${legacyDeleteAuditId}"]`,
+    "legacy deletion in planning history",
+  );
+  const restoreAction = await cdp.evaluate(`document.querySelector(
+    '[data-testid="audit-entry-${legacyDeleteAuditId}"] button'
+  )?.innerText || ""`);
+  assert.ok(restoreAction.includes("Восстановить"), "planning history should offer safe restoration");
+  await click(
+    `[data-testid="button-audit-rollback-${legacyDeleteAuditId}"]`,
+    "open legacy restoration confirmation",
+  );
+  await waitForElement('[role="alertdialog"]', "legacy restoration confirmation");
+  const restoreWarning = await cdp.evaluate(
+    `document.querySelector('[role="alertdialog"]')?.innerText || ""`,
+  );
+  assert.ok(restoreWarning.includes("восстановлена"), "restore confirmation should describe the action");
+  await click('[data-testid="button-confirm-audit-rollback"]', "confirm legacy restoration");
+  await waitFor((page) => page.text.includes("Удаление отменено"), "legacy scenario restoration");
+  await waitFor(
+    async () => await cdp.evaluate(`document.querySelector(
+      '[data-testid="audit-entry-${legacyDeleteAuditId}"]'
+    )?.innerText.includes("Откат выполнен") || false`),
+    "restored deletion history marker",
+  );
+  const closedHistory = await cdp.evaluate(`(() => {
+    const closeLabel = [...document.querySelectorAll("button span")]
+      .find((element) => element.innerText === "Close");
+    closeLabel?.parentElement?.click();
+    return !!closeLabel;
+  })()`);
+  assert.equal(closedHistory, true, "history close control was missing");
   await waitForElement('[data-testid="audit-planning-context"]', "history closed", true);
   await openSelect('[data-testid="tab-volumes"]', "volumes");
 }
@@ -581,8 +611,62 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   const commentA = `Comment A ${suffix.slice(0, 8)}`;
   const commentA2 = `Comment A2 ${suffix.slice(0, 8)}`;
   const commentB = `Comment B ${suffix.slice(0, 8)}`;
+  const account = await pool.query(
+    "SELECT id, role_id FROM users WHERE lower(email) = lower($1)",
+    [process.env.E2E_ADMIN_EMAIL],
+  );
+  assert.equal(account.rowCount, 1, "could not find the isolated administrator");
+  const legacyToDelete = (await pool.query(
+    "INSERT INTO planning_scenarios (name, created_by_id) VALUES ($1, $2) RETURNING id",
+    [`Legacy delete ${suffix.slice(0, 8)}`, account.rows[0].id],
+  )).rows[0];
+  const legacyProtected = (await pool.query(
+    "INSERT INTO planning_scenarios (name, created_by_id) VALUES ($1, $2) RETURNING id",
+    [`Legacy protected ${suffix.slice(0, 8)}`, account.rows[0].id],
+  )).rows[0];
 
   await selectCustomMonth("planning", monthA.from.slice(0, 7));
+  await openScenarioSelector();
+  await waitForElement(
+    `[data-testid="scenario-option-${legacyToDelete.id}"]`,
+    "legacy scenario in the month list",
+  );
+  await waitForElement(
+    `[data-testid="button-delete-scenario-${legacyToDelete.id}"]`,
+    "administrator legacy delete action",
+  );
+  await click(
+    `[data-testid="button-delete-scenario-${legacyToDelete.id}"]`,
+    "delete legacy scenario",
+  );
+  await waitForElement('[role="alertdialog"]', "legacy deletion confirmation");
+  const legacyWarning = await cdp.evaluate(
+    `document.querySelector('[role="alertdialog"]')?.innerText || ""`,
+  );
+  assert.ok(legacyWarning.includes("всех месяцев"), "legacy confirmation must warn it affects every month");
+  assert.ok(legacyWarning.includes("сохранятся"), "legacy confirmation must say its records are retained");
+  await click('[data-testid="button-confirm-delete-scenario"]', "confirm legacy deletion");
+  await waitFor((page) => page.text.includes("Сценарий удалён"), "legacy deletion confirmation message");
+  for (const [from, to] of [
+    [monthA.from, monthA.to],
+    [monthB.from, monthB.to],
+    ["2032-01-01", "2032-01-31"],
+  ]) {
+    const rows = await cdp.evaluate(`fetch(
+      "/api/planning/scenarios?periodFrom=${from}&periodTo=${to}"
+    ).then((response) => response.json())`);
+    assert.ok(!rows.some((row) => row.id === legacyToDelete.id), `deleted legacy scenario returned for ${from}`);
+  }
+  const planningAudit = await cdp.evaluate(
+    `fetch("/api/audit/planning?limit=100").then((response) => response.json())`,
+  );
+  const legacyDeleteAudit = planningAudit.data.find(
+    (row) => row.entityType === "planning_scenarios" &&
+      row.entityId === legacyToDelete.id &&
+      row.operation === "DELETE",
+  );
+  assert.ok(legacyDeleteAudit, "legacy deletion should appear in planning history");
+
   const scenarioA = await createScenario(scenarioAName, monthA.from, monthA.to);
   await setAllocatedVolumeAndComment(
     supplierId,
@@ -608,7 +692,14 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   await assertOnlyScenarioComment(supplierId, commentA, commentA2);
   await selectScenario(scenarioA2, scenarioA2Name);
   await assertOnlyScenarioComment(supplierId, commentA2, commentA);
-  await verifyPlanEntryForms(warehouseId, scenarioA2, scenarioA, monthA, suffix);
+  await verifyPlanEntryForms(
+    warehouseId,
+    scenarioA2,
+    scenarioA,
+    monthA,
+    suffix,
+    legacyDeleteAudit.id,
+  );
 
   await runSelectedScenario(monthA.from);
   await selectCustomMonth("logistics", "2037-05");
@@ -727,16 +818,11 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     `cancelling scenario B affected the prior month's active scenario: ${JSON.stringify(priorMonthAfterCancel)}`,
   );
 
-  const account = await pool.query(
-    "SELECT id, role_id FROM users WHERE lower(email) = lower($1)",
-    [process.env.E2E_ADMIN_EMAIL],
-  );
-  assert.equal(account.rowCount, 1, "could not find the isolated test account for page access checks");
   permissionTestUserId = account.rows[0].id;
   permissionTestOriginalRoleId = account.rows[0].role_id;
   const pageRole = await pool.query(
     "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
-    [`planning-page-access-${suffix}`, ["planning-monthly.view"]],
+    [`planning-page-access-${suffix}`, ["planning-monthly.view", "planning.allocate"]],
   );
   permissionTestRoleId = pageRole.rows[0].id;
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [
@@ -750,6 +836,27 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
 
   await cdp.send("Page.navigate", { url: new URL("/planning", baseUrl).toString() });
   await waitFor((page) => page.path === "/planning" && page.text.includes("Планирование"), "monthly page for limited role");
+  await selectCustomMonth("planning", monthA.from.slice(0, 7));
+  await openScenarioSelector();
+  await waitForElement(
+    `[data-testid="scenario-option-${legacyProtected.id}"]`,
+    "legacy scenario for limited role",
+  );
+  const deleteControls = await cdp.evaluate(`({
+    monthly: !!document.querySelector('[data-testid="button-delete-scenario-${scenarioA}"]'),
+    legacy: !!document.querySelector('[data-testid="button-delete-scenario-${legacyProtected.id}"]')
+  })`);
+  assert.deepEqual(
+    deleteControls,
+    { monthly: true, legacy: false },
+    "a non-admin may retain monthly scenario management but cannot delete a legacy scenario",
+  );
+  const legacyDeleteStatus = await cdp.evaluate(`fetch(
+    "/api/planning/scenarios/${legacyProtected.id}",
+    { method: "DELETE" }
+  ).then((response) => response.status)`);
+  assert.equal(legacyDeleteStatus, 403, "direct requests must not let a non-admin delete legacy scenarios");
+
   const menuAccess = await cdp.evaluate(`(() => ({
     monthly: !!document.querySelector('[data-testid="nav-planning"]'),
     budget: !!document.querySelector('[data-testid="nav-reports-budget"]'),

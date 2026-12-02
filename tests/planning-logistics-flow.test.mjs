@@ -105,6 +105,152 @@ test("allocations, volumes, comments and tags retain their scenario and month on
   assert.ok(summary.data.some((row) => row.entityType === "free_volume_allocations"));
 });
 
+test("legacy scenarios are admin-only soft deletes and disappear from every month", async () => {
+  assert.ok(baseUrl, "E2E_BASE_URL is required");
+  await login();
+  const user = (await pool.query(
+    "SELECT id, role_id FROM users WHERE lower(email) = lower($1)",
+    [process.env.E2E_ADMIN_EMAIL],
+  )).rows[0];
+  assert.ok(user, "could not find the isolated administrator");
+
+  const warehouseId = (await pool.query(
+    `INSERT INTO warehouses
+       (name, current_balance_tonnes, average_cost_per_tonne,
+        pvkj_balance_tonnes, pvkj_average_cost_per_tonne)
+     VALUES ($1, 0, 0, 0, 0) RETURNING id`,
+    [`legacy-scenario-${randomUUID()}`],
+  )).rows[0].id;
+  const legacy = (await pool.query(
+    `INSERT INTO planning_scenarios (name, created_by_id)
+     VALUES ($1, $2) RETURNING id, name`,
+    [`Legacy ${randomUUID()}`, user.id],
+  )).rows[0];
+  const planEntry = (await pool.query(
+    `INSERT INTO plan_entries
+       (warehouse_id, date, type, volume_tonnes, scenario_id, created_by_id)
+     VALUES ($1, '2031-06-15', 'income', 12.34567, $2, $3) RETURNING id`,
+    [warehouseId, legacy.id, user.id],
+  )).rows[0];
+  const comment = (await pool.query(
+    `INSERT INTO planning_comments
+       (entity_type, entity_id, field_key, scenario_id, user_id, text)
+     VALUES ('plan_entry', $1, 'notes', $2, $3, $4) RETURNING id`,
+    [planEntry.id, legacy.id, user.id, `legacy-comment-${randomUUID()}`],
+  )).rows[0];
+
+  const monthlyToDelete = await api("/api/planning/scenarios", {
+    method: "POST",
+    status: 201,
+    body: {
+      name: `Monthly deletion ${randomUUID()}`,
+      periodFrom: "2031-06-01",
+      periodTo: "2031-06-30",
+    },
+  });
+  const monthlyToKeep = await api("/api/planning/scenarios", {
+    method: "POST",
+    status: 201,
+    body: {
+      name: `Monthly keep ${randomUUID()}`,
+      periodFrom: "2031-06-01",
+      periodTo: "2031-06-30",
+    },
+  });
+  const monthlyRows = (periodFrom, periodTo) =>
+    api(`/api/planning/scenarios?periodFrom=${periodFrom}&periodTo=${periodTo}`);
+  assert.ok((await monthlyRows("2031-06-01", "2031-06-30")).some((row) => row.id === legacy.id));
+  assert.ok((await monthlyRows("2031-07-01", "2031-07-31")).some((row) => row.id === legacy.id));
+
+  const role = (await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`legacy-scenario-user-${randomUUID()}`, ["planning-monthly.view", "planning.allocate"]],
+  )).rows[0];
+  try {
+    await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [role.id, user.id]);
+    await api(`/api/planning/scenarios/${legacy.id}`, { method: "DELETE", status: 403 });
+    await api(`/api/planning/scenarios/${monthlyToDelete.id}`, { method: "DELETE" });
+    const monthlyDeleted = await pool.query(
+      "SELECT deleted_at, deleted_by_id FROM planning_scenarios WHERE id = $1",
+      [monthlyToDelete.id],
+    );
+    assert.ok(monthlyDeleted.rows[0].deleted_at, "monthly scenario deletion should keep its existing soft-delete behavior");
+  } finally {
+    await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [user.role_id, user.id]);
+    await pool.query("DELETE FROM roles WHERE id = $1", [role.id]);
+  }
+
+  await api(`/api/planning/scenarios/${legacy.id}`, { method: "DELETE" });
+  for (const [from, to] of [
+    ["2031-06-01", "2031-06-30"],
+    ["2031-07-01", "2031-07-31"],
+    ["2032-01-01", "2032-01-31"],
+  ]) {
+    const rows = await monthlyRows(from, to);
+    assert.ok(!rows.some((row) => row.id === legacy.id), `deleted legacy scenario returned for ${from}`);
+  }
+  const remainingMonthly = await monthlyRows("2031-06-01", "2031-06-30");
+  assert.ok(remainingMonthly.some((row) => row.id === monthlyToKeep.id), "deleting legacy data affected a monthly scenario");
+
+  const retained = await pool.query(
+    `SELECT
+       s.deleted_at AS scenario_deleted_at, s.deleted_by_id,
+       p.id AS plan_entry_id, c.id AS comment_id
+     FROM planning_scenarios s
+     LEFT JOIN plan_entries p ON p.scenario_id = s.id
+     LEFT JOIN planning_comments c ON c.scenario_id = s.id
+     WHERE s.id = $1`,
+    [legacy.id],
+  );
+  assert.equal(retained.rows[0].deleted_by_id, user.id);
+  assert.ok(retained.rows[0].scenario_deleted_at);
+  assert.equal(retained.rows[0].plan_entry_id, planEntry.id);
+  assert.equal(retained.rows[0].comment_id, comment.id);
+
+  let audit;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    audit = (await pool.query(
+      `SELECT id, operation, old_data, user_id, created_at
+       FROM audit_log
+       WHERE entity_type = 'planning_scenarios' AND entity_id = $1 AND operation = 'DELETE'
+       ORDER BY created_at DESC LIMIT 1`,
+      [legacy.id],
+    )).rows[0];
+    if (audit) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.ok(audit, "legacy scenario deletion should be audited");
+  assert.equal(audit.operation, "DELETE");
+  assert.equal(audit.user_id, user.id);
+  assert.ok(audit.created_at, "audit entry should record when the scenario was deleted");
+  assert.equal(audit.old_data.name, legacy.name);
+
+  const rollback = await api(`/api/audit/rollback/${audit.id}`, { method: "POST" });
+  assert.equal(rollback.success, true, `the deleted legacy scenario should be recoverable: ${rollback.message}`);
+  const restored = await pool.query(
+    "SELECT deleted_at, deleted_by_id FROM planning_scenarios WHERE id = $1",
+    [legacy.id],
+  );
+  assert.equal(restored.rows[0].deleted_at, null);
+  assert.equal(restored.rows[0].deleted_by_id, null);
+  for (const [from, to] of [
+    ["2031-06-01", "2031-06-30"],
+    ["2031-07-01", "2031-07-31"],
+    ["2032-01-01", "2032-01-31"],
+  ]) {
+    const rows = await monthlyRows(from, to);
+    assert.ok(rows.some((row) => row.id === legacy.id), `restored scenario was not returned for ${from}`);
+  }
+  const restoreAudit = await pool.query(
+    `SELECT user_id, created_at FROM audit_log
+     WHERE entity_type = 'planning_scenarios' AND entity_id = $1 AND operation = 'RESTORE'
+     ORDER BY created_at DESC LIMIT 1`,
+    [legacy.id],
+  );
+  assert.equal(restoreAudit.rows[0]?.user_id, user.id);
+  assert.ok(restoreAudit.rows[0]?.created_at, "scenario restoration should also be audited");
+});
+
 async function api(path, { method = "GET", body, status = 200 } = {}) {
   const response = await fetch(new URL(path, baseUrl), {
     method,

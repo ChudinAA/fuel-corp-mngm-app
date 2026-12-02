@@ -53,7 +53,7 @@ interface ScenarioSelectorProps {
 const DEFAULT_LABEL = "Основной";
 
 export function ScenarioSelector({ selectedScenarioId, onScenarioChange, periodFrom, periodTo }: ScenarioSelectorProps) {
-  const { hasPermission } = useAuth();
+  const { hasPermission, isAdmin } = useAuth();
   const { toast } = useToast();
   const canManage = hasPermission("planning", "allocate");
 
@@ -107,6 +107,7 @@ export function ScenarioSelector({ selectedScenarioId, onScenarioChange, periodF
   const selectedName = selectedScenarioId
     ? scenarios.find((s) => s.id === selectedScenarioId)?.name || "..."
     : DEFAULT_LABEL;
+  const scenarioToDelete = scenarios.find((scenario) => scenario.id === deleteId);
 
   const isAltScenario = !!selectedScenarioId;
 
@@ -168,14 +169,15 @@ export function ScenarioSelector({ selectedScenarioId, onScenarioChange, periodF
                   {s.id === selectedScenarioId && (
                     <Badge variant="default" className="text-xs">выбран</Badge>
                   )}
-                  {canManage && s.periodFrom && (
+                  {(s.periodFrom ? canManage : isAdmin) && (
                     <button
                       className="text-muted-foreground hover:text-destructive transition-colors p-0.5"
                       onClick={(e) => {
                         e.stopPropagation();
                         setDeleteId(s.id);
                       }}
-                      title="Удалить сценарий"
+                      title={s.periodFrom ? "Удалить сценарий" : "Удалить общий сценарий из всех месяцев"}
+                      data-testid={`button-delete-scenario-${s.id}`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -279,7 +281,9 @@ export function ScenarioSelector({ selectedScenarioId, onScenarioChange, periodF
           <AlertDialogHeader>
             <AlertDialogTitle>Удалить сценарий?</AlertDialogTitle>
             <AlertDialogDescription>
-              Все плановые записи этого сценария будут удалены. Действие необратимо.
+              {scenarioToDelete && !scenarioToDelete.periodFrom
+                ? "Общий сценарий исчезнет из списка всех месяцев. Плановые записи, маршруты, комментарии и история изменений сохранятся."
+                : "Сценарий будет скрыт из списка этого месяца. Связанные данные и история изменений сохранятся."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -287,6 +291,7 @@ export function ScenarioSelector({ selectedScenarioId, onScenarioChange, periodF
             <AlertDialogAction
               onClick={() => deleteId && deleteMutation.mutate(deleteId)}
               className="bg-destructive text-destructive-foreground"
+              data-testid="button-confirm-delete-scenario"
             >
               Удалить
             </AlertDialogAction>
