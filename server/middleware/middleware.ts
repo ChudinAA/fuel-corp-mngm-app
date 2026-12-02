@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { storage } from "../storage/index";
 import { AuditContext } from "../modules/audit/services/audit-service";
+import { roleHasPermission } from "@shared/planning-permissions";
 
 declare module "express-session" {
   interface SessionData {
@@ -78,7 +79,7 @@ export function requirePermission(module: string, action: string) {
       }
 
       const requiredPermission = `${module}.${action}`;
-      const hasPermission = role.permissions?.includes(requiredPermission);
+      const hasPermission = roleHasPermission(role.permissions, requiredPermission);
 
       if (!hasPermission) {
         return res.status(403).json({ message: "Недостаточно прав доступа" });
@@ -117,7 +118,7 @@ export function requireAnyPermission(modules: string[], action: string) {
       }
 
       const hasPermission = modules.some(module =>
-        role.permissions?.includes(`${module}.${action}`)
+        roleHasPermission(role.permissions, `${module}.${action}`)
       );
 
       if (!hasPermission) {

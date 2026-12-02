@@ -23,6 +23,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useLocation } from "wouter";
 import { MonthPeriodSelector } from "@/components/month-period-selector";
+import { useAuth } from "@/hooks/use-auth";
 
 export type PlanningPeriod = {
   from: Date;
@@ -50,6 +51,7 @@ export default function PlanningPage() {
   const scenarioInitializedForRef = useRef<string | null>(null);
   const restoredSyncRef = useRef<{ periodFrom: string; syncId: string | null } | null>(null);
   const { toast } = useToast();
+  const { hasPermission } = useAuth();
   const [, navigate] = useLocation();
   const qc = useQueryClient();
 
@@ -117,12 +119,18 @@ export default function PlanningPage() {
     mutationFn: (launch: { periodFrom: string; periodTo: string; scenarioId: string | null }) =>
       apiRequest("POST", "/api/logistics-plan/sync", launch).then((r) => r.json()),
     onSuccess: (_result, launch) => {
-      toast({ title: "План синхронизирован с логистикой" });
+      const canOpenLogistics = hasPermission("planning-logistics", "view");
+      toast({
+        title: "План синхронизирован с логистикой",
+        ...(!canOpenLogistics
+          ? { description: "У вашей роли нет доступа к странице плана логистики." }
+          : {}),
+      });
       localStorage.setItem(`planning-scenario:${launch.periodFrom}`, launch.scenarioId || "");
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync/status"] });
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync"] });
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/calendar"] });
-      navigate(`/logistics-plan?month=${launch.periodFrom.slice(0, 7)}`);
+      if (canOpenLogistics) navigate(`/logistics-plan?month=${launch.periodFrom.slice(0, 7)}`);
     },
     onError: (e: any) => toast({ title: e?.message || "Ошибка синхронизации", variant: "destructive" }),
   });

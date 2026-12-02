@@ -266,19 +266,19 @@ const getPlanningMenuItems = (hasPermission: (p: string) => boolean) =>
       title: "Планирование ежем.",
       url: "/planning",
       icon: Calendar1,
-      permission: "planning.view",
+      permission: "planning-monthly.view",
     },
     {
       title: "БДР",
       url: "/reports/budget",
       icon: Wallet,
-      permission: "planning.view",
+      permission: "budget.view",
     },
     {
       title: "План Логистики",
       url: "/logistics-plan",
       icon: Truck,
-      permission: "planning.view",
+      permission: "planning-logistics.view",
     },
   ].filter((item) => !item.permission || hasPermission(item.permission));
 

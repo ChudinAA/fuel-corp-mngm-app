@@ -15,6 +15,9 @@ let pool;
 let browser;
 let profileDir;
 let cdp;
+let permissionTestUserId = null;
+let permissionTestOriginalRoleId = null;
+let permissionTestRoleId = null;
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -36,6 +39,15 @@ after(async () => {
         }
       }),
     ]);
+  }
+  if (pool && permissionTestUserId && permissionTestOriginalRoleId) {
+    await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [
+      permissionTestOriginalRoleId,
+      permissionTestUserId,
+    ]);
+  }
+  if (pool && permissionTestRoleId) {
+    await pool.query("DELETE FROM roles WHERE id = $1", [permissionTestRoleId]);
   }
   if (pool) await pool.end();
   if (profileDir) {
@@ -660,5 +672,46 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     priorMonthAfterCancel.sync?.scenarioId,
     scenarioA2,
     `cancelling scenario B affected the prior month's active scenario: ${JSON.stringify(priorMonthAfterCancel)}`,
+  );
+
+  const account = await pool.query(
+    "SELECT id, role_id FROM users WHERE lower(email) = lower($1)",
+    [process.env.E2E_ADMIN_EMAIL],
+  );
+  assert.equal(account.rowCount, 1, "could not find the isolated test account for page access checks");
+  permissionTestUserId = account.rows[0].id;
+  permissionTestOriginalRoleId = account.rows[0].role_id;
+  const pageRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`planning-page-access-${suffix}`, ["planning-monthly.view"]],
+  );
+  permissionTestRoleId = pageRole.rows[0].id;
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [
+    permissionTestRoleId,
+    permissionTestUserId,
+  ]);
+  await skipFirstRunOnboarding(baseUrl, {
+    email: process.env.E2E_ADMIN_EMAIL,
+    password: process.env.E2E_ADMIN_PASSWORD,
+  });
+
+  await cdp.send("Page.navigate", { url: new URL("/planning", baseUrl).toString() });
+  await waitFor((page) => page.path === "/planning" && page.text.includes("Планирование"), "monthly page for limited role");
+  const menuAccess = await cdp.evaluate(`(() => ({
+    monthly: !!document.querySelector('[data-testid="nav-planning"]'),
+    budget: !!document.querySelector('[data-testid="nav-reports-budget"]'),
+    logistics: !!document.querySelector('[data-testid="nav-logistics-plan"]')
+  }))()`);
+  assert.deepEqual(menuAccess, { monthly: true, budget: false, logistics: false });
+
+  await cdp.send("Page.navigate", { url: new URL("/reports/budget", baseUrl).toString() });
+  await waitFor(
+    (page) => page.path === "/reports/budget" && page.text.includes("Нет доступа к странице"),
+    "direct URL denial for BDR",
+  );
+  await cdp.send("Page.navigate", { url: new URL("/logistics-plan", baseUrl).toString() });
+  await waitFor(
+    (page) => page.path === "/logistics-plan" && page.text.includes("Нет доступа к странице"),
+    "direct URL denial for logistics planning",
   );
 });

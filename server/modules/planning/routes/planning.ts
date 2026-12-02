@@ -3,7 +3,7 @@ import { z } from "zod";
 import { eq, and, isNull, gte, lte } from "drizzle-orm";
 import { storage } from "../../../storage/index";
 import { db } from "server/db";
-import { requireAuth, requirePermission } from "../../../middleware/middleware";
+import { requireAuth, requirePermission as requirePermissionGuard, requireAnyPermission } from "../../../middleware/middleware";
 import { auditLog } from "../../audit/middleware/audit-middleware";
 import { ENTITY_TYPES, AUDIT_OPERATIONS } from "../../audit/entities/audit";
 import {
@@ -21,6 +21,13 @@ import {
   logisticsPlanRoutes,
 } from "@shared/schema";
 import { normalizePlanningVolumeFields } from "../unit-calculations";
+
+// The monthly planning routes keep their existing action permissions, but page
+// reads are isolated from the logistics planning page.
+const requirePermission = (module: string, action: string) =>
+  module === "planning" && action === "view"
+    ? requirePermissionGuard("planning-monthly", "view")
+    : requirePermissionGuard(module, action);
 
 // Auto-sync helper: if an active sync exists for the same month+scenario, refresh it
 async function autoResyncIfNeeded(entryDate: string, scenarioId?: string | null) {
@@ -709,7 +716,7 @@ export function registerPlanningRoutes(app: Express) {
   app.get(
     "/api/planning/scenarios",
     requireAuth,
-    requirePermission("planning", "view"),
+    requireAnyPermission(["planning-monthly", "planning-logistics"], "view"),
     async (req, res) => {
       try {
         const { periodFrom, periodTo } = req.query as Record<string, string | undefined>;

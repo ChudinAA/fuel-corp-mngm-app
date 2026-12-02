@@ -42,6 +42,29 @@ test("role tours include only sections and actions granted by permissions", () =
   assert.equal(scenario.steps.some((step) => step.id === "section-admin"), false);
 });
 
+test("planning onboarding follows individual page access and preserves legacy roles", () => {
+  const pageLabel = (permissions: string[]) =>
+    buildOnboardingScenario("Планировщик", permissions)
+      .steps.find((step) => step.id === "section-planning")?.description ?? "";
+
+  const monthlyOnly = pageLabel(["planning-monthly.view"]);
+  assert.match(monthlyOnly, /Планирование ежем\./);
+  assert.doesNotMatch(monthlyOnly, /БДР|План Логистики/);
+
+  const budgetOnly = pageLabel(["budget.view"]);
+  assert.match(budgetOnly, /БДР/);
+  assert.doesNotMatch(budgetOnly, /Планирование ежем\.|План Логистики/);
+
+  const logisticsOnly = pageLabel(["planning-logistics.view"]);
+  assert.match(logisticsOnly, /План Логистики/);
+  assert.doesNotMatch(logisticsOnly, /Планирование ежем\.|БДР/);
+
+  const legacy = pageLabel(["planning.view"]);
+  assert.match(legacy, /Планирование ежем\./);
+  assert.match(legacy, /БДР/);
+  assert.match(legacy, /План Логистики/);
+});
+
 test("editor targets use stable, unique data-tour selectors and permission names", () => {
   const selectors = ONBOARDING_EDITOR_TARGETS.map((target) => target.target);
   assert.equal(new Set(selectors).size, selectors.length);

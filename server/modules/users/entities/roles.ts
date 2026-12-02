@@ -17,6 +17,7 @@ import {
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { users } from "./users";
+import { PLANNING_PAGE_VIEW_ONLY_MODULES } from "@shared/planning-permissions";
 
 export const roles = pgTable("roles", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -80,9 +81,16 @@ export const MODULES = [
   "roles",
   "settings",
   "activity",
+  ...PLANNING_PAGE_VIEW_ONLY_MODULES,
 ] as const;
 
 export const ACTIONS = ["view", "create", "edit", "delete", "restore"] as const;
+
+export function getModuleActions(module: string) {
+  return PLANNING_PAGE_VIEW_ONLY_MODULES.includes(module as typeof PLANNING_PAGE_VIEW_ONLY_MODULES[number])
+    ? ["view"] as const
+    : ACTIONS;
+}
 
 // Default roles
 export const DEFAULT_ROLES = [

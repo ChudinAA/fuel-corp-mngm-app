@@ -5,6 +5,7 @@ import {
   UseMutationResult,
 } from "@tanstack/react-query";
 import { User, LoginCredentials, RegisterUser, Role } from "@shared/schema";
+import { roleHasPermission } from "@shared/planning-permissions";
 import { getQueryFn, apiRequest, queryClient } from "../lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
@@ -110,7 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!user?.role) return false;
       if (user.role.name === "Админ" || user.role.name === "Ген.дир") return true;
       const permission = `${module}.${action}`;
-      return user.role.permissions?.includes(permission) || false;
+      return roleHasPermission(user.role.permissions, permission);
     };
   }, [user]);
 

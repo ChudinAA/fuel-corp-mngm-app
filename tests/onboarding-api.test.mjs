@@ -13,6 +13,7 @@ let sessionCookie = "";
 let userId = "";
 let originalRoleId = null;
 let temporaryRoleId = null;
+let planningRoleId = null;
 let scopedRoleId = null;
 let outsideRoleId = null;
 let peerUserId = null;
@@ -44,6 +45,7 @@ test("onboarding API filters by role and persists resumable, versioned progress"
     if (temporaryRoleId) {
       await pool.query("DELETE FROM roles WHERE id = $1", [temporaryRoleId]);
     }
+    if (planningRoleId) await pool.query("DELETE FROM roles WHERE id = $1", [planningRoleId]);
     if (scopedRoleId) await pool.query("DELETE FROM roles WHERE id = $1", [scopedRoleId]);
     if (outsideRoleId) await pool.query("DELETE FROM roles WHERE id = $1", [outsideRoleId]);
     await pool.end();
@@ -317,6 +319,72 @@ test("onboarding API filters by role and persists resumable, versioned progress"
   assert.equal(restoredAccess.body.progress, null);
   assert.equal(restoredAccess.body.shouldAutoStart, true);
   assert.equal(restoredAccess.body.scenario.steps.some((step) => step.id === "opt-step"), true);
+
+  const planningRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`role-planning-pages-${randomUUID()}`, ["planning.view"]],
+  );
+  planningRoleId = planningRole.rows[0].id;
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [planningRoleId, userId]);
+
+  const legacyMonthly = await api("/api/planning/resources");
+  const legacyBudget = await api("/api/budget");
+  const legacyLogistics = await api("/api/logistics-plan/transport-units");
+  assert.equal(legacyMonthly.response.status, 200, "legacy planning.view lost monthly page access");
+  assert.equal(legacyBudget.response.status, 200, "legacy planning.view lost BDR page access");
+  assert.equal(legacyLogistics.response.status, 200, "legacy planning.view lost logistics page access");
+
+  await pool.query("UPDATE roles SET permissions = $1 WHERE id = $2", [["planning-monthly.view"], planningRoleId]);
+  assert.equal((await api("/api/planning/resources")).response.status, 200);
+  assert.equal((await api("/api/logistics-plan/transport-units")).response.status, 403);
+  assert.equal((await api("/api/budget")).response.status, 403);
+
+  await pool.query("UPDATE roles SET permissions = $1 WHERE id = $2", [["planning-logistics.view"], planningRoleId]);
+  assert.equal((await api("/api/planning/scenarios")).response.status, 200, "the shared scenario list should work for logistics");
+  assert.equal((await api("/api/logistics-plan/transport-units")).response.status, 200);
+  assert.equal((await api("/api/planning/resources")).response.status, 403);
+  assert.equal((await api("/api/budget")).response.status, 403);
+
+  await pool.query("UPDATE roles SET permissions = $1 WHERE id = $2", [["budget.view"], planningRoleId]);
+  assert.equal((await api("/api/budget")).response.status, 200);
+  assert.equal((await api("/api/planning/resources")).response.status, 403);
+  assert.equal((await api("/api/logistics-plan/transport-units")).response.status, 403);
+
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [originalRoleId, userId]);
+  const planningPermissionsSaved = await api(`/api/roles/${planningRoleId}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      permissions: [
+        "planning.view",
+        "planning.create",
+        "planning.edit",
+        "planning.delete",
+        "planning.allocate",
+        "planning.confirm-density",
+        "budget.create",
+        "budget.edit",
+        "budget.delete",
+      ],
+    }),
+  });
+  assert.equal(planningPermissionsSaved.response.status, 200);
+  assert.deepEqual(
+    [...planningPermissionsSaved.body.permissions].sort(),
+    [
+      "planning-monthly.view",
+      "budget.view",
+      "planning-logistics.view",
+      "planning.create",
+      "planning.edit",
+      "planning.delete",
+      "planning.allocate",
+      "planning.confirm-density",
+      "budget.create",
+      "budget.edit",
+      "budget.delete",
+    ].sort(),
+    "saving an old role should expand its legacy page permission without losing action rights",
+  );
 
   const scopedRole = await pool.query(
     "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",

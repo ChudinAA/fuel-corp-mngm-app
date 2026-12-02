@@ -22,6 +22,7 @@ import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 import { useAuth } from "@/hooks/use-auth";
 import { EntityActionsMenu, EntityAction } from "@/components/entity-actions-menu";
 import { AuditPanel } from "@/components/audit-panel";
+import { expandLegacyPlanningViewPermission } from "@shared/planning-permissions";
 import { 
   Plus, 
   Pencil, 
@@ -66,7 +67,9 @@ const PERMISSION_MODULES = {
   finance: { name: "Финансы", permissions: ["view", "create", "edit", "delete", "restore"] },
   // Отчеты и Планирование
   reports: { name: "Отчеты", permissions: ["view", "export"] },
-  planning: { name: "Планирование", permissions: ["view", "create", "edit", "delete", "allocate", "confirm-density"] },
+  "planning-monthly": { name: "Планирование ежемесячное", permissions: ["view"] },
+  "planning-logistics": { name: "План Логистики", permissions: ["view"] },
+  planning: { name: "Действия планирования", permissions: ["create", "edit", "delete", "allocate", "confirm-density"] },
   budget: { name: "Бюджет доходов и расходов", permissions: ["view", "create", "edit", "delete", "restore"] },
   // Администрирование
   users: { name: "Пользователи", permissions: ["view", "create", "edit", "delete", "restore"] },
@@ -84,8 +87,8 @@ const PERMISSION_SECTIONS = [
   { title: "Биржа", modules: ["exchange-deals", "exchange-advances", "exchange"] },
   { title: "Данные", modules: ["warehouses", "prices", "counterparties", "delivery", "directories"] },
   { title: "Финансы", modules: ["finance"] },
-  { title: "Отчеты", modules: ["reports", "budget"] },
-  { title: "Планирование", modules: ["planning"] },
+  { title: "Отчеты", modules: ["reports"] },
+  { title: "Планирование", modules: ["planning-monthly", "budget", "planning-logistics", "planning"] },
   { title: "Администрирование", modules: ["users", "roles", "widgets", "settings", "audit", "activity"] },
 ];
 
@@ -123,7 +126,7 @@ function RoleFormDialog({
     defaultValues: {
       name: editRole?.name || "",
       description: editRole?.description || "",
-      permissions: editRole?.permissions || [],
+      permissions: expandLegacyPlanningViewPermission(editRole?.permissions) ?? [],
     },
   });
 

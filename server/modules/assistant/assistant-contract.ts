@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { roleHasPermission } from "@shared/planning-permissions";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ASSISTANT_PERIOD_DAYS = 92;
@@ -26,7 +27,7 @@ export const assistantModules = {
     metrics: "количество движений, приход, расход и чистое изменение объёма в тоннах",
   },
   planning: {
-    title: "Базовый план объёмов", permission: "planning.view", reportUrl: "/planning",
+    title: "Базовый план объёмов", permission: "planning-monthly.view", reportUrl: "/planning",
     metrics: "количество записей базового плана, план поступлений, план расходов и чистый план в тоннах",
   },
   budget: {
@@ -84,9 +85,10 @@ export function getPermittedAssistantModules(
   permissions: string[] | null | undefined,
 ): AssistantModule[] {
   if (roleName === "Админ" || roleName === "Ген.дир") return Object.keys(assistantModules) as AssistantModule[];
-  const available = new Set(permissions ?? []);
   return (Object.keys(assistantModules) as AssistantModule[]).filter((module) =>
-    available.has(assistantModules[module].permission),
+    module === "planning"
+      ? roleHasPermission(permissions, assistantModules[module].permission)
+      : permissions?.includes(assistantModules[module].permission) ?? false,
   );
 }
 

@@ -70,10 +70,12 @@ import { ActivityHeartbeat } from "@/components/activity-heartbeat";
 
 function ProtectedRoute({
   component: Component,
+  permission,
 }: {
   component: React.ComponentType;
+  permission?: { module: string; action: string };
 }) {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, hasPermission } = useAuth();
 
   if (isLoading) {
     return (
@@ -85,6 +87,15 @@ function ProtectedRoute({
 
   if (!user) {
     return <AuthPage />;
+  }
+
+  if (permission && !hasPermission(permission.module, permission.action)) {
+    return (
+      <div className="mx-auto max-w-xl rounded-lg border border-border p-6 text-center" role="alert">
+        <h1 className="text-lg font-semibold">Нет доступа к странице</h1>
+        <p className="mt-2 text-sm text-muted-foreground">Обратитесь к администратору, чтобы изменить права роли.</p>
+      </div>
+    );
   }
 
   return <Component />;
@@ -142,7 +153,7 @@ function AppLayout({ children }: { children: React.ReactNode }) {
                     || hasPermission("refueling", "view")
                     || hasPermission("finance", "view")
                     || hasPermission("warehouses", "view")
-                    || hasPermission("planning", "view")
+                    || hasPermission("planning-monthly", "view")
                     || hasPermission("budget", "view")
                     || isAdmin
                   )
@@ -342,7 +353,7 @@ function Router() {
 
       <Route path="/planning">
         <AppLayout>
-          <ProtectedRoute component={PlanningPage} />
+          <ProtectedRoute component={PlanningPage} permission={{ module: "planning-monthly", action: "view" }} />
         </AppLayout>
       </Route>
 
@@ -354,7 +365,7 @@ function Router() {
 
       <Route path="/reports/budget">
         <AppLayout>
-          <ProtectedRoute component={BudgetPage} />
+          <ProtectedRoute component={BudgetPage} permission={{ module: "budget", action: "view" }} />
         </AppLayout>
       </Route>
 
@@ -444,7 +455,7 @@ function Router() {
 
       <Route path="/logistics-plan">
         <AppLayout>
-          <ProtectedRoute component={LogisticsPlanPage} />
+          <ProtectedRoute component={LogisticsPlanPage} permission={{ module: "planning-logistics", action: "view" }} />
         </AppLayout>
       </Route>
 

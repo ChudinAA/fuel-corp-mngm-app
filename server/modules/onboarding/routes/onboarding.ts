@@ -18,6 +18,7 @@ import {
   ONBOARDING_EDITOR_TARGETS,
   ONBOARDING_TOUR_KEY,
 } from "../onboarding-catalog";
+import { roleHasPermission } from "@shared/planning-permissions";
 
 async function loadScenarioForRole(role: Awaited<ReturnType<typeof storage.roles.getRole>>) {
   const [customScenario] = role?.id
@@ -42,8 +43,8 @@ async function loadScenarioForRole(role: Awaited<ReturnType<typeof storage.roles
           role?.name === "Админ"
             || role?.name === "Ген.дир"
             || (step.requiredPermissions?.length
-              ? step.requiredPermissions.some((permission) => permissions.includes(permission))
-              : !step.requiredPermission || permissions.includes(step.requiredPermission)),
+              ? step.requiredPermissions.some((permission) => roleHasPermission(permissions, permission))
+              : !step.requiredPermission || roleHasPermission(permissions, step.requiredPermission)),
         ),
       }
     : generated;

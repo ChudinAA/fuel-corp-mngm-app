@@ -3,6 +3,7 @@ import { storage } from "../../../storage/index";
 import { insertUserSchema, insertRoleSchema } from "@shared/schema";
 import { z } from "zod";
 import { requirePermission } from "../../../middleware/middleware";
+import { expandLegacyPlanningViewPermission } from "@shared/planning-permissions";
 import {
   auditView,
   auditLog,
@@ -47,7 +48,11 @@ export function registerAdminRoutes(app: Express) {
     }),
     async (req, res) => {
       try {
-        const data = insertRoleSchema.parse(req.body);
+        const parsed = insertRoleSchema.parse(req.body);
+        const data = {
+          ...parsed,
+          permissions: expandLegacyPlanningViewPermission(parsed.permissions),
+        };
         const role = await storage.roles.createRole(data);
         res.status(201).json(role);
       } catch (error) {
@@ -73,7 +78,11 @@ export function registerAdminRoutes(app: Express) {
     async (req, res) => {
       try {
         const id = req.params.id;
-        const role = await storage.roles.updateRole(id, req.body);
+        const patch = { ...req.body };
+        if (Array.isArray(patch.permissions)) {
+          patch.permissions = expandLegacyPlanningViewPermission(patch.permissions);
+        }
+        const role = await storage.roles.updateRole(id, patch);
         if (!role) {
           return res.status(404).json({ message: "Роль не найдена" });
         }

@@ -70,6 +70,8 @@ test("assistant tools are limited to the user's report modules", () => {
   assert.deepEqual(getPermittedAssistantModules("Финансист", ["finance.view"]), ["cashflow"]);
   assert.deepEqual(getPermittedAssistantModules("Склад", ["warehouses.view"]), ["warehouse"]);
   assert.deepEqual(getPermittedAssistantModules("Планировщик", ["planning.view"]), ["planning"]);
+  assert.deepEqual(getPermittedAssistantModules("Планировщик", ["planning-monthly.view"]), ["planning"]);
+  assert.deepEqual(getPermittedAssistantModules("Логист", ["planning-logistics.view"]), []);
   assert.deepEqual(getPermittedAssistantModules("Бюджетчик", ["budget.view"]), ["budget"]);
   assert.deepEqual(getPermittedAssistantModules("Биржа", ["exchange-deals.view"]), ["exchange"]);
   assert.deepEqual(getPermittedAssistantModules("Биржа", ["exchange.view"]), []);

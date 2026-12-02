@@ -1,8 +1,10 @@
+import { roleHasPermission } from "@shared/planning-permissions";
+
 export const ONBOARDING_TOUR_KEY = "role-platform-basics";
 
 // Increment this when scenario wording, targets, or order changes. Progress
 // rows for earlier versions are kept so users can replay the current version.
-export const ONBOARDING_TOUR_VERSION = 2;
+export const ONBOARDING_TOUR_VERSION = 3;
 
 export interface OnboardingStep {
   id: string;
@@ -26,6 +28,7 @@ interface MenuItemGuide {
   label: string;
   permission: string;
   permissionLabel?: string;
+  actionPermission?: string;
 }
 
 interface MenuGroupGuide {
@@ -125,9 +128,9 @@ const MENU_GROUPS: MenuGroupGuide[] = [
     target: "group-planning",
     summary: "Планы и плановые показатели.",
     items: [
-      { label: "Планирование ежем.", permission: "planning", permissionLabel: "Планирование" },
-      { label: "БДР", permission: "planning" },
-      { label: "План Логистики", permission: "planning" },
+      { label: "Планирование ежем.", permission: "planning-monthly", permissionLabel: "Планирование ежемесячное", actionPermission: "planning" },
+      { label: "БДР", permission: "budget" },
+      { label: "План Логистики", permission: "planning-logistics", actionPermission: "planning" },
     ],
   },
   {
@@ -165,6 +168,12 @@ const LEGACY_PERMISSION_OPTIONS: OnboardingEditorPermissionOption[] = [
     value: "widgets.view",
     label: "Виджеты",
     section: "Администрирование",
+    deprecated: true,
+  },
+  {
+    value: "planning.view",
+    label: "Все страницы планирования (старое право)",
+    section: "Планирование",
     deprecated: true,
   },
 ];
@@ -213,7 +222,10 @@ export const ONBOARDING_EDITOR_TARGETS: OnboardingEditorTargetOption[] = [
     label: group.title,
     section: "Разделы меню",
     description: group.summary,
-    permissions: uniquePermissions(group.items, group.title),
+    permissions: [
+      ...uniquePermissions(group.items, group.title),
+      ...(group.id === "planning" ? LEGACY_PERMISSION_OPTIONS.filter((permission) => permission.value === "planning.view") : []),
+    ],
   })),
   {
     target: '[data-tour="training-help"]',
@@ -282,7 +294,7 @@ function canAccessPermission(
 ): boolean {
   return roleName === "Админ"
     || roleName === "Ген.дир"
-    || permissions.includes(`${permission}.view`);
+    || roleHasPermission(permissions, `${permission}.view`);
 }
 
 function getAvailableActions(permission: string, roleName: string | null, permissions: string[]) {
@@ -297,7 +309,7 @@ function getAvailableActions(permission: string, roleName: string | null, permis
     ["restore", "восстановление"],
     ["export", "выгрузка"],
   ]
-    .filter(([action]) => permissions.includes(`${permission}.${action}`))
+    .filter(([action]) => roleHasPermission(permissions, `${permission}.${action}`))
     .map(([, label]) => label);
 }
 
@@ -334,7 +346,7 @@ export function buildOnboardingScenario(
     const visibleItems = group.items
       .filter((item) => canAccessPermission(item.permission, roleName, permissions))
       .map((item) => {
-        const actions = getAvailableActions(item.permission, roleName, permissions);
+        const actions = getAvailableActions(item.actionPermission ?? item.permission, roleName, permissions);
         return actions.length
           ? `${item.label} (${actions.join(", ")})`
           : `${item.label} (просмотр)`;

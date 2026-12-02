@@ -17,12 +17,19 @@ import {
   bases,
 } from "@shared/schema";
 import { z } from "zod";
-import { requireAuth, requirePermission } from "../../../middleware/middleware";
+import { requireAuth, requirePermission as requirePermissionGuard, requireAnyPermission } from "../../../middleware/middleware";
 import { auditLog, auditView } from "../../audit/middleware/audit-middleware";
 import { ENTITY_TYPES, AUDIT_OPERATIONS } from "../../audit/entities/audit";
 import { db } from "server/db";
 import { and, isNull, gte, lte, eq, sql, or } from "drizzle-orm";
 import { runAutoAssignment } from "../engine/auto-assign";
+
+// The logistics API keeps its existing action permissions, while page reads
+// require access to the logistics planning page.
+const requirePermission = (module: string, action: string) =>
+  module === "planning" && action === "view"
+    ? requirePermissionGuard("planning-logistics", "view")
+    : requirePermissionGuard(module, action);
 
 export function registerLogisticsPlanRoutes(app: Express) {
 
@@ -547,7 +554,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
   app.get(
     "/api/logistics-plan/sync/status",
     requireAuth,
-    requirePermission("planning", "view"),
+    requireAnyPermission(["planning-monthly", "planning-logistics"], "view"),
     async (req, res) => {
       try {
         const { periodFrom, periodTo, scenarioId } = req.query as Record<string, string | undefined>;
