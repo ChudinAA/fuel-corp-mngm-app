@@ -804,12 +804,37 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
       product_type: "service",
       nomenclature_type_id_1c: ids.nomenclatureType,
       name: `1C Item ${suffix}`,
-      unit_id_1c: ids.unit,
+      unit_international_code: " tNe ",
       status: "active",
     }] },
   });
   assert.equal(syncedNomenclature.response.status, 200);
   assert.equal(syncedNomenclature.data.results[0].outcome, "created");
+  const nomenclatureUnit = await pool.query(
+    "SELECT unit_id FROM nomenclature WHERE id_1c = $1::uuid",
+    [ids.nomenclature],
+  );
+  assert.equal(nomenclatureUnit.rows[0].unit_id, localUnitId, "nomenclature resolves a local unit by normalized international code");
+  const invalidNomenclatureUnit = await fetchJson(`${apiRoot}/nomenclature/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.nomenclature,
+      name: `Must not overwrite ${suffix}`,
+      unit_international_code: "ZZZ",
+      status: "active",
+    }] },
+  });
+  assert.equal(invalidNomenclatureUnit.response.status, 200);
+  assert.equal(invalidNomenclatureUnit.data.results[0].outcome, "error");
+  assert.equal(invalidNomenclatureUnit.data.results[0].code, "unit_not_found");
+  const nomenclatureAfterUnknownCode = await pool.query(
+    "SELECT name, unit_id FROM nomenclature WHERE id_1c = $1::uuid",
+    [ids.nomenclature],
+  );
+  assert.equal(nomenclatureAfterUnknownCode.rows[0].name, `1C Item ${suffix}`);
+  assert.equal(nomenclatureAfterUnknownCode.rows[0].unit_id, localUnitId, "an unknown code cannot clear or replace the existing unit");
   const unitlessNomenclature = await fetchJson(`${apiRoot}/nomenclature/sync`, {
     method: "POST",
     token: firstKey,
@@ -845,7 +870,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
       product_type: "kerosene",
       nomenclature_type_id_1c: ids.nomenclatureType,
       name: `Unitless item linked ${suffix}`,
-      unit_id_1c: ids.unit,
+      unit_international_code: "TNE",
       status: "active",
     }] },
   });
@@ -855,8 +880,9 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     [ids.nomenclatureWithoutUnit],
   );
   assert.equal(linkedUnitlessRow.rows[0].product_type, "service", "1C cannot overwrite the administrator-assigned product type");
-  const expectedUnit = await pool.query("SELECT id FROM units_of_measure WHERE id_1c = $1::uuid", [ids.unit]);
-  assert.equal(linkedUnitlessRow.rows[0].unit_id, expectedUnit.rows[0].id);
+  assert.equal(linkedUnitlessRow.rows[0].unit_id, localUnitId);
+  const linkedDirectoryItem = (await fetchJson("/api/nomenclature")).data.find((item) => item.id1c === ids.nomenclatureWithoutUnit);
+  assert.equal(linkedDirectoryItem.unitShortName, `Legacy update ${suffix}`, "the directory API shows the unit linked by international code");
   assert.ok(linkedUnitlessRow.rows[0].nomenclature_type_id);
   const clearUnitlessLinks = await fetchJson(`${apiRoot}/nomenclature/sync`, {
     method: "POST",
@@ -867,7 +893,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
       product_type: null,
       nomenclature_type_id_1c: null,
       name: `Unitless item cleared ${suffix}`,
-      unit_id_1c: null,
+      unit_international_code: null,
       status: "active",
     }] },
   });
@@ -899,11 +925,22 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
       id_1c: ids.nomenclature,
       product_type: "kerosene",
       name: `1C Item ${suffix}`,
-      unit_id_1c: ids.unit,
+      unit_international_code: "TNE",
       is_default: true,
     }] },
   });
   assert.equal(rejectedDefaultField.response.status, 400, "1C cannot send the app-only default flag");
+  const rejectedOldUnitField = await fetchJson(`${apiRoot}/nomenclature/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{
+      id_1c: ids.nomenclature,
+      name: `Old unit field ${suffix}`,
+      unit_id_1c: ids.unit,
+    }] },
+  });
+  assert.equal(rejectedOldUnitField.response.status, 400, "nomenclature sync requires the international unit code field instead of the old UUID field");
   const syncedContract = await fetchJson(`${apiRoot}/contracts/sync`, {
     method: "POST",
     token: firstKey,
@@ -1139,7 +1176,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   const ordinaryContract = ordinarySupplierContracts.data.find((item) => item.id1c === ids.contract);
   assert.ok(ordinaryContract, "contracts for an ordinary single-linked supplier remain available");
   assert.equal(ordinaryContract.counterpartyGroupNames, undefined, "single-linked contracts are not mislabeled as groups");
-  assert.equal(itemFromDb.rows[0].unit_id, (await pool.query("SELECT id FROM units_of_measure WHERE id_1c = $1::uuid", [ids.unit])).rows[0].id);
+  assert.equal(itemFromDb.rows[0].unit_id, localUnitId);
   assert.equal(itemFromDb.rows[0].nomenclature_type_id, (await pool.query("SELECT id FROM nomenclature_types WHERE id_1c = $1::uuid", [ids.nomenclatureType])).rows[0].id);
   assert.equal(itemFromDb.rows[0].product_type, null, "incoming product_type is ignored for a new 1C item");
   const matchedCurrency = await pool.query("SELECT * FROM currencies WHERE code = $1", [currencyCodes.existing]);
@@ -1185,7 +1222,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   );
   assert.equal(localDefaultAfterSync.rows[0].is_default, true, "1C sync preserves the locally managed default flag");
   assert.equal(localDefaultAfterSync.rows[0].product_type, "kerosene", "1C sync preserves the administrator-assigned product type");
-  assert.equal(localDefaultAfterSync.rows[0].unit_id, itemFromDb.rows[0].unit_id, "omitting unit_id_1c preserves the existing unit");
+  assert.equal(localDefaultAfterSync.rows[0].unit_id, itemFromDb.rows[0].unit_id, "omitting unit_international_code preserves the existing unit");
   assert.equal(localDefaultAfterSync.rows[0].nomenclature_type_id, itemFromDb.rows[0].nomenclature_type_id, "omitting nomenclature_type_id_1c preserves the existing kind");
   const id1cColumns = await pool.query(
     `SELECT table_name, data_type
@@ -1763,7 +1800,8 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   const nomenclatureSyncSchema = publicOpenApi.data.components.schemas.NomenclatureSyncItem;
   assert.deepEqual(nomenclatureSyncSchema.required, ["id_1c", "name"]);
   assert.equal(Object.hasOwn(nomenclatureSyncSchema.properties, "product_type"), false);
-  assert.equal(nomenclatureSyncSchema.properties.unit_id_1c.nullable, true);
+  assert.equal(nomenclatureSyncSchema.properties.unit_international_code.nullable, true);
+  assert.equal(Object.hasOwn(nomenclatureSyncSchema.properties, "unit_id_1c"), false);
   const swaggerDocs = await fetch(new URL("/api/integrations/1c/docs/", baseUrl));
   assert.equal(swaggerDocs.status, 200);
   assert.match(await swaggerDocs.text(), /swagger-ui/);

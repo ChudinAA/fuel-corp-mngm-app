@@ -27,7 +27,7 @@ test("every integration sync outcome receives a Russian description", () => {
     "warehouse_counterparty_deleted", "warehouse_counterparty_in_use",
     "catalog_record_in_use", "unsupported_counterparty_type", "counterparty_not_linked",
     "parent_contract_not_found", "invalid_parent_contract", "unit_reference_cycle",
-    "reference_unit_not_found", "unit_not_found", "nomenclature_type_not_found",
+    "reference_unit_not_found", "unit_not_found", "ambiguous_unit_international_code", "nomenclature_type_not_found",
     "currency_not_found", "target_currency_not_found", "same_currency_pair", "database_error",
   ];
   for (const code of errors) {

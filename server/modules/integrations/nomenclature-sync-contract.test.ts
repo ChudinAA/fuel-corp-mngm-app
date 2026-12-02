@@ -7,7 +7,7 @@ const base = {
   name: "Номенклатура",
 };
 
-test("nomenclature sync accepts omitted type, unit, and product type", () => {
+test("nomenclature sync accepts omitted type, unit code, and product type", () => {
   assert.deepEqual(nomenclatureSyncItemSchema.parse(base), base);
 });
 
@@ -30,20 +30,32 @@ test("optional 1C links accept explicit nulls", () => {
   const parsed = nomenclatureSyncItemSchema.parse({
     ...base,
     nomenclature_type_id_1c: null,
-    unit_id_1c: null,
+    unit_international_code: null,
   });
   assert.equal(parsed.nomenclature_type_id_1c, null);
-  assert.equal(parsed.unit_id_1c, null);
+  assert.equal(parsed.unit_international_code, null);
 });
 
-test("optional 1C links accept valid external IDs", () => {
+test("nomenclature unit code is normalized and validated", () => {
   const parsed = nomenclatureSyncItemSchema.parse({
     ...base,
-    nomenclature_type_id_1c: "b4a93fe0-244d-43b7-90cc-8cd1b1f6bc95",
-    unit_id_1c: "b2765c52-712a-4fee-a7a0-1c2525482a9b",
+    unit_international_code: "  tNe ",
   });
-  assert.ok(parsed.nomenclature_type_id_1c);
-  assert.ok(parsed.unit_id_1c);
+  assert.equal(parsed.unit_international_code, "TNE");
+  for (const code of ["TN", "TNEE", "ТНЕ", "T-E"]) {
+    assert.equal(
+      nomenclatureSyncItemSchema.safeParse({ ...base, unit_international_code: code }).success,
+      false,
+      `${code} is not a three-character ASCII code`,
+    );
+  }
+});
+
+test("nomenclature sync no longer accepts the old unit UUID field", () => {
+  assert.equal(nomenclatureSyncItemSchema.safeParse({
+    ...base,
+    unit_id_1c: "b2765c52-712a-4fee-a7a0-1c2525482a9b",
+  }).success, false);
 });
 
 test("unit sync normalizes the optional international code", () => {

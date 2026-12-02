@@ -336,13 +336,29 @@ export async function syncNomenclatureItem(item: SyncInput, requestId: string): 
     requestId, type: "nomenclature", table: nomenclature, item,
     buildFields: async (tx, incoming, current) => {
       let unitId = current?.unitId ?? null;
-      if (incoming.unit_id_1c !== undefined) {
-        unitId = null;
-        if (incoming.unit_id_1c) {
-          const [unit] = await tx.select().from(unitsOfMeasure)
-            .where(and(eq(unitsOfMeasure.id1c, incoming.unit_id_1c), isNull(unitsOfMeasure.deletedAt))).limit(1);
-          if (!unit) return { error: "unit_not_found", message: "Единица измерения не найдена; синхронизируйте её первой" };
-          unitId = unit.id;
+      if (incoming.unit_international_code !== undefined) {
+        if (incoming.unit_international_code === null) {
+          unitId = null;
+        } else {
+          const matches = await tx.select().from(unitsOfMeasure)
+            .where(and(
+              sql`upper(btrim(${unitsOfMeasure.internationalCode})) = ${incoming.unit_international_code}`,
+              isNull(unitsOfMeasure.deletedAt),
+            ))
+            .limit(2);
+          if (matches.length > 1) {
+            return {
+              error: "ambiguous_unit_international_code",
+              message: `Международное сокращение ${incoming.unit_international_code} связано с несколькими единицами измерения`,
+            };
+          }
+          if (!matches[0]) {
+            return {
+              error: "unit_not_found",
+              message: `Единица измерения с международным сокращением ${incoming.unit_international_code} не найдена; синхронизируйте единицу или заполните её код`,
+            };
+          }
+          unitId = matches[0].id;
         }
       }
       let nomenclatureTypeId = current?.nomenclatureTypeId ?? null;

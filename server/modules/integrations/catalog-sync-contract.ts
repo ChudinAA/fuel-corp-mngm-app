@@ -62,7 +62,7 @@ export const nomenclatureSyncItemSchema = z.object({
   product_type: z.enum(["kerosene", "pvkj", "service"]).nullable().optional(),
   nomenclature_type_id_1c: externalId.nullable().optional(),
   name: z.string().trim().min(1).max(255),
-  unit_id_1c: externalId.nullable().optional(),
+  unit_international_code: internationalUnitCodeSchema.optional(),
   status,
 }).strict();
 export const nomenclatureSyncBatchSchema = batch(nomenclatureSyncItemSchema);
