@@ -307,6 +307,144 @@ async function login() {
   assert.ok(sessionCookie);
 }
 
+test("planning balance reads use current warehouse stock without rewriting saved entries", async () => {
+  await login();
+
+  const warehouseId = (
+    await pool.query(
+      `INSERT INTO warehouses
+         (name, current_balance_tonnes, average_cost_per_tonne,
+          pvkj_balance_tonnes, pvkj_average_cost_per_tonne)
+       VALUES ($1, 0, 0, 0, 0)
+       RETURNING id`,
+      [`balance-projection-${randomUUID()}`],
+    )
+  ).rows[0].id;
+  const scenarioA = await api("/api/planning/scenarios", {
+    method: "POST",
+    status: 201,
+    body: {
+      name: `Balance projection A ${randomUUID()}`,
+      periodFrom: "2027-01-01",
+      periodTo: "2027-01-31",
+    },
+  });
+  const scenarioB = await api("/api/planning/scenarios", {
+    method: "POST",
+    status: 201,
+    body: {
+      name: `Balance projection B ${randomUUID()}`,
+      periodFrom: "2027-01-01",
+      periodTo: "2027-01-31",
+    },
+  });
+
+  async function createEntry({
+    type,
+    volumeTonnes,
+    day,
+    scenarioId = null,
+    balanceAfterTonnes,
+    isManualBalance,
+  }) {
+    return api("/api/planning/entries", {
+      method: "POST",
+      status: 201,
+      body: {
+        warehouseId,
+        date: `2027-01-${day}T12:00:00.000Z`,
+        type,
+        volumeTonnes,
+        scenarioId,
+        ...(balanceAfterTonnes !== undefined ? { balanceAfterTonnes } : {}),
+        ...(isManualBalance !== undefined ? { isManualBalance } : {}),
+      },
+    });
+  }
+
+  const mainIncome = await createEntry({ type: "income", volumeTonnes: 10, day: "01" });
+  const mainExpense = await createEntry({ type: "expense", volumeTonnes: 4, day: "02" });
+  const removedEntry = await createEntry({ type: "income", volumeTonnes: 100, day: "03" });
+  await api(`/api/planning/entries/${removedEntry.id}`, { method: "DELETE" });
+  const scenarioEntry = await createEntry({
+    type: "income",
+    volumeTonnes: 7,
+    day: "01",
+    scenarioId: scenarioA.id,
+  });
+  const manualEntry = await createEntry({
+    type: "income",
+    volumeTonnes: 1,
+    day: "01",
+    scenarioId: scenarioB.id,
+    balanceAfterTonnes: "50",
+    isManualBalance: true,
+  });
+  const afterManualEntry = await createEntry({
+    type: "expense",
+    volumeTonnes: 2,
+    day: "02",
+    scenarioId: scenarioB.id,
+  });
+
+  await pool.query(
+    "UPDATE warehouses SET current_balance_tonnes = $1 WHERE id = $2",
+    ["100.00000", warehouseId],
+  );
+
+  const mainEntries = await api(
+    `/api/planning/entries?warehouseId=${warehouseId}&dateFrom=2027-01-01&dateTo=2027-01-31`,
+  );
+  assert.deepEqual(
+    mainEntries.map((entry) => [entry.id, entry.balanceAfterTonnes]),
+    [
+      [mainIncome.id, "110.00000"],
+      [mainExpense.id, "106.00000"],
+    ],
+  );
+  assert.ok(!mainEntries.some((entry) => entry.id === removedEntry.id));
+
+  const mainSummary = (await api(
+    "/api/planning/summary/warehouses?periodFrom=2027-01-01&periodTo=2027-01-31",
+  )).find((row) => row.warehouseId === warehouseId);
+  assert.equal(mainSummary.plannedIncomeTonnes, "10.00000");
+  assert.equal(mainSummary.plannedExpenseTonnes, "4.00000");
+  assert.equal(mainSummary.balancePlanTonnes, "106.00000");
+  assert.equal(mainSummary.balanceFactTonnes, "100.00000");
+
+  const scenarioSummary = (await api(
+    `/api/planning/summary/warehouses?periodFrom=2027-01-01&periodTo=2027-01-31&scenarioId=${scenarioA.id}`,
+  )).find((row) => row.warehouseId === warehouseId);
+  const scenarioEntries = await api(
+    `/api/planning/entries?warehouseId=${warehouseId}&dateFrom=2027-01-01&dateTo=2027-01-31&scenarioId=${scenarioA.id}`,
+  );
+  assert.deepEqual(
+    scenarioEntries.map((entry) => [entry.id, entry.balanceAfterTonnes]),
+    [[scenarioEntry.id, "107.00000"]],
+  );
+  assert.equal(scenarioSummary.balancePlanTonnes, "107.00000");
+  const manualScenarioEntries = await api(
+    `/api/planning/entries?warehouseId=${warehouseId}&dateFrom=2027-01-01&dateTo=2027-01-31&scenarioId=${scenarioB.id}`,
+  );
+  assert.deepEqual(
+    manualScenarioEntries.map((entry) => [entry.id, entry.balanceAfterTonnes]),
+    [
+      [manualEntry.id, "50.00000"],
+      [afterManualEntry.id, "48.00000"],
+    ],
+  );
+
+  const persistedExpense = await pool.query(
+    "SELECT balance_after_tonnes FROM plan_entries WHERE id = $1",
+    [mainExpense.id],
+  );
+  assert.equal(
+    persistedExpense.rows[0].balance_after_tonnes,
+    "6.00000",
+    "reading a projection must not rewrite stored plan entries",
+  );
+});
+
 test("monthly plans and logistics routes stay isolated by scenario and tonnes", async () => {
   assert.ok(baseUrl, "E2E_BASE_URL is required");
   await login();

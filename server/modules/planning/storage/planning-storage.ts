@@ -61,6 +61,7 @@ import {
   normalizePlanningBalanceFields,
   normalizePlanningVolumeFields,
   planningVolumeTonnes,
+  projectPlanningEntriesFromCurrentBalance,
 } from "../unit-calculations";
 
 function startOfDay(dateStr: string): Date {
@@ -153,13 +154,20 @@ export class PlanningStorage implements IPlanningStorage {
         ),
       )
       .orderBy(asc(planEntries.date), asc(planEntries.createdAt));
+    const warehouse = await db.query.warehouses.findFirst({
+      where: eq(warehouses.id, warehouseId),
+    });
+    const projectedRows = projectPlanningEntriesFromCurrentBalance(
+      warehouse?.currentBalanceTonnes ?? 0,
+      rows,
+    );
 
     const counterpartyIds = Array.from(
-      new Set(rows.map((r) => r.counterpartyId).filter(Boolean) as string[]),
+      new Set(projectedRows.map((r) => r.counterpartyId).filter(Boolean) as string[]),
     );
 
     const basisIds = Array.from(
-      new Set(rows.map((r) => (r as any).basisId).filter(Boolean) as string[]),
+      new Set(projectedRows.map((r) => (r as any).basisId).filter(Boolean) as string[]),
     );
 
     const [supplierRows, customerRows, basisRows] = await Promise.all([
@@ -188,7 +196,7 @@ export class PlanningStorage implements IPlanningStorage {
     customerRows.forEach((c) => nameMap.set(c.id, c.name));
     const basisNameMap = new Map(basisRows.map((b) => [b.id, b.name]));
 
-    return rows.map((r) => ({
+    return projectedRows.map((r) => ({
       ...r,
       isLocked: isEntryLockedByDate(r.date),
       counterpartyName: r.counterpartyId ? nameMap.get(r.counterpartyId) || null : null,
@@ -1009,7 +1017,11 @@ export class PlanningStorage implements IPlanningStorage {
             sum + planningVolumeTonnes(e, "plan volume"),
           0,
         );
-      const lastEntry = whEntries[whEntries.length - 1];
+      const projectedEntries = projectPlanningEntriesFromCurrentBalance(
+        wh.currentBalanceTonnes ?? 0,
+        whEntries,
+      );
+      const lastEntry = projectedEntries[projectedEntries.length - 1];
       const balancePlanTonnes = lastEntry?.balanceAfterTonnes ?? "0";
       const balanceFactTonnes = wh.currentBalanceTonnes ?? "0";
       const tonneValues = calculateWarehouseSummaryTonnes(

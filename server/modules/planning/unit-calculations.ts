@@ -143,3 +143,21 @@ export function calculatePlanningBalanceChainInTonnes(
     };
   });
 }
+
+export function projectPlanningEntriesFromCurrentBalance<
+  T extends PlanningBalanceEntryInput,
+>(
+  actualBalanceTonnes: string | number | null | undefined,
+  entries: readonly T[],
+): Array<Omit<T, "balanceAfterTonnes"> & { balanceAfterTonnes: string }> {
+  const balancesById = new Map(
+    calculatePlanningBalanceChainInTonnes(actualBalanceTonnes, entries).map(
+      (result) => [result.id, result.balanceAfterTonnes],
+    ),
+  );
+
+  return entries.map(({ balanceAfterTonnes: _storedBalance, ...entry }) => ({
+    ...entry,
+    balanceAfterTonnes: balancesById.get(entry.id)!,
+  }));
+}
