@@ -52,6 +52,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
+import { useUserPersistedState, type PersistedStateValidator } from "@/hooks/use-user-persisted-state";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { EntityActionsMenu } from "@/components/entity-actions-menu";
 import { AuditPanel } from "@/components/audit-panel";
@@ -102,6 +103,32 @@ interface PeriodRow {
   actuals: ActualsByDate[];
   lastPlanBalanceAfter: string | null;
 }
+
+interface WarehousePanelViewState {
+  expandedPeriodKeys: string[];
+  expandedFactKeys: string[];
+}
+
+const EMPTY_WAREHOUSE_PANEL_VIEW_STATE: WarehousePanelViewState = {
+  expandedPeriodKeys: [],
+  expandedFactKeys: [],
+};
+
+const isWarehousePanelViewState: PersistedStateValidator<WarehousePanelViewState> = (
+  value,
+): value is WarehousePanelViewState =>
+  !!value &&
+  typeof value === "object" &&
+  Array.isArray((value as WarehousePanelViewState).expandedPeriodKeys) &&
+  (value as WarehousePanelViewState).expandedPeriodKeys.length <= 100 &&
+  (value as WarehousePanelViewState).expandedPeriodKeys.every(
+    (key) => typeof key === "string",
+  ) &&
+  Array.isArray((value as WarehousePanelViewState).expandedFactKeys) &&
+  (value as WarehousePanelViewState).expandedFactKeys.length <= 100 &&
+  (value as WarehousePanelViewState).expandedFactKeys.every(
+    (key) => typeof key === "string",
+  );
 
 function buildFiveDayPeriods(from: Date, to: Date): FiveDayPeriod[] {
   const periods: FiveDayPeriod[] = [];
@@ -196,6 +223,8 @@ function getSourceTypeIcon(sourceType: string, label: string) {
 function PeriodDetailPanel({
   row,
   warehouseId,
+  factExpanded,
+  onFactExpandedChange,
   lockEnabled,
   isEntryEditable,
   onEditEntry,
@@ -204,14 +233,14 @@ function PeriodDetailPanel({
 }: {
   row: PeriodRow;
   warehouseId: string;
+  factExpanded: boolean;
+  onFactExpandedChange: (expanded: boolean) => void;
   lockEnabled: boolean;
   isEntryEditable: (e: PlanEntryRow) => boolean;
   onEditEntry: (e: PlanEntryRow) => void;
   onDeleteEntry: (id: string) => void;
   onAuditEntry: (e: PlanEntryRow) => void;
 }) {
-  const [factExpanded, setFactExpanded] = useState(false);
-
   const allFactDetails = row.actuals.flatMap((a) => a.details);
   const incomeDetails = allFactDetails.filter((d) => !d.isExpense);
   const expenseDetails = allFactDetails.filter((d) => d.isExpense);
@@ -370,7 +399,7 @@ function PeriodDetailPanel({
           {/* ══ ФАКТ ══ */}
           <div className="p-3 flex flex-col gap-2">
             <button
-              onClick={() => setFactExpanded((v) => !v)}
+              onClick={() => onFactExpandedChange(!factExpanded)}
               className="flex items-center gap-1.5 w-full text-left rounded-sm hover:bg-muted/50 transition-colors -mx-1 px-1 py-0.5"
               data-testid="button-toggle-fact"
             >
@@ -537,7 +566,7 @@ export function WarehousePlanPanel({
   scenarioId?: string | null;
 }) {
   const { toast } = useToast();
-  const { hasPermission, isAdmin } = useAuth();
+  const { hasPermission, isAdmin, user } = useAuth();
   const { dateFrom, dateTo } = fmtPeriod(period);
   const scenarioParam = scenarioId ? `&scenarioId=${scenarioId}` : "";
 
@@ -551,8 +580,6 @@ export function WarehousePlanPanel({
   const [editingAllocation, setEditingAllocation] = useState<AllocationFormEntry | null>(null);
   const [deleteEntryId, setDeleteEntryId] = useState<string | null>(null);
   const [deleteAllocationId, setDeleteAllocationId] = useState<string | null>(null);
-  const [expandedPeriods, setExpandedPeriods] = useState<Set<string>>(new Set());
-  const [allExpanded, setAllExpanded] = useState(false);
   const [auditEntry, setAuditEntry] = useState<{ id: string; label: string } | null>(null);
   const [auditAllocation, setAuditAllocation] = useState<{
     id: string;
@@ -623,6 +650,17 @@ export function WarehousePlanPanel({
 
   // ─── Build 5-day periods for entire selected range ───
   const fiveDayPeriods = buildFiveDayPeriods(period.from, period.to);
+  const [panelViewState, setPanelViewState] = useUserPersistedState(
+    user?.id,
+    `planning-warehouse-panel:${warehouseId}:${dateFrom}:${scenarioId || "main"}`,
+    EMPTY_WAREHOUSE_PANEL_VIEW_STATE,
+    isWarehousePanelViewState,
+  );
+  const expandedPeriods = new Set(panelViewState.expandedPeriodKeys);
+  const expandedFactPeriods = new Set(panelViewState.expandedFactKeys);
+  const allExpanded =
+    fiveDayPeriods.length > 0 &&
+    fiveDayPeriods.every((period) => expandedPeriods.has(periodKey(period)));
 
   const actualsByDate = new Map(actuals.map((a) => [a.date, a]));
 
@@ -784,22 +822,30 @@ export function WarehousePlanPanel({
 
   const togglePeriod = (p: FiveDayPeriod) => {
     const key = periodKey(p);
-    setExpandedPeriods((prev) => {
-      const next = new Set(prev);
+    setPanelViewState((prev) => {
+      const next = new Set(prev.expandedPeriodKeys);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      return next;
+      return { ...prev, expandedPeriodKeys: [...next] };
     });
   };
 
   const toggleAllPeriods = () => {
-    if (allExpanded) {
-      setExpandedPeriods(new Set());
-      setAllExpanded(false);
-    } else {
-      setExpandedPeriods(new Set(fiveDayPeriods.map(periodKey)));
-      setAllExpanded(true);
-    }
+    setPanelViewState((prev) => ({
+      ...prev,
+      expandedPeriodKeys: allExpanded
+        ? []
+        : fiveDayPeriods.map(periodKey),
+    }));
+  };
+
+  const setFactPeriodExpanded = (key: string, expanded: boolean) => {
+    setPanelViewState((prev) => {
+      const next = new Set(prev.expandedFactKeys);
+      if (expanded) next.add(key);
+      else next.delete(key);
+      return { ...prev, expandedFactKeys: [...next] };
+    });
   };
 
   const isEntryEditable = (entry: PlanEntryRow): boolean => {
@@ -1209,6 +1255,10 @@ export function WarehousePlanPanel({
                           key={`detail-${key}`}
                           row={row}
                           warehouseId={warehouseId}
+                          factExpanded={expandedFactPeriods.has(key)}
+                          onFactExpandedChange={(expanded) =>
+                            setFactPeriodExpanded(key, expanded)
+                          }
                           lockEnabled={lockEnabled}
                           isEntryEditable={isEntryEditable}
                           onEditEntry={(e) => {

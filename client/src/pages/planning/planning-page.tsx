@@ -24,11 +24,39 @@ import { useToast } from "@/hooks/use-toast";
 import { useLocation } from "wouter";
 import { MonthPeriodSelector } from "@/components/month-period-selector";
 import { useAuth } from "@/hooks/use-auth";
+import { useUserPersistedState, type PersistedStateValidator } from "@/hooks/use-user-persisted-state";
 
 export type PlanningPeriod = {
   from: Date;
   to: Date;
 };
+
+interface PlanningPageViewState {
+  month: string;
+  activeTab: "volumes" | "warehouses";
+}
+
+const isMonthKey = (value: unknown): value is string => {
+  if (typeof value !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
+    return false;
+  }
+  const year = Number(value.slice(0, 4));
+  return year >= 1900 && year <= 2100;
+};
+
+const isPlanningPageViewState: PersistedStateValidator<PlanningPageViewState> = (
+  value,
+): value is PlanningPageViewState =>
+  !!value &&
+  typeof value === "object" &&
+  isMonthKey((value as PlanningPageViewState).month) &&
+  ["volumes", "warehouses"].includes((value as PlanningPageViewState).activeTab);
+
+function periodFromMonth(month: string): PlanningPeriod {
+  const [year, monthNumber] = month.split("-").map(Number);
+  const date = new Date(year, monthNumber - 1, 1);
+  return { from: startOfMonth(date), to: endOfMonth(date) };
+}
 
 function getDefaultPeriod(): PlanningPeriod {
   const nextMonth = addMonths(new Date(), 1);
@@ -43,15 +71,25 @@ function toInputDate(d: Date) {
 }
 
 export default function PlanningPage() {
-  const [period, setPeriod] = useState<PlanningPeriod>(getDefaultPeriod());
-  const [activeTab, setActiveTab] = useState("volumes");
+  const { user, hasPermission } = useAuth();
+  const [initialViewState] = useState<PlanningPageViewState>(() => ({
+    month: format(getDefaultPeriod().from, "yyyy-MM"),
+    activeTab: "volumes",
+  }));
+  const [viewState, setViewState] = useUserPersistedState(
+    user?.id,
+    "planning-page",
+    initialViewState,
+    isPlanningPageViewState,
+  );
+  const period = periodFromMonth(viewState.month);
+  const activeTab = viewState.activeTab;
   const [auditOpen, setAuditOpen] = useState(false);
   const [scenarioId, setScenarioId] = useState<string | null>(null);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const scenarioInitializedForRef = useRef<string | null>(null);
   const restoredSyncRef = useRef<{ periodFrom: string; syncId: string | null } | null>(null);
   const { toast } = useToast();
-  const { hasPermission } = useAuth();
   const [, navigate] = useLocation();
   const qc = useQueryClient();
 
@@ -59,7 +97,10 @@ export default function PlanningPage() {
   const periodTo = toInputDate(period.to);
   const changeMonth = (from: Date, to: Date) => {
     const isSameMonth = toInputDate(from) === periodFrom;
-    setPeriod({ from, to });
+    setViewState((current) => ({
+      ...current,
+      month: format(from, "yyyy-MM"),
+    }));
     if (!isSameMonth) setScenarioId(null);
   };
 
@@ -261,7 +302,15 @@ export default function PlanningPage() {
         />
       </div>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
+      <Tabs
+        value={activeTab}
+        onValueChange={(tab) =>
+          setViewState((current) => ({
+            ...current,
+            activeTab: tab as PlanningPageViewState["activeTab"],
+          }))
+        }
+      >
         <TabsList>
           <TabsTrigger value="volumes" data-testid="tab-volumes">
             Объёмы

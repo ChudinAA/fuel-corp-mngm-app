@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState, useEffect } from "react";
+import { useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { apiRequest } from "@/lib/queryClient";
+import { useAuth } from "@/hooks/use-auth";
+import { useUserPersistedState } from "@/hooks/use-user-persisted-state";
 import type { PlanningPeriod } from "../planning-page";
 import { WarehousePlanPanel } from "./warehouse-plan-panel";
 
@@ -13,6 +15,7 @@ interface Warehouse {
 }
 
 export function WarehousesPlanFactTab({ period, scenarioId }: { period: PlanningPeriod; scenarioId?: string | null }) {
+  const { user } = useAuth();
   const { data: warehouses = [], isLoading } = useQuery<Warehouse[]>({
     queryKey: ["/api/warehouses"],
     queryFn: async () => {
@@ -21,10 +24,18 @@ export function WarehousesPlanFactTab({ period, scenarioId }: { period: Planning
     },
   });
 
-  const [activeWarehouseId, setActiveWarehouseId] = useState<string>("");
+  const [activeWarehouseId, setActiveWarehouseId] = useUserPersistedState(
+    user?.id,
+    "planning-active-warehouse",
+    "",
+    (value): value is string => typeof value === "string",
+  );
 
   useEffect(() => {
-    if (!activeWarehouseId && warehouses.length > 0) {
+    if (
+      warehouses.length > 0 &&
+      !warehouses.some((warehouse) => warehouse.id === activeWarehouseId)
+    ) {
       setActiveWarehouseId(warehouses[0].id);
     }
   }, [warehouses, activeWarehouseId]);

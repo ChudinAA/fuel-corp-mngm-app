@@ -51,6 +51,7 @@ import { RoutePlanDialog } from "./route-plan-dialog";
 import { SyncStatusBanner } from "./sync-status-banner";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
+import { useUserPersistedState, type PersistedStateValidator } from "@/hooks/use-user-persisted-state";
 import { formatTonnes } from "@shared/units";
 import { AuditPanel } from "@/components/audit-panel";
 
@@ -60,6 +61,9 @@ interface PlanningTabProps {
 }
 
 type ViewMode = "week" | "month";
+
+const isViewMode = (value: unknown): value is ViewMode =>
+  value === "week" || value === "month";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -310,6 +314,15 @@ function CalendarLegend() {
 
 type SummaryCardKey = "routes" | "unassigned" | "deadline" | "unavailable";
 
+const isSummaryCardKey = (
+  value: unknown,
+): value is SummaryCardKey | null =>
+  value === null ||
+  value === "routes" ||
+  value === "unassigned" ||
+  value === "deadline" ||
+  value === "unavailable";
+
 function SummaryCard({
   icon,
   label,
@@ -410,7 +423,13 @@ function LogisticsSummaryPanel({
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const [activeCard, setActiveCard] = useState<SummaryCardKey | null>(null);
+  const { user } = useAuth();
+  const [activeCard, setActiveCard] = useUserPersistedState(
+    user?.id,
+    `logistics-summary-card:${periodFrom || "current"}`,
+    null as SummaryCardKey | null,
+    isSummaryCardKey,
+  );
   const [inlineAction, setInlineAction] = useState<{
     unitId: string;
     driverId?: string;
@@ -924,15 +943,23 @@ function LogisticsSummaryPanel({
 function NotificationsStrip({
   notifications,
   unreadCount,
+  periodFrom,
   onMarkRead,
   onMarkAllRead,
 }: {
   notifications: any[];
   unreadCount: number;
+  periodFrom: string;
   onMarkRead: (id: string) => void;
   onMarkAllRead: () => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const { user } = useAuth();
+  const [expanded, setExpanded] = useUserPersistedState(
+    user?.id,
+    `logistics-notifications:${periodFrom}`,
+    false,
+    (value): value is boolean => typeof value === "boolean",
+  );
 
   // Auto-expand when there are unread notifications
   useEffect(() => {
@@ -1047,7 +1074,30 @@ function WeekView({
     return weeks;
   }, [periodFrom, periodTo]);
 
-  const [weekIdx, setWeekIdx] = useState(0);
+  const { user } = useAuth();
+  const [savedWeekIdx, setSavedWeekIdx] = useUserPersistedState(
+    user?.id,
+    `logistics-week-index:${periodFrom}`,
+    0,
+    (value): value is number =>
+      typeof value === "number" && Number.isInteger(value) && value >= 0,
+  );
+  const weekIdx = allWeekStarts.length
+    ? Math.min(savedWeekIdx, allWeekStarts.length - 1)
+    : 0;
+  const setWeekIdx = (action: number | ((current: number) => number)) =>
+    setSavedWeekIdx((current) =>
+      Math.max(
+        0,
+        Math.min(
+          allWeekStarts.length - 1,
+          typeof action === "function" ? action(current) : action,
+        ),
+      ),
+    );
+  useEffect(() => {
+    if (savedWeekIdx !== weekIdx) setSavedWeekIdx(weekIdx);
+  }, [savedWeekIdx, weekIdx, setSavedWeekIdx]);
   const weekStart = allWeekStarts[weekIdx] ?? allWeekStarts[0];
   const weekDays = useMemo(
     () => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)),
@@ -1460,8 +1510,13 @@ function MonthView({
 export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const { hasPermission } = useAuth();
-  const [viewMode, setViewMode] = useState<ViewMode>("week");
+  const { hasPermission, user } = useAuth();
+  const [viewMode, setViewMode] = useUserPersistedState(
+    user?.id,
+    `logistics-calendar-view:${periodFrom}`,
+    "week" as ViewMode,
+    isViewMode,
+  );
   const [selectedDay, setSelectedDay] = useState<Date | null>(null);
   const [routePlanOpen, setRoutePlanOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -1636,6 +1691,7 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
           <div className="flex flex-col gap-3">
             {/* Summary panel */}
             <LogisticsSummaryPanel
+              key={periodFrom}
               routes={routes}
               units={units}
               unassignedDemands={unassignedDemands}
@@ -1647,8 +1703,10 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
 
             {/* Notifications — auto-expands when unread > 0 */}
             <NotificationsStrip
+              key={periodFrom}
               notifications={notifications}
               unreadCount={unreadCount}
+              periodFrom={periodFrom}
               onMarkRead={(id) => markReadMutation.mutate(id)}
               onMarkAllRead={() => markAllReadMutation.mutate()}
             />
@@ -1688,6 +1746,7 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
             {/* Calendar */}
             {viewMode === "week" ? (
               <WeekView
+                key={periodFrom}
                 periodFrom={periodFrom}
                 periodTo={periodTo}
                 routes={routes}

@@ -1,6 +1,8 @@
 import React, { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { useAuth } from "@/hooks/use-auth";
+import { useUserPersistedState } from "@/hooks/use-user-persisted-state";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -301,12 +303,18 @@ function CarrierRatesCell({
 export function RoutesTab({ periodFrom, periodTo }: RoutesTabProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
+  const { user } = useAuth();
 
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditEntityId, setAuditEntityId] = useState<string | null>(null);
   const [editingRoute, setEditingRoute] = useState<any | null>(null);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useUserPersistedState(
+    user?.id,
+    `logistics-routes-search:${periodFrom}`,
+    "",
+    (value): value is string => typeof value === "string" && value.length <= 500,
+  );
 
   const { data: routes = [], isLoading } = useQuery<any[]>({
     queryKey: ["/api/delivery-costs"],

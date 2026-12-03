@@ -24,6 +24,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
+import { useUserPersistedState, type PersistedStateValidator } from "@/hooks/use-user-persisted-state";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { EntityActionsMenu } from "@/components/entity-actions-menu";
@@ -71,6 +72,29 @@ interface CustomerSummaryRow {
   warehouses: CustomerWarehouseVolume[];
 }
 
+interface VolumesTabViewState {
+  expandedTopLevel: string | null;
+  expandedCustomers: string[];
+}
+
+const EMPTY_VOLUMES_TAB_VIEW_STATE: VolumesTabViewState = {
+  expandedTopLevel: null,
+  expandedCustomers: [],
+};
+
+const isVolumesTabViewState: PersistedStateValidator<VolumesTabViewState> = (
+  value,
+): value is VolumesTabViewState =>
+  !!value &&
+  typeof value === "object" &&
+  ((value as VolumesTabViewState).expandedTopLevel === null ||
+    typeof (value as VolumesTabViewState).expandedTopLevel === "string") &&
+  Array.isArray((value as VolumesTabViewState).expandedCustomers) &&
+  (value as VolumesTabViewState).expandedCustomers.length <= 100 &&
+  (value as VolumesTabViewState).expandedCustomers.every(
+    (id) => typeof id === "string",
+  );
+
 interface PlanningResourceRow {
   id: string;
   supplierId: string;
@@ -95,7 +119,7 @@ function formatSummaryMass(tonnes: string | undefined): string {
 }
 
 export function VolumesTab({ period, scenarioId }: { period: PlanningPeriod; scenarioId: string | null }) {
-  const { hasPermission } = useAuth();
+  const { hasPermission, user } = useAuth();
   const { toast } = useToast();
   const canAllocate = hasPermission("planning", "allocate");
   const { periodFrom, periodTo } = fmtPeriod(period);
@@ -108,8 +132,16 @@ export function VolumesTab({ period, scenarioId }: { period: PlanningPeriod; sce
     supplierName: string;
   } | null>(null);
   const [auditOpen, setAuditOpen] = useState<{ supplierId: string; name: string } | null>(null);
-  const [expandedTopLevel, setExpandedTopLevel] = useState<string | null>(null);
-  const [expandedCustomers, setExpandedCustomers] = useState<Set<string>>(new Set());
+  const [viewState, setViewState] = useUserPersistedState(
+    user?.id,
+    `planning-volumes:${periodFrom}:${scenarioId || "main"}`,
+    EMPTY_VOLUMES_TAB_VIEW_STATE,
+    isVolumesTabViewState,
+  );
+  const expandedTopLevel = viewState.expandedTopLevel;
+  const expandedCustomers = new Set(viewState.expandedCustomers);
+  const setExpandedTopLevel = (supplierId: string | null) =>
+    setViewState((current) => ({ ...current, expandedTopLevel: supplierId }));
 
   const scenarioParam = scenarioId ? `&scenarioId=${scenarioId}` : "";
 
@@ -184,11 +216,11 @@ export function VolumesTab({ period, scenarioId }: { period: PlanningPeriod; sce
   };
 
   const toggleCustomer = (id: string) => {
-    setExpandedCustomers((prev) => {
-      const next = new Set(prev);
+    setViewState((current) => {
+      const next = new Set(current.expandedCustomers);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      return next;
+      return { ...current, expandedCustomers: [...next] };
     });
   };
 
