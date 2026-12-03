@@ -32,12 +32,14 @@ export function writePersistedState<T>(
   key: string,
   value: T,
   storage?: KeyValueStorage,
-) {
+): boolean {
   try {
     const target = storage ?? (typeof window !== "undefined" ? window.localStorage : undefined);
     target?.setItem(key, JSON.stringify(value));
+    return !!target;
   } catch {
     // The page remains usable when browser storage is unavailable or full.
+    return false;
   }
 }
 

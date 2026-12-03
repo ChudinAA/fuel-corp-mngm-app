@@ -24,7 +24,14 @@ import { useToast } from "@/hooks/use-toast";
 import { useLocation } from "wouter";
 import { MonthPeriodSelector } from "@/components/month-period-selector";
 import { useAuth } from "@/hooks/use-auth";
-import { useUserPersistedState, type PersistedStateValidator } from "@/hooks/use-user-persisted-state";
+import {
+  getUserPersistedStateKey,
+  readPersistedState,
+  useUserPersistedState,
+  writePersistedState,
+  type PersistedStateValidator,
+} from "@/hooks/use-user-persisted-state";
+import { resolvePlanningScenarioSelection } from "./scenario-state";
 
 export type PlanningPeriod = {
   from: Date;
@@ -70,6 +77,50 @@ function toInputDate(d: Date) {
   return format(d, "yyyy-MM-dd");
 }
 
+const isStoredScenarioSelection = (value: unknown): value is string =>
+  typeof value === "string";
+
+function readScenarioSelection(userId: string | undefined, periodFrom: string) {
+  if (!userId) return undefined;
+
+  const scopedKey = getUserPersistedStateKey(
+    userId,
+    `planning-scenario:${periodFrom}`,
+  );
+  const saved = readPersistedState<string | undefined>(
+    scopedKey,
+    undefined,
+    isStoredScenarioSelection,
+  );
+  if (saved !== undefined) return saved;
+
+  // Migrate the old browser-wide value once, after saving it for this user.
+  const legacyKey = `planning-scenario:${periodFrom}`;
+  try {
+    const legacyValue = window.localStorage.getItem(legacyKey);
+    if (legacyValue === null) return undefined;
+    if (writePersistedState(scopedKey, legacyValue)) {
+      window.localStorage.removeItem(legacyKey);
+    }
+    return legacyValue;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveScenarioSelection(
+  userId: string | undefined,
+  periodFrom: string,
+  scenarioId: string | null,
+) {
+  if (!userId) return;
+  const scopedKey = getUserPersistedStateKey(
+    userId,
+    `planning-scenario:${periodFrom}`,
+  );
+  writePersistedState(scopedKey, scenarioId || "");
+}
+
 export default function PlanningPage() {
   const { user, hasPermission } = useAuth();
   const [initialViewState] = useState<PlanningPageViewState>(() => ({
@@ -89,6 +140,7 @@ export default function PlanningPage() {
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const scenarioInitializedForRef = useRef<string | null>(null);
   const restoredSyncRef = useRef<{ periodFrom: string; syncId: string | null } | null>(null);
+  const manuallySelectedScenarioPeriodsRef = useRef(new Set<string>());
   const { toast } = useToast();
   const [, navigate] = useLocation();
   const qc = useQueryClient();
@@ -97,6 +149,7 @@ export default function PlanningPage() {
   const periodTo = toInputDate(period.to);
   const changeMonth = (from: Date, to: Date) => {
     const isSameMonth = toInputDate(from) === periodFrom;
+    manuallySelectedScenarioPeriodsRef.current.delete(periodFrom);
     setViewState((current) => ({
       ...current,
       month: format(from, "yyyy-MM"),
@@ -116,38 +169,75 @@ export default function PlanningPage() {
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
   });
+  const {
+    data: monthScenarios = [],
+    isLoading: monthScenariosLoading,
+    isFetching: monthScenariosFetching,
+    isError: monthScenariosError,
+  } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["/api/planning/scenarios", periodFrom, periodTo],
+    queryFn: () =>
+      apiRequest(
+        "GET",
+        `/api/planning/scenarios?periodFrom=${periodFrom}&periodTo=${periodTo}`,
+      ).then((r) => r.json()),
+  });
+
   useEffect(() => {
-    if (!syncStatus) return;
+    if (!syncStatus || monthScenariosLoading || monthScenariosFetching) return;
     const latestMonthSync = syncStatus.sync || syncStatus.latestSync;
     const syncId = latestMonthSync?.id ?? null;
+    if (manuallySelectedScenarioPeriodsRef.current.delete(periodFrom)) {
+      scenarioInitializedForRef.current = periodFrom;
+      restoredSyncRef.current = { periodFrom, syncId };
+      return;
+    }
     const hasNewSyncState =
       restoredSyncRef.current?.periodFrom !== periodFrom ||
       restoredSyncRef.current?.syncId !== syncId;
     if (scenarioInitializedForRef.current === periodFrom && !hasNewSyncState) return;
 
-    const savedScenario = localStorage.getItem(`planning-scenario:${periodFrom}`);
-    const restoredScenario = syncStatus.sync
-      ? syncStatus.sync.scenarioId || null
-      : syncStatus.latestSync
-        ? syncStatus.latestSync.scenarioId || null
-        : savedScenario || null;
+    const savedScenario = readScenarioSelection(user?.id, periodFrom);
+    const syncedScenario =
+      syncStatus.sync?.scenarioId || syncStatus.latestSync?.scenarioId || null;
+    const availableScenarioIds = monthScenariosError
+      ? new Set([savedScenario, syncedScenario].filter((id): id is string => !!id))
+      : new Set(monthScenarios.map((scenario) => scenario.id));
+    const restoredScenario = resolvePlanningScenarioSelection(
+      savedScenario,
+      syncedScenario,
+      availableScenarioIds,
+    );
     setScenarioId(restoredScenario);
     if (syncStatus.sync || syncStatus.latestSync) {
-      localStorage.setItem(`planning-scenario:${periodFrom}`, restoredScenario || "");
+      saveScenarioSelection(user?.id, periodFrom, restoredScenario);
     }
     scenarioInitializedForRef.current = periodFrom;
     restoredSyncRef.current = { periodFrom, syncId };
-  }, [periodFrom, syncStatus]);
+  }, [
+    periodFrom,
+    syncStatus,
+    monthScenarios,
+    monthScenariosLoading,
+    monthScenariosFetching,
+    monthScenariosError,
+    user?.id,
+  ]);
 
   const handleScenarioChange = (nextScenarioId: string | null) => {
     setScenarioId(nextScenarioId);
     scenarioInitializedForRef.current = periodFrom;
-    localStorage.setItem(`planning-scenario:${periodFrom}`, nextScenarioId || "");
+    if (!syncStatus || monthScenariosLoading || monthScenariosFetching) {
+      manuallySelectedScenarioPeriodsRef.current.add(periodFrom);
+    } else {
+      const latestMonthSync = syncStatus.sync || syncStatus.latestSync;
+      restoredSyncRef.current = {
+        periodFrom,
+        syncId: latestMonthSync?.id ?? null,
+      };
+    }
+    saveScenarioSelection(user?.id, periodFrom, nextScenarioId);
   };
-  const { data: monthScenarios = [] } = useQuery<{ id: string; name: string }[]>({
-    queryKey: ["/api/planning/scenarios", periodFrom, periodTo],
-    queryFn: () => apiRequest("GET", `/api/planning/scenarios?periodFrom=${periodFrom}&periodTo=${periodTo}`).then((r) => r.json()),
-  });
 
   const isAlreadySynced = !!syncStatus?.sync &&
     (syncStatus.sync.scenarioId || null) === (scenarioId || null);
@@ -167,7 +257,7 @@ export default function PlanningPage() {
           ? { description: "У вашей роли нет доступа к странице плана логистики." }
           : {}),
       });
-      localStorage.setItem(`planning-scenario:${launch.periodFrom}`, launch.scenarioId || "");
+      saveScenarioSelection(user?.id, launch.periodFrom, launch.scenarioId);
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync/status"] });
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/sync"] });
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/calendar"] });

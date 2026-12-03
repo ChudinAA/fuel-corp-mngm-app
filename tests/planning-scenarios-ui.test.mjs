@@ -776,6 +776,45 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     ),
     "the active prior-month scenario restored in planning",
   );
+  await selectScenario(scenarioA, scenarioAName);
+  await openSelect('[data-testid="tab-warehouses"]', "warehouse plan and actuals");
+  await waitForElement(`[data-testid="tab-warehouse-${warehouseId}"]`, "warehouse tab");
+  await openSelect(`[data-testid="tab-warehouse-${warehouseId}"]`, "select warehouse");
+  await click('[data-testid="button-toggle-all-rows"]', "expand all planning pentads");
+  const firstPentadKey = `${monthA.from}_${monthA.from.slice(0, 7)}-05`;
+  await waitFor(
+    async () =>
+      await cdp.evaluate(
+        `!!document.querySelector('[data-testid="button-quick-add-income-${firstPentadKey}"]')`,
+      ),
+    "expanded planning pentad",
+  );
+
+  await navigate("/reports/budget");
+  await navigate("/planning");
+  await waitFor(
+    (page) => page.text.includes(`Выбран: ${monthTitle(monthA.from)}`),
+    "planning month restored after visiting another page",
+  );
+  await waitFor(
+    async () =>
+      await cdp.evaluate(
+        `document.querySelector('[data-testid="button-scenario-selector"]')?.innerText.includes(${JSON.stringify(scenarioAName)}) || false`,
+      ),
+    "the user's alternative scenario restored over the last synced scenario",
+  );
+  const restoredPlanningState = await cdp.evaluate(`({
+    activePageTab: document.querySelector('[data-testid="tab-warehouses"]')?.getAttribute("data-state"),
+    activeWarehouse: document.querySelector('[data-testid="tab-warehouse-${warehouseId}"]')?.getAttribute("data-state"),
+    expandedPentad: !!document.querySelector('[data-testid="button-quick-add-income-${firstPentadKey}"]')
+  })`);
+  assert.deepEqual(
+    restoredPlanningState,
+    { activePageTab: "active", activeWarehouse: "active", expandedPentad: true },
+    "planning should restore the selected tab, warehouse, and pentad",
+  );
+  await openSelect('[data-testid="tab-volumes"]', "return to volumes");
+
   await selectCustomMonth("planning", monthB.from.slice(0, 7));
   await waitFor(
     (page) => page.text.includes(scenarioBName),
