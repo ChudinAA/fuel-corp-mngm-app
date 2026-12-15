@@ -224,7 +224,7 @@ function RoutePill({
           className={cn(
             "flex items-center gap-1 rounded border cursor-default select-none",
             fullRouteLabel
-              ? "w-full min-w-0 items-start px-1.5 py-1.5 text-sm leading-snug"
+              ? "w-full min-w-0 max-w-full items-start px-1.5 py-1.5 text-sm leading-snug"
               : compact
                 ? "px-1 py-0.5 text-[10px] leading-none"
                 : "px-1.5 py-1 text-xs leading-none",
@@ -243,7 +243,7 @@ function RoutePill({
           <span
             className={
               fullRouteLabel
-                ? "min-w-0 flex-1 whitespace-normal break-words font-medium leading-snug"
+                ? "min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere] font-medium leading-snug"
                 : "truncate max-w-[80px]"
             }
           >
@@ -1485,7 +1485,8 @@ function MonthView({
           return (
             <div
               key={weekStart.toISOString()}
-              className="grid"
+              className="grid min-w-0"
+              data-testid={`calendar-month-week-${format(weekStart, "yyyy-MM-dd")}`}
               style={{ gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}
             >
               {weekDays.map((day) => {
@@ -1525,7 +1526,7 @@ function MonthView({
                     </div>
 
                     {/* route pills */}
-                    <div className="flex flex-col gap-0.5 flex-1">
+                    <div className="flex min-w-0 flex-col gap-0.5 flex-1">
                       {dayRoutes.slice(0, maxVisible).map((r: any) => (
                         <RoutePill
                           key={r.id}

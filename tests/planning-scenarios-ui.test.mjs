@@ -731,26 +731,32 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     "/api/logistics-plan/sync?periodFrom=${monthA.from}&periodTo=${monthA.to}"
   ).then((response) => response.json())`);
   const routeDate = `${monthA.from}T00:00:00.000Z`;
-  const routeFrom = `Full origin ${suffix.slice(0, 8)}`;
-  const routeTo = `Full destination ${suffix.slice(0, 8)}`;
-  const routeCreation = await cdp.evaluate(`fetch("/api/logistics-plan/routes", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: ${JSON.stringify(JSON.stringify({
+  const longRouteFrom = `Северо-восточный нефтеперерабатывающий комплекс с резервуарным парком ${suffix.slice(0, 8)}`;
+  const longRouteTo = `Межрегиональный распределительный терминал для хранения и отгрузки светлых нефтепродуктов ${suffix.slice(0, 8)}`;
+  const secondRouteFrom = `ТочкаОтправленияСОченьДлиннымНазваниеБезПробелов${suffix}`;
+  const secondRouteTo = `Межрегиональная точка приёма второго маршрута ${suffix.slice(0, 8)}`;
+  const createCalendarRoute = (fromEntityName, toEntityName) =>
+    cdp.evaluate(`fetch("/api/logistics-plan/routes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: ${JSON.stringify(JSON.stringify({
       transportUnitId,
       scenarioId: scenarioA2,
       syncId: monthASync.latest.id,
       type: "route",
       status: "manual",
-      fromEntityName: routeFrom,
-      toEntityName: routeTo,
+      fromEntityName,
+      toEntityName,
       dateStart: routeDate,
       dateEnd: routeDate,
       periodFrom: monthA.from,
       periodTo: monthA.to,
-    }))}
-  }).then(async (response) => ({ status: response.status, route: await response.json() }))`);
+      }))}
+    }).then(async (response) => ({ status: response.status, route: await response.json() }))`);
+  const routeCreation = await createCalendarRoute(longRouteFrom, longRouteTo);
   assert.equal(routeCreation.status, 201, `could not create the calendar route fixture: ${JSON.stringify(routeCreation)}`);
+  const secondRouteCreation = await createCalendarRoute(secondRouteFrom, secondRouteTo);
+  assert.equal(secondRouteCreation.status, 201, `could not create the second calendar route fixture: ${JSON.stringify(secondRouteCreation)}`);
   await navigate("/planning");
   await navigate("/logistics-plan");
   const routeCell = `[data-testid="calendar-cell-${transportUnitId}-${monthA.from}"]`;
@@ -760,7 +766,7 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
     `document.querySelector(${JSON.stringify(routePill)})?.innerText || ""`,
   );
   assert.ok(
-    renderedRoute.includes(`${routeFrom} → ${routeTo}`),
+    renderedRoute.includes(`${longRouteFrom} → ${longRouteTo}`),
     `the weekly calendar truncated the route label: ${renderedRoute}`,
   );
   await click(routeCell, "open route dialog from a transport-unit row");
@@ -782,6 +788,58 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   await click('[data-testid="button-view-month"]', "switch to month view");
   const monthCell = `[data-testid="calendar-month-cell-${monthA.from}"]`;
   await waitForElement(monthCell, "month calendar day");
+  const monthRoutePills = [
+    routeCreation.route.id,
+    secondRouteCreation.route.id,
+  ].map((id) => `[data-testid="route-pill-${id}"]`);
+  for (const pill of monthRoutePills) {
+    await waitForElement(pill, "separate route in the month calendar");
+  }
+  const monthRouteLayout = await cdp.evaluate(`(() => {
+    const cell = document.querySelector(${JSON.stringify(monthCell)});
+    const week = cell?.parentElement;
+    const cells = [...(week?.querySelectorAll(':scope > [data-testid^="calendar-month-cell-"]') || [])];
+    const pills = ${JSON.stringify(monthRoutePills)}.map((selector) => {
+      const element = cell?.querySelector(selector);
+      return {
+        text: element?.innerText || "",
+        width: element?.clientWidth || 0,
+        scrollWidth: element?.scrollWidth || 0,
+      };
+    });
+    return {
+      cellWidth: cell?.clientWidth || 0,
+      cellScrollWidth: cell?.scrollWidth || 0,
+      weekWidth: week?.clientWidth || 0,
+      weekScrollWidth: week?.scrollWidth || 0,
+      widths: cells.map((item) => item.clientWidth),
+      pills,
+    };
+  })()`);
+  assert.ok(
+    monthRouteLayout.pills[0].text.includes(`${longRouteFrom} → ${longRouteTo}`),
+    `the month calendar truncated the first long route: ${monthRouteLayout.pills[0].text}`,
+  );
+  assert.ok(
+    monthRouteLayout.pills[1].text.includes(`${secondRouteFrom} → ${secondRouteTo}`),
+    `the month calendar truncated the second long route: ${monthRouteLayout.pills[1].text}`,
+  );
+  assert.ok(
+    monthRouteLayout.pills.every((pill) => pill.width > 0 && pill.scrollWidth <= pill.width + 1),
+    `a long route overflowed its pill: ${JSON.stringify(monthRouteLayout.pills)}`,
+  );
+  assert.ok(
+    monthRouteLayout.cellScrollWidth <= monthRouteLayout.cellWidth + 1,
+    `the route content expanded its calendar cell: ${JSON.stringify(monthRouteLayout)}`,
+  );
+  assert.ok(
+    monthRouteLayout.weekScrollWidth <= monthRouteLayout.weekWidth + 1,
+    `the route content expanded the calendar grid: ${JSON.stringify(monthRouteLayout)}`,
+  );
+  assert.ok(
+    Math.max(...monthRouteLayout.widths) - Math.min(...monthRouteLayout.widths) <= 2,
+    `the calendar columns no longer have equal widths: ${JSON.stringify(monthRouteLayout.widths)}`,
+  );
   await click(monthCell, "open route dialog from month view");
   await waitForElement('[data-testid="select-route-transport-unit"]', "month route transport selector");
   const monthSelectedUnit = await cdp.evaluate(
