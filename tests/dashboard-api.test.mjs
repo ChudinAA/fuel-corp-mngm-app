@@ -120,6 +120,21 @@ test("dashboard configurations and templates remain personal and permission-filt
       warehouseRows.rows.find((row) => row.name === `dashboard-warehouse-inactive-lik-${testSuffix}`).id,
     ],
   );
+  const allowedLikWarehouse = warehouseRows.rows.find(
+    (row) => row.name === `dashboard-warehouse-allowed-lik-${testSuffix}`,
+  );
+  const restrictedLikWarehouse = warehouseRows.rows.find(
+    (row) => row.name === `dashboard-warehouse-restricted-lik-${testSuffix}`,
+  );
+  await pool.query(
+    `INSERT INTO warehouse_transactions
+       (warehouse_id, transaction_type, product_type, quantity_tonnes, sum,
+        balance_after_tonnes, transaction_date, source_type)
+     VALUES
+       ($1, 'receipt', 'kerosene', 1, 101, 1, '2099-01-02', 'dashboard_access_test'),
+       ($2, 'receipt', 'kerosene', 2, 202, 2, '2099-01-03', 'dashboard_access_test')`,
+    [allowedLikWarehouse.id, restrictedLikWarehouse.id],
+  );
   await pool.query(
     `INSERT INTO transportation (buyer_id, deal_date, quantity_tonnes, is_draft, deleted_at)
      VALUES ($1, '2026-01-01', 1.25, false, NULL),
@@ -570,6 +585,24 @@ test("dashboard configurations and templates remain personal and permission-filt
     }),
   });
   assert.equal(invalidRecordVisualization.response.status, 400);
+  const warehouseRecordsPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.warehouse",
+      visualization: "table",
+      config: { rowLimit: 50, visibleFields: ["warehouse", "quantity"] },
+    }),
+  });
+  assert.equal(warehouseRecordsPreview.response.status, 200);
+  assert.ok(
+    warehouseRecordsPreview.body.records.some((record) => record.warehouse === allowedLikWarehouse.name),
+    "warehouse records should include the permitted LIK warehouse",
+  );
+  assert.equal(
+    warehouseRecordsPreview.body.records.some((record) => record.warehouse === restrictedLikWarehouse.name),
+    false,
+    "warehouse records must exclude restricted LIK warehouses with selected fields and row limit",
+  );
   const recentRecordsWidget = await api("/api/dashboard/widgets/custom", {
     method: "POST",
     body: JSON.stringify({
@@ -586,6 +619,29 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(recentRecordsData.response.status, 200);
   assert.equal(recentRecordsData.body.records.length, 1);
   assert.deepEqual(Object.keys(recentRecordsData.body.records[0]), ["buyer"]);
+  const warehouseRecordsWidget = await api("/api/dashboard/widgets/custom", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Последние операции склада",
+      metricKey: "records.warehouse",
+      visualization: "table",
+      defaultConfig: { rowLimit: 50, visibleFields: ["warehouse", "quantity"] },
+    }),
+  });
+  assert.equal(warehouseRecordsWidget.response.status, 201);
+  const warehouseRecordsData = await api(
+    `/api/dashboard/widget/${warehouseRecordsWidget.body.widgetKey}?rowLimit=50&visibleFields=warehouse,quantity`,
+  );
+  assert.equal(warehouseRecordsData.response.status, 200);
+  assert.ok(
+    warehouseRecordsData.body.records.some((record) => record.warehouse === allowedLikWarehouse.name),
+    "warehouse table should include the permitted LIK warehouse",
+  );
+  assert.equal(
+    warehouseRecordsData.body.records.some((record) => record.warehouse === restrictedLikWarehouse.name),
+    false,
+    "warehouse table must exclude restricted LIK warehouses when fields and row limit are explicit",
+  );
 
   const createdCustomWidget = await api("/api/dashboard/widgets/custom", {
     method: "POST",
