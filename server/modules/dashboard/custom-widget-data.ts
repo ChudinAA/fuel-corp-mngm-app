@@ -30,12 +30,15 @@ type CustomWidgetConfig = {
   range?: "week" | "month" | "quarter" | "custom";
   from?: string;
   to?: string;
+  historyFrom?: string;
+  historyTo?: string;
   compareFrom?: string;
   compareTo?: string;
   basisId?: string;
   groupBy?: "day" | "week" | "month";
   breakdownBy?: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty";
   warehouseIds?: string[];
+  productTypes?: Array<"kerosene" | "pvkj">;
   basisIds?: string[];
 };
 
@@ -72,9 +75,20 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
   if (!metric) throw new Error("Unsupported custom dashboard metric");
 
   const snapshotDate = new Date().toISOString().slice(0, 10);
+  const monthlyEnd = new Date();
+  const monthlyStart = new Date(Date.UTC(monthlyEnd.getUTCFullYear(), monthlyEnd.getUTCMonth(), 1));
+  monthlyStart.setUTCMonth(monthlyStart.getUTCMonth() - 11);
+  const monthlyRange = {
+    startDate: monthlyStart.toISOString().slice(0, 10),
+    endDate: snapshotDate,
+  };
   const { startDate, endDate } = metric.periodType === "snapshot"
     ? { startDate: snapshotDate, endDate: snapshotDate }
-    : resolvePeriod(config);
+    : metric.periodType === "monthly_snapshot"
+      ? (config.historyFrom && config.historyTo
+        ? { startDate: config.historyFrom, endDate: config.historyTo }
+        : monthlyRange)
+      : resolvePeriod(config);
   const endExclusive = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
     .toISOString()
     .slice(0, 10);
@@ -201,6 +215,114 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           inArray(warehouses.id, allowedLikIds),
         )
         : undefined;
+    if (metric.key === "warehouse.monthly_stock_economics") {
+      const authorizedWarehouses = await db.select({ id: warehouses.id })
+        .from(warehouses)
+        .where(and(
+          eq(warehouses.isActive, true),
+          isNull(warehouses.deletedAt),
+          ...(config.warehouseIds?.length ? [inArray(warehouses.id, config.warehouseIds)] : []),
+          ...(warehouseScope ? [warehouseScope] : []),
+        ));
+      if (!authorizedWarehouses.length) {
+        return { metric, startDate, endDate, series: [] };
+      }
+      const warehouseIds = authorizedWarehouses.map(({ id }) => id);
+      const productTypes = config.productTypes?.length
+        ? config.productTypes
+        : ["kerosene", "pvkj"] as const;
+      const warehouseValues = sql.join(warehouseIds.map((id) => sql`${id}::uuid`), sql`, `);
+      const productValues = sql.join(productTypes.map((productType) => sql`(${productType}::text)`), sql`, `);
+      const snapshotRows = await db.execute(sql`
+        WITH month_series AS (
+          SELECT generate_series(
+            date_trunc('month', ${startDate}::date),
+            date_trunc('month', ${endDate}::date),
+            interval '1 month'
+          )::date AS month_start
+        ),
+        product_series(product_type) AS (VALUES ${productValues})
+        SELECT
+          to_char(month_series.month_start, 'YYYY-MM') AS month,
+          COALESCE(SUM(COALESCE(latest.balance_after_tonnes::numeric, 0)), 0)::text AS balance_tonnes,
+          COALESCE(SUM(
+            COALESCE(latest.balance_after_tonnes::numeric, 0)
+            * COALESCE(latest.average_cost_after_per_tonne::numeric, 0)
+          ), 0)::text AS stock_value,
+          COALESCE(
+            SUM(COALESCE(latest.balance_after_tonnes::numeric, 0)
+              * COALESCE(latest.average_cost_after_per_tonne::numeric, 0))
+            / NULLIF(SUM(COALESCE(latest.balance_after_tonnes::numeric, 0)), 0),
+            0
+          )::text AS average_cost_per_tonne,
+          COUNT(*) FILTER (
+            WHERE latest.id IS NOT NULL
+              AND (latest.balance_after_tonnes IS NULL OR latest.average_cost_after_per_tonne IS NULL)
+          )::int AS missing_authoritative_values
+        FROM month_series
+        CROSS JOIN (SELECT id FROM warehouses WHERE id IN (${warehouseValues})) selected_warehouses
+        CROSS JOIN product_series
+        LEFT JOIN LATERAL (
+          SELECT
+            wt.id,
+            wt.balance_after_tonnes,
+            wt.average_cost_after_per_tonne
+          FROM warehouse_transactions wt
+          WHERE wt.warehouse_id = selected_warehouses.id
+            AND wt.product_type = product_series.product_type
+            AND wt.deleted_at IS NULL
+            AND COALESCE(wt.transaction_date, wt.created_at)
+              < LEAST(
+                month_series.month_start + interval '1 month',
+                ${endDate}::date + interval '1 day',
+                CURRENT_DATE + interval '1 day'
+              )
+          ORDER BY
+            COALESCE(wt.transaction_date, wt.created_at) DESC,
+            wt.created_at DESC,
+            wt.id DESC
+          LIMIT 1
+        ) latest ON TRUE
+        GROUP BY month_series.month_start
+        ORDER BY month_series.month_start
+      `);
+      const snapshots = (snapshotRows.rows ?? []) as Array<{
+        month: string;
+        balance_tonnes: string;
+        stock_value: string;
+        average_cost_per_tonne: string;
+        missing_authoritative_values: number;
+      }>;
+      if (snapshots.some((row) => Number(row.missing_authoritative_values) > 0)) {
+        throw new Error("Для исторического остатка отсутствует сохранённая тоннажная себестоимость.");
+      }
+      const monthlyPlanning = await planningStorage.getMonthlyWarehouseEconomics(
+        startDate,
+        endDate,
+        warehouseIds,
+      );
+      const planningByMonth = new Map(monthlyPlanning.map((row) => [row.month, row]));
+      return {
+        metric,
+        startDate,
+        endDate,
+        series: snapshots.map((row) => {
+          const planning = planningByMonth.get(row.month);
+          return {
+            label: row.month,
+            value: Number(row.balance_tonnes ?? 0),
+            stockTonnes: Number(row.balance_tonnes ?? 0),
+            stockValue: Number(row.stock_value ?? 0),
+            averageCostPerTonne: Number(row.average_cost_per_tonne ?? 0),
+            allocatedVolumeTonnes: Number(planning?.allocatedVolumeTonnes ?? 0),
+            plannedIncomeTonnes: Number(planning?.plannedIncomeTonnes ?? 0),
+            plannedExpenseTonnes: Number(planning?.plannedExpenseTonnes ?? 0),
+            actualIncomeTonnes: Number(planning?.actualIncomeTonnes ?? 0),
+            actualExpenseTonnes: Number(planning?.actualExpenseTonnes ?? 0),
+          };
+        }),
+      };
+    }
     const balanceExpression = metric.key === "warehouse.stock_kerosene_tonnes"
       ? sql`SUM(CAST(${warehouses.currentBalanceTonnes} AS NUMERIC))`
       : metric.key === "warehouse.stock_pvkj_tonnes"

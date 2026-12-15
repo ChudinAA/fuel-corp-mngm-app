@@ -20,7 +20,7 @@ interface CustomMetricOption {
   label: string;
   module: string;
   unit: string;
-  periodType: "snapshot" | "period";
+  periodType: "snapshot" | "period" | "monthly_snapshot";
   breakdowns: Array<"time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty">;
 }
 
@@ -99,6 +99,7 @@ export function CustomWidgetBuilderDialog({
   const [breakdownBy, setBreakdownBy] = useState<"" | "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty">("");
   const [customDates, setCustomDates] = useState(defaultCustomRange);
   const [warehouseIds, setWarehouseIds] = useState<string[]>([]);
+  const [productTypes, setProductTypes] = useState<Array<"kerosene" | "pvkj">>([]);
   const [basisIds, setBasisIds] = useState<string[]>([]);
   const [preview, setPreview] = useState<CustomWidgetPreview | null>(null);
   const { showError, ErrorModalComponent } = useErrorModal();
@@ -150,12 +151,16 @@ export function CustomWidgetBuilderDialog({
       setWarehouseIds(Array.isArray(config.warehouseIds)
         ? config.warehouseIds.filter((id): id is string => typeof id === "string")
         : []);
+      setProductTypes(Array.isArray(config.productTypes)
+        ? config.productTypes.filter((item): item is "kerosene" | "pvkj" => item === "kerosene" || item === "pvkj")
+        : []);
       setBasisIds(Array.isArray(config.basisIds)
         ? config.basisIds.filter((id): id is string => typeof id === "string")
         : []);
       setPreview(null);
     } else {
       setWarehouseIds([]);
+      setProductTypes([]);
       setBasisIds([]);
       setBreakdownBy("");
     }
@@ -172,8 +177,9 @@ export function CustomWidgetBuilderDialog({
       ? { breakdownBy: breakdownBy || selectedMetric?.breakdowns[0] }
       : {}),
     ...(warehouseIds.length ? { warehouseIds } : {}),
+    ...(productTypes.length ? { productTypes } : {}),
     ...(selectedMetric?.key === EXPENSE_EXECUTION_METRIC ? { basisIds } : {}),
-    ...(selectedMetric?.periodType === "snapshot"
+    ...(selectedMetric?.periodType === "snapshot" || selectedMetric?.periodType === "monthly_snapshot"
       ? {}
       : {
       range,
@@ -270,6 +276,7 @@ export function CustomWidgetBuilderDialog({
                   setBreakdownBy("");
                   setBasisIds([]);
                   if (value === EXPENSE_EXECUTION_METRIC) setVisualization("table");
+                  if (value === "warehouse.monthly_stock_economics") setVisualization("line");
                   setPreview(null);
                 }}>
                   <SelectTrigger aria-label="Показатель виджета">
@@ -293,18 +300,22 @@ export function CustomWidgetBuilderDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="kpi">Числовой показатель</SelectItem>
+                    <SelectItem value="kpi" disabled={selectedMetric?.periodType === "monthly_snapshot"}>Числовой показатель</SelectItem>
                     <SelectItem value="line">Линейный график</SelectItem>
                     <SelectItem value="bar">Столбчатый график</SelectItem>
-                    <SelectItem value="pie">Круговая диаграмма</SelectItem>
+                    <SelectItem value="pie" disabled={selectedMetric?.periodType === "monthly_snapshot"}>Круговая диаграмма</SelectItem>
                     <SelectItem value="table">Таблица по периодам</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
-            {selectedMetric?.periodType === "snapshot" ? (
+            {selectedMetric?.periodType === "snapshot" || selectedMetric?.periodType === "monthly_snapshot" ? (
               <div className="space-y-3">
-                <p className="text-sm text-muted-foreground">Показатель отражает текущий остаток на сегодня.</p>
+                <p className="text-sm text-muted-foreground">
+                  {selectedMetric.periodType === "monthly_snapshot"
+                    ? "Период выбирается при просмотре и не сохраняется в настройке виджета."
+                    : "Показатель отражает текущий остаток на сегодня."}
+                </p>
                 {selectedMetric.module === "warehouse" && (
                   <div className="grid gap-2">
                     <Label>Склады</Label>
@@ -377,6 +388,31 @@ export function CustomWidgetBuilderDialog({
                       <SelectItem value="month">По месяцам</SelectItem>
                     </SelectContent>
                   </Select>
+                </div>
+              </div>
+            )}
+            {selectedMetric?.key === "warehouse.monthly_stock_economics" && (
+              <div className="grid gap-2">
+                <Label>Продукты</Label>
+                <p className="text-xs text-muted-foreground">Если ничего не выбрано, учитываются оба продукта.</p>
+                <div className="flex flex-wrap gap-4">
+                  {([
+                    ["kerosene", "Керосин"],
+                    ["pvkj", "ПВКЖ"],
+                  ] as const).map(([productType, label]) => (
+                    <label key={productType} className="flex cursor-pointer items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={productTypes.includes(productType)}
+                        onCheckedChange={(checked) => {
+                          setProductTypes((current) => checked
+                            ? [...current, productType]
+                            : current.filter((item) => item !== productType));
+                          setPreview(null);
+                        }}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
                 </div>
               </div>
             )}

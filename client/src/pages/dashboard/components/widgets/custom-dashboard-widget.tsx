@@ -38,7 +38,13 @@ interface CustomWidgetData {
   series: Array<{
     label: string;
     value: number;
+    stockTonnes?: number;
+    stockValue?: number;
+    averageCostPerTonne?: number;
+    allocatedVolumeTonnes?: number;
+    plannedIncomeTonnes?: number;
     plannedExpenseTonnes?: number;
+    actualIncomeTonnes?: number;
     actualExpenseTonnes?: number;
     completionPercent?: number | null;
   }>;
@@ -74,6 +80,25 @@ function currentMonthDates() {
   };
 }
 
+function monthInputValue(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function monthInputStart(value: string) {
+  return `${value}-01`;
+}
+
+function monthInputEnd(value: string) {
+  const [year, month] = value.split("-").map(Number);
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+}
+
+function defaultMonthlyHistoryRange() {
+  const end = new Date();
+  const start = new Date(end.getFullYear(), end.getMonth() - 11, 1);
+  return { from: monthInputValue(start), to: monthInputValue(end) };
+}
+
 function formatValue(value: number, unit: string) {
   const formatted = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(value);
   return unit ? `${formatted} ${unit}` : formatted;
@@ -95,6 +120,7 @@ function formatChangePercentage(value: number) {
 }
 
 export default function CustomDashboardWidget({ widgetKey, config, dashboardPeriod, isEditMode, onRemove }: WidgetProps) {
+  const [isMonthlyEconomics, setIsMonthlyEconomics] = useState(config?.metricKey === "warehouse.monthly_stock_economics");
   const [isExpenseExecution, setIsExpenseExecution] = useState(Array.isArray(config?.basisIds));
   const [executionBasisIds, setExecutionBasisIds] = useState<string[]>(
     Array.isArray(config?.basisIds) ? config.basisIds.filter((id: unknown): id is string => typeof id === "string") : [],
@@ -103,17 +129,32 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
     from: typeof config?.from === "string" ? config.from : currentMonthDates().from,
     to: typeof config?.to === "string" ? config.to : currentMonthDates().to,
   }));
+  const [monthlyDates, setMonthlyDates] = useState(defaultMonthlyHistoryRange);
   const params = new URLSearchParams();
-  for (const key of ["range", "from", "to", "basisId", "groupBy"] as const) {
+  for (const key of ["range", "from", "to", "historyFrom", "historyTo", "basisId", "groupBy"] as const) {
     const value = config?.[key];
-    if (!isExpenseExecution && typeof value === "string" && value) params.set(key, value);
+    if (!isExpenseExecution && !isMonthlyEconomics && typeof value === "string" && value) params.set(key, value);
+  }
+  if (Array.isArray(config?.warehouseIds)) {
+    for (const id of config.warehouseIds) {
+      if (typeof id === "string") params.append("warehouseIds", id);
+    }
+  }
+  if (Array.isArray(config?.productTypes)) {
+    for (const productType of config.productTypes) {
+      if (productType === "kerosene" || productType === "pvkj") params.append("productTypes", productType);
+    }
+  }
+  if (isMonthlyEconomics) {
+    params.set("historyFrom", monthInputStart(monthlyDates.from));
+    params.set("historyTo", monthInputEnd(monthlyDates.to));
   }
   if (isExpenseExecution) {
     params.set("range", "custom");
     params.set("from", executionDates.from);
     params.set("to", executionDates.to);
     params.set("basisIds", executionBasisIds.join(","));
-  } else if (dashboardPeriod) {
+  } else if (dashboardPeriod && !isMonthlyEconomics) {
     params.set("range", "custom");
     params.set("from", dashboardPeriod.from);
     params.set("to", dashboardPeriod.to);
@@ -141,6 +182,9 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
 
   useEffect(() => {
     if (query.data?.metricKey === EXPENSE_EXECUTION_METRIC) setIsExpenseExecution(true);
+  }, [query.data?.metricKey]);
+  useEffect(() => {
+    if (query.data?.metricKey === "warehouse.monthly_stock_economics") setIsMonthlyEconomics(true);
   }, [query.data?.metricKey]);
 
   const basisOptionsQuery = useQuery<CustomWidgetBasisOption[]>({
@@ -243,6 +287,29 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
               ) : <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">Нет данных за выбранный период.</p>}
               <p className="text-xs text-muted-foreground">Изменение аэропортов и периода действует только для этого просмотра, настройки виджета не меняются.</p>
             </div>
+          ) : isMonthlyEconomics ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1 text-xs text-muted-foreground">
+                <span>Первый месяц</span>
+                <Input
+                  type="month"
+                  value={monthlyDates.from}
+                  min={monthInputValue(new Date(new Date().getFullYear(), new Date().getMonth() - 59, 1))}
+                  max={monthlyDates.to}
+                  onChange={(event) => setMonthlyDates((current) => ({ ...current, from: event.target.value }))}
+                />
+              </label>
+              <label className="grid gap-1 text-xs text-muted-foreground">
+                <span>Последний месяц</span>
+                <Input
+                  type="month"
+                  value={monthlyDates.to}
+                  min={monthlyDates.from}
+                  max={monthInputValue(new Date())}
+                  onChange={(event) => setMonthlyDates((current) => ({ ...current, to: event.target.value }))}
+                />
+              </label>
+            </div>
           ) : data.visualization === "kpi" ? (
             <div>
               <div className="text-3xl font-semibold">{formatValue(data.value, data.unit)}</div>
@@ -271,6 +338,55 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
           {data.visualization !== "kpi" && (
             data.series.length === 0 ? (
               <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">За выбранный период данных нет.</p>
+            ) : isMonthlyEconomics ? (
+              <div className="space-y-3">
+                <div className="h-48 w-full" role="img" aria-label="Остатки на конец месяца">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={data.series} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
+                      <YAxis width={55} tick={{ fontSize: 10 }} />
+                      <Tooltip formatter={(value) => formatValue(Number(value), "т")} />
+                      <Line type="monotone" dataKey="stockTonnes" name="Остаток" stroke="hsl(var(--primary))" strokeWidth={2} dot />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="max-h-64 overflow-auto">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+                      <tr>
+                        <th className="p-2 font-medium">Месяц</th>
+                        <th className="p-2 text-right font-medium">Остаток, т</th>
+                        <th className="p-2 text-right font-medium">Себестоимость, ₽/т</th>
+                        <th className="p-2 text-right font-medium">Стоимость остатка, ₽</th>
+                        <th className="p-2 text-right font-medium">Выделено, т</th>
+                        <th className="p-2 text-right font-medium">План приход / расход, т</th>
+                        <th className="p-2 text-right font-medium">Факт приход / расход, т</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.series.map((point) => (
+                        <tr key={point.label} className="border-t">
+                          <td className="p-2">{point.label}</td>
+                          <td className="p-2 text-right tabular-nums">{formatValue(point.stockTonnes ?? point.value, "т")}</td>
+                          <td className="p-2 text-right tabular-nums">{formatValue(point.averageCostPerTonne ?? 0, "₽/т")}</td>
+                          <td className="p-2 text-right tabular-nums">{formatValue(point.stockValue ?? 0, "₽")}</td>
+                          <td className="p-2 text-right tabular-nums">{formatValue(point.allocatedVolumeTonnes ?? 0, "т")}</td>
+                          <td className="p-2 text-right tabular-nums">
+                            {formatValue(point.plannedIncomeTonnes ?? 0, "т")} / {formatValue(point.plannedExpenseTonnes ?? 0, "т")}
+                          </td>
+                          <td className="p-2 text-right tabular-nums">
+                            {formatValue(point.actualIncomeTonnes ?? 0, "т")} / {formatValue(point.actualExpenseTonnes ?? 0, "т")}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  План, факт и выделенный объём показаны в разрезе склада: записи планирования не разделены по продуктам.
+                </p>
+              </div>
             ) : data.visualization === "table" ? (
               <div className="max-h-52 overflow-auto">
                 <table className="w-full text-sm">

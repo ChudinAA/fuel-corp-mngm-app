@@ -123,6 +123,15 @@ export const CUSTOM_WIDGET_METRICS = [
     breakdowns: ["warehouse"],
   },
   {
+    key: "warehouse.monthly_stock_economics",
+    label: "Склады: остатки и экономика по месяцам",
+    module: "warehouse",
+    unit: "т",
+    periodType: "monthly_snapshot",
+    requiredPermissions: ["warehouses.view", "planning.view"],
+    breakdowns: ["time"],
+  },
+  {
     key: "planning.expense_plan_tonnes",
     label: "Планирование: плановый расход по складам",
     module: "planning",
@@ -256,6 +265,8 @@ export const customWidgetConfigSchema = z.object({
   range: customWidgetRangeSchema.optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  historyFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  historyTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   compareFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   compareTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   basisId: z.string().uuid().optional(),
@@ -265,6 +276,13 @@ export const customWidgetConfigSchema = z.object({
     (ids) => new Set(ids).size === ids.length,
     "Склады не должны повторяться",
   ).optional(),
+  productTypes: z.preprocess(
+    (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
+    z.array(z.enum(["kerosene", "pvkj"])).max(2).refine(
+      (types) => new Set(types).size === types.length,
+      "Продукты не должны повторяться",
+    ),
+  ).optional(),
   basisIds: z.preprocess(
     (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
     z.array(z.string().uuid()).max(8).refine(
@@ -273,6 +291,19 @@ export const customWidgetConfigSchema = z.object({
     ),
   ).optional(),
 }).strict().superRefine((value, context) => {
+  if (Boolean(value.historyFrom) !== Boolean(value.historyTo)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Укажите обе границы истории" });
+  }
+  if (value.historyFrom && value.historyTo) {
+    const historyStart = Date.parse(`${value.historyFrom}T00:00:00.000Z`);
+    const historyEnd = Date.parse(`${value.historyTo}T00:00:00.000Z`);
+    if (!Number.isFinite(historyStart) || new Date(historyStart).toISOString().slice(0, 10) !== value.historyFrom
+      || !Number.isFinite(historyEnd) || new Date(historyEnd).toISOString().slice(0, 10) !== value.historyTo
+      || historyEnd < historyStart
+      || (historyEnd - historyStart) / 86_400_000 > 1_827) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Историю можно выбрать максимум за пять лет" });
+    }
+  }
   if (Boolean(value.from) !== Boolean(value.to)) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "Укажите обе даты периода" });
   }

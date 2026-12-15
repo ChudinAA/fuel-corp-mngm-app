@@ -72,3 +72,32 @@ test("planning execution accepts up to eight unique airport filters", () => {
     ["planning-logistics.view", "warehouses.view"],
   ), false);
 });
+
+test("monthly warehouse economics keeps the viewing period out of the saved widget config", () => {
+  const metric = getCustomWidgetMetric("warehouse.monthly_stock_economics");
+  assert.equal(metric?.periodType, "monthly_snapshot");
+  assert.equal(customWidgetDefinitionInputSchema.safeParse({
+    name: "История склада",
+    metricKey: "warehouse.monthly_stock_economics",
+    visualization: "line",
+    defaultConfig: {
+      warehouseIds: ["00000000-0000-4000-8000-000000000001"],
+      productTypes: ["kerosene", "pvkj"],
+    },
+  }).success, true);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    historyFrom: "2022-01-01",
+    historyTo: "2026-12-31",
+    productTypes: ["kerosene", "kerosene"],
+  }).success, false);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    historyFrom: "2022-01-01",
+    historyTo: "2026-12-31",
+    warehouseIds: ["00000000-0000-4000-8000-000000000001"],
+    productTypes: ["kerosene", "pvkj"],
+  }).success, true);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    historyFrom: "2010-01-01",
+    historyTo: "2026-12-31",
+  }).success, false);
+});

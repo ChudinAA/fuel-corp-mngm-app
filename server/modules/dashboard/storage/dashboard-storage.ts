@@ -456,6 +456,8 @@ export class DashboardStorage implements IDashboardStorage {
       range?: "week" | "month" | "quarter" | "custom";
       from?: string;
       to?: string;
+      historyFrom?: string;
+      historyTo?: string;
       compareFrom?: string;
       compareTo?: string;
       basisId?: string;
@@ -463,6 +465,7 @@ export class DashboardStorage implements IDashboardStorage {
       groupBy?: "day" | "week" | "month";
       breakdownBy?: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty";
       warehouseIds?: string[];
+      productTypes?: Array<"kerosene" | "pvkj">;
     },
     userId?: string,
   ) {

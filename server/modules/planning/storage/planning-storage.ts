@@ -902,6 +902,132 @@ export class PlanningStorage implements IPlanningStorage {
     }));
   }
 
+  async getMonthlyWarehouseEconomics(
+    dateFrom: string,
+    dateTo: string,
+    accessibleWarehouseIds: string[],
+  ): Promise<Array<{
+    month: string;
+    plannedIncomeTonnes: string;
+    plannedExpenseTonnes: string;
+    actualIncomeTonnes: string;
+    actualExpenseTonnes: string;
+    allocatedVolumeTonnes: string;
+  }>> {
+    if (!accessibleWarehouseIds.length) return [];
+    const endExclusive = new Date(Date.parse(`${dateTo}T00:00:00.000Z`) + 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const warehouseFilter = [
+      inArray(warehouses.id, accessibleWarehouseIds),
+      eq(warehouses.isActive, true),
+      isNull(warehouses.deletedAt),
+    ];
+    const monthLabel = (column: typeof planEntries.date) =>
+      sql<string>`to_char(date_trunc('month', ${column}::timestamp), 'YYYY-MM')`;
+    const [plans, actuals, allocations] = await Promise.all([
+      db.select({
+        month: monthLabel(planEntries.date),
+        type: planEntries.type,
+        tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC))), 0)::text`,
+      })
+        .from(planEntries)
+        .innerJoin(warehouses, eq(planEntries.warehouseId, warehouses.id))
+        .where(and(
+          isNull(planEntries.deletedAt),
+          isNull(planEntries.scenarioId),
+          gte(planEntries.date, dateFrom),
+          lt(planEntries.date, endExclusive),
+          ...warehouseFilter,
+        ))
+        .groupBy(monthLabel(planEntries.date), planEntries.type),
+      db.select({
+        month: sql<string>`to_char(date_trunc('month', COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})::timestamp), 'YYYY-MM')`,
+        incomeTonnes: sql<string>`COALESCE(SUM(CASE
+          WHEN ${warehouseTransactions.transactionType} = 'inventory'
+            THEN CASE WHEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) > 0
+              THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC)) ELSE 0 END
+          WHEN ${warehouseTransactions.transactionType} IN ('receipt', 'transfer_in')
+            THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+          ELSE 0
+        END), 0)::text`,
+        expenseTonnes: sql<string>`COALESCE(SUM(CASE
+          WHEN ${warehouseTransactions.transactionType} = 'inventory'
+            THEN CASE WHEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) < 0
+              THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC)) ELSE 0 END
+          WHEN ${warehouseTransactions.transactionType} IN ('receipt', 'transfer_in') THEN 0
+          ELSE ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+        END), 0)::text`,
+      })
+        .from(warehouseTransactions)
+        .innerJoin(warehouses, eq(warehouseTransactions.warehouseId, warehouses.id))
+        .where(and(
+          isNull(warehouseTransactions.deletedAt),
+          sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt}) >= ${dateFrom}::date`,
+          sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt}) < ${endExclusive}::date`,
+          ...warehouseFilter,
+        ))
+        .groupBy(sql`date_trunc('month', COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})::timestamp)`),
+      db.select({
+        month: sql<string>`to_char(date_trunc('month', ${freeVolumeAllocations.date}::timestamp), 'YYYY-MM')`,
+        tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${freeVolumeAllocations.volumeTonnes} AS NUMERIC))), 0)::text`,
+      })
+        .from(freeVolumeAllocations)
+        .innerJoin(warehouses, eq(freeVolumeAllocations.warehouseId, warehouses.id))
+        .where(and(
+          isNull(freeVolumeAllocations.deletedAt),
+          isNull(freeVolumeAllocations.scenarioId),
+          gte(freeVolumeAllocations.date, dateFrom),
+          lt(freeVolumeAllocations.date, endExclusive),
+          ...warehouseFilter,
+        ))
+        .groupBy(sql`date_trunc('month', ${freeVolumeAllocations.date}::timestamp)`),
+    ]);
+
+    const byMonth = new Map<string, {
+      plannedIncomeTonnes: number;
+      plannedExpenseTonnes: number;
+      actualIncomeTonnes: number;
+      actualExpenseTonnes: number;
+      allocatedVolumeTonnes: number;
+    }>();
+    const getMonth = (month: string) => {
+      let row = byMonth.get(month);
+      if (!row) {
+        row = {
+          plannedIncomeTonnes: 0,
+          plannedExpenseTonnes: 0,
+          actualIncomeTonnes: 0,
+          actualExpenseTonnes: 0,
+          allocatedVolumeTonnes: 0,
+        };
+        byMonth.set(month, row);
+      }
+      return row;
+    };
+    for (const plan of plans) {
+      const row = getMonth(plan.month);
+      if (plan.type === "income") row.plannedIncomeTonnes += Number(plan.tonnes);
+      else if (plan.type === "expense") row.plannedExpenseTonnes += Number(plan.tonnes);
+    }
+    for (const actual of actuals) {
+      const row = getMonth(actual.month);
+      row.actualIncomeTonnes += Number(actual.incomeTonnes);
+      row.actualExpenseTonnes += Number(actual.expenseTonnes);
+    }
+    for (const allocation of allocations) {
+      getMonth(allocation.month).allocatedVolumeTonnes += Number(allocation.tonnes);
+    }
+    return Array.from(byMonth, ([month, values]) => ({
+      month,
+      plannedIncomeTonnes: values.plannedIncomeTonnes.toFixed(5),
+      plannedExpenseTonnes: values.plannedExpenseTonnes.toFixed(5),
+      actualIncomeTonnes: values.actualIncomeTonnes.toFixed(5),
+      actualExpenseTonnes: values.actualExpenseTonnes.toFixed(5),
+      allocatedVolumeTonnes: values.allocatedVolumeTonnes.toFixed(5),
+    }));
+  }
+
   // ============ SUMMARIES ============
 
   async getResourcesSummary(
