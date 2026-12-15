@@ -777,7 +777,6 @@ export function registerLogisticsPlanRoutes(app: Express) {
         }
         await logRouteAudit(req, retiredRoutes, AUDIT_OPERATIONS.DELETE);
         await logRouteAudit(req, stats.createdRoutes, AUDIT_OPERATIONS.CREATE);
-        notifyLogisticsPlanChanged();
         const { createdRoutes: _createdRoutes, ...responseStats } = stats;
 
         // Create summary notification
@@ -794,6 +793,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
           periodTo,
         });
 
+        notifyLogisticsPlanChanged();
         res.status(isResync ? 200 : 201).json({ ...sync, stats: responseStats });
       } catch (error) {
         console.error("Sync error:", error);

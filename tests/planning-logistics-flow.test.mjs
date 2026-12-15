@@ -853,6 +853,21 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
         false,
         "updating a missing route must not publish a logistics-plan event",
       );
+      await api("/api/logistics-plan/sync", {
+        method: "POST",
+        status: 400,
+        body: {
+          scenarioId: scenarioA.id,
+          periodFrom: "2026-10-01",
+          periodTo: "2026-10-30",
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(
+        failureObserver.hasEvent("entity_changed", (data) => data.entity === "logistics-plan"),
+        false,
+        "a rejected logistics-plan launch must not publish an event",
+      );
     } finally {
       await failureObserver.close();
     }
@@ -917,12 +932,14 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     assert.equal(manualUpdate.oldData.notes, routeA.notes ?? null);
     assert.equal(manualUpdate.newData.notes, "manual route revised");
 
-    const syncA = await syncScenario(scenarioA.id, [
-      entryA1.id,
-      entryA2.id,
-      entryAWithoutSupplier.id,
-      entryAWithoutCustomer.id,
-    ]);
+    const syncA = await assertRouteMutationPublishesEvent(() =>
+      syncScenario(scenarioA.id, [
+        entryA1.id,
+        entryA2.id,
+        entryAWithoutSupplier.id,
+        entryAWithoutCustomer.id,
+      ]),
+    );
     assert.equal(syncA.stats.created, 1, "auto-assignment creates a route from the selected scenario");
     let generatedRoutes = (
       await pool.query(
@@ -1040,10 +1057,53 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     assert.ok(activeASnapshot.sync.snapshotData.every((row) => row.scenarioId === scenarioA.id));
 
     const routesBeforeDensityIds = new Set(generatedRoutes.map((route) => route.id));
-    await api(`/api/logistics-plan/sync/${syncA.id}/confirm-density`, {
-      method: "POST",
-      body: { averageDensity: 0.9 },
-    });
+    const triggerSuffix = randomUUID().replaceAll("-", "");
+    const triggerName = `fail_density_routes_${triggerSuffix}`;
+    const functionName = `fail_density_insert_${triggerSuffix}`;
+    await pool.query(
+      `CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN
+         IF NEW.sync_id = '${syncA.id}'::uuid AND NEW.status = 'auto' THEN
+           RAISE EXCEPTION 'forced density recalculation failure';
+         END IF;
+         RETURN NEW;
+       END;
+       $$`,
+    );
+    const rollbackObserver = await openSse(`logistics-density-rollback-${randomUUID()}`);
+    try {
+      await pool.query(
+        `CREATE TRIGGER ${triggerName}
+         BEFORE INSERT ON logistics_plan_routes
+         FOR EACH ROW EXECUTE FUNCTION ${functionName}()`,
+      );
+      await api(`/api/logistics-plan/sync/${syncA.id}/confirm-density`, {
+        method: "POST",
+        status: 500,
+        body: { averageDensity: 0.9 },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(
+        rollbackObserver.hasEvent("entity_changed", (data) => data.entity === "logistics-plan"),
+        false,
+        "a rolled-back density recalculation must not publish a logistics-plan event",
+      );
+      const unchangedDensity = await api(
+        "/api/logistics-plan/sync/status?periodFrom=2026-10-01&periodTo=2026-10-31",
+      );
+      assert.equal(Number(unchangedDensity.sync.averageDensity), 0.8);
+    } finally {
+      await rollbackObserver.close();
+      await pool.query(`DROP TRIGGER IF EXISTS ${triggerName} ON logistics_plan_routes`);
+      await pool.query(`DROP FUNCTION IF EXISTS ${functionName}()`);
+    }
+
+    await assertRouteMutationPublishesEvent(() =>
+      api(`/api/logistics-plan/sync/${syncA.id}/confirm-density`, {
+        method: "POST",
+        body: { averageDensity: 0.9 },
+      }),
+    );
     generatedRoutes = (
       await pool.query(
         "SELECT id FROM logistics_plan_routes WHERE sync_id = $1 AND status = 'auto' AND deleted_at IS NULL",
@@ -1066,12 +1126,14 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     assert.equal(generatedRoutes.length, routesBeforeDensityIds.size);
 
     const routesBeforeResync = generatedRoutes.map((route) => route.id);
-    await syncScenario(scenarioA.id, [
-      entryA1.id,
-      entryA2.id,
-      entryAWithoutSupplier.id,
-      entryAWithoutCustomer.id,
-    ], 200);
+    await assertRouteMutationPublishesEvent(() =>
+      syncScenario(scenarioA.id, [
+        entryA1.id,
+        entryA2.id,
+        entryAWithoutSupplier.id,
+        entryAWithoutCustomer.id,
+      ], 200),
+    );
     generatedRoutes = (
       await pool.query(
         "SELECT id FROM logistics_plan_routes WHERE sync_id = $1 AND status = 'auto' AND deleted_at IS NULL",
@@ -1116,14 +1178,16 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     });
     syncIds.push(novemberSync.id);
     assert.deepEqual(novemberSync.snapshotData.map((entry) => entry.id), [nextMonthEntry.id]);
-    await api("/api/logistics-plan/sync/cancel", {
-      method: "POST",
-      body: {
-        periodFrom: "2026-10-01",
-        periodTo: "2026-10-31",
-        scenarioId: scenarioB.id,
-      },
-    });
+    await assertRouteMutationPublishesEvent(() =>
+      api("/api/logistics-plan/sync/cancel", {
+        method: "POST",
+        body: {
+          periodFrom: "2026-10-01",
+          periodTo: "2026-10-31",
+          scenarioId: scenarioB.id,
+        },
+      }),
+    );
     await waitForAudit(routeB.id, "DELETE");
     const cancelledRoute = await pool.query(
       "SELECT deleted_at FROM logistics_plan_routes WHERE id = $1",
