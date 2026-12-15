@@ -6,9 +6,11 @@ import pg from "pg";
 const { Pool } = pg;
 const baseUrl = process.env.E2E_BASE_URL;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const sseConnections = new Set();
 let sessionCookie = "";
 
 after(async () => {
+  await Promise.all([...sseConnections].map((connection) => connection.close()));
   await pool.end();
 });
 
@@ -273,6 +275,108 @@ async function api(path, { method = "GET", body, status = 200 } = {}) {
     `${method} ${path}: expected ${status}, received ${response.status}: ${text}`,
   );
   return data;
+}
+
+async function openSse(clientId) {
+  const response = await fetch(
+    new URL(`/api/warehouses/sse/events?clientId=${encodeURIComponent(clientId)}`, baseUrl),
+    { headers: { Cookie: sessionCookie } },
+  );
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") || "", /text\/event-stream/);
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const bufferedEvents = [];
+  const waiters = [];
+  let buffer = "";
+  let closed = false;
+
+  function dispatch(event) {
+    const waiterIndex = waiters.findIndex(
+      (waiter) => waiter.name === event.name && waiter.predicate(event.data),
+    );
+    if (waiterIndex === -1) {
+      bufferedEvents.push(event);
+      return;
+    }
+    const [waiter] = waiters.splice(waiterIndex, 1);
+    clearTimeout(waiter.timer);
+    waiter.resolve(event);
+  }
+
+  function parseBlock(block) {
+    let name = "message";
+    const dataLines = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) name = line.slice(6).trim();
+      if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+    }
+    if (dataLines.length) dispatch({ name, data: JSON.parse(dataLines.join("\n")) });
+  }
+
+  async function pump() {
+    try {
+      while (!closed) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        while (true) {
+          const boundary = buffer.match(/\r?\n\r?\n/);
+          if (!boundary || boundary.index === undefined) break;
+          parseBlock(buffer.slice(0, boundary.index));
+          buffer = buffer.slice(boundary.index + boundary[0].length);
+        }
+      }
+    } catch (error) {
+      if (!closed) {
+        for (const waiter of waiters.splice(0)) {
+          clearTimeout(waiter.timer);
+          waiter.reject(error);
+        }
+      }
+    }
+  }
+
+  const connection = {
+    waitFor(name, predicate = () => true, timeoutMs = 5_000) {
+      const bufferedIndex = bufferedEvents.findIndex(
+        (event) => event.name === name && predicate(event.data),
+      );
+      if (bufferedIndex !== -1) return Promise.resolve(bufferedEvents.splice(bufferedIndex, 1)[0]);
+      return new Promise((resolve, reject) => {
+        const waiter = {
+          name,
+          predicate,
+          resolve,
+          reject,
+          timer: setTimeout(() => {
+            const index = waiters.indexOf(waiter);
+            if (index !== -1) waiters.splice(index, 1);
+            reject(new Error(`Timed out waiting for SSE event "${name}".`));
+          }, timeoutMs),
+        };
+        waiters.push(waiter);
+      });
+    },
+    hasEvent(name, predicate = () => true) {
+      return bufferedEvents.some((event) => event.name === name && predicate(event.data));
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      for (const waiter of waiters.splice(0)) {
+        clearTimeout(waiter.timer);
+        waiter.reject(new Error("SSE connection closed."));
+      }
+      await reader.cancel().catch(() => undefined);
+      sseConnections.delete(connection);
+    },
+  };
+  sseConnections.add(connection);
+  void pump();
+  await connection.waitFor("message", (data) => data.type === "connected");
+  return connection;
 }
 
 async function login() {
@@ -706,8 +810,52 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       return route;
     }
 
-    const routeA = await createRoute(scenarioA.id, entryA1, "05");
+    async function assertRouteMutationPublishesEvent(mutate) {
+      const connection = await openSse(`logistics-route-observer-${randomUUID()}`);
+      try {
+        const result = await mutate();
+        const event = await connection.waitFor(
+          "entity_changed",
+          (data) => data.entity === "logistics-plan",
+        );
+        assert.deepEqual(event.data, { entity: "logistics-plan" });
+        return result;
+      } finally {
+        await connection.close();
+      }
+    }
+
+    const routeA = await assertRouteMutationPublishesEvent(() =>
+      createRoute(scenarioA.id, entryA1, "05"),
+    );
     const routeB = await createRoute(scenarioB.id, entryB, "05");
+    const failureObserver = await openSse(`logistics-route-failure-observer-${randomUUID()}`);
+    try {
+      await api("/api/logistics-plan/routes", {
+        method: "POST",
+        status: 400,
+        body: { status: "manual" },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(
+        failureObserver.hasEvent("entity_changed", (data) => data.entity === "logistics-plan"),
+        false,
+        "invalid route creation must not publish a logistics-plan event",
+      );
+      await api(`/api/logistics-plan/routes/${randomUUID()}`, {
+        method: "PATCH",
+        status: 404,
+        body: { notes: "missing route" },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(
+        failureObserver.hasEvent("entity_changed", (data) => data.entity === "logistics-plan"),
+        false,
+        "updating a missing route must not publish a logistics-plan event",
+      );
+    } finally {
+      await failureObserver.close();
+    }
     const routeQuery = (scenarioId) => {
       const params = new URLSearchParams({
         periodFrom: "2026-10-01T00:00:00.000Z",
@@ -756,10 +904,12 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
 
     await waitForAudit(routeA.id, "CREATE");
     await waitForAudit(routeB.id, "CREATE");
-    await api(`/api/logistics-plan/routes/${routeA.id}`, {
-      method: "PATCH",
-      body: { ...routeA, notes: "manual route revised" },
-    });
+    await assertRouteMutationPublishesEvent(() =>
+      api(`/api/logistics-plan/routes/${routeA.id}`, {
+        method: "PATCH",
+        body: { ...routeA, notes: "manual route revised" },
+      }),
+    );
     await waitForAudit(routeA.id, "UPDATE");
     const manualHistory = await api(`/api/audit/logistics_plan_routes/${routeA.id}?limit=10`);
     const manualUpdate = manualHistory.data.find((entry) => entry.operation === "UPDATE");
@@ -985,7 +1135,9 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       auditB.data.some((entry) => entry.entityId === routeB.id && entry.operation === "DELETE"),
       "cancelling a logistics plan records the affected routes",
     );
-    await api(`/api/logistics-plan/routes/${routeA.id}`, { method: "DELETE" });
+    await assertRouteMutationPublishesEvent(() =>
+      api(`/api/logistics-plan/routes/${routeA.id}`, { method: "DELETE" }),
+    );
     await waitForAudit(routeA.id, "DELETE");
     const deletedManualHistory = await api(`/api/audit/logistics_plan_routes/${routeA.id}?limit=10`);
     assert.ok(
