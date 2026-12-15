@@ -565,6 +565,49 @@ export function registerLogisticsPlanRoutes(app: Express) {
 
   // ============ MONTHLY SYNC ============
 
+  app.post(
+    "/api/logistics-plan/sync/preflight",
+    requireAuth,
+    requirePermission("planning", "edit"),
+    async (req, res) => {
+      try {
+        const { scenarioId, periodFrom, periodTo } = req.body as {
+          scenarioId?: string | null;
+          periodFrom: string;
+          periodTo: string;
+        };
+        if (!periodFrom || !periodTo) {
+          return res.status(400).json({ message: "periodFrom и periodTo обязательны" });
+        }
+        const [year, month, day] = periodFrom.split("-").map(Number);
+        const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+        if (day !== 1 || monthEnd !== periodTo) {
+          return res.status(400).json({ message: "Синхронизация должна охватывать ровно один календарный месяц" });
+        }
+        try {
+          await validatePlanningScope({ scenarioId: scenarioId || undefined, periodFrom, periodTo });
+        } catch (error: any) {
+          return res.status(400).json({ message: error.message });
+        }
+
+        const conditions: any[] = [
+          isNull(planEntries.deletedAt),
+          gte(planEntries.date, periodFrom),
+          sql`${planEntries.date} < ${periodTo}::date + interval '1 day'`,
+          scenarioId ? eq(planEntries.scenarioId, scenarioId) : isNull(planEntries.scenarioId),
+        ];
+        const entries = await db.select().from(planEntries).where(and(...conditions));
+        res.json({
+          withoutCustomer: entries.filter((entry) => entry.type === "expense" && !entry.counterpartyId).length,
+          withoutSupplier: entries.filter((entry) => entry.type === "income" && !entry.counterpartyId).length,
+        });
+      } catch (error) {
+        console.error("Sync preflight error:", error);
+        res.status(500).json({ message: "Ошибка проверки плановых записей" });
+      }
+    }
+  );
+
   app.get(
     "/api/logistics-plan/sync",
     requireAuth,

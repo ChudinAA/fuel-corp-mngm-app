@@ -458,6 +458,7 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
   const carrierIds = [];
   const transportUnitIds = [];
   const deliveryCostIds = [];
+  const routeCounterpartyId = randomUUID();
 
   try {
     warehouseId = (
@@ -482,7 +483,13 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
         [`planning-logistics-destination-${randomUUID()}`],
       )
     ).rows[0].id;
-    baseIds.push(sourceBaseId, warehouseBaseId);
+    const customerBaseId = (
+      await pool.query(
+        "INSERT INTO bases (name, base_type) VALUES ($1, 'wholesale') RETURNING id",
+        [`planning-logistics-customer-${randomUUID()}`],
+      )
+    ).rows[0].id;
+    baseIds.push(sourceBaseId, warehouseBaseId, customerBaseId);
     await pool.query(
       "INSERT INTO warehouse_bases (warehouse_id, base_id) VALUES ($1, $2)",
       [warehouseId, warehouseBaseId],
@@ -515,6 +522,18 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       )
     ).rows[0].id;
     deliveryCostIds.push(deliveryCostId);
+    const expenseDeliveryCostId = (
+      await pool.query(
+        `INSERT INTO delivery_cost
+           (carrier_id, from_entity_type, from_entity_id, from_location,
+            to_entity_type, to_entity_id, to_location, cost_per_tonne, transit_days, priority, is_active)
+         VALUES ($1, 'base', $2, 'Regression warehouse',
+                 'base', $3, 'Regression customer', 1, 1, 1, true)
+         RETURNING id`,
+        [carrierId, warehouseBaseId, customerBaseId],
+      )
+    ).rows[0].id;
+    deliveryCostIds.push(expenseDeliveryCostId);
 
     const scenarioA = await api("/api/planning/scenarios", {
       method: "POST",
@@ -536,14 +555,22 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     });
     scenarioIds.push(scenarioA.id, scenarioB.id);
 
-    async function createEntry(scenarioId, volumeTonnes, date, basisId) {
+    async function createEntry(
+      scenarioId,
+      volumeTonnes,
+      date,
+      basisId,
+      type = "income",
+      counterpartyId = routeCounterpartyId,
+    ) {
       const entry = await api("/api/planning/entries", {
         method: "POST",
         status: 201,
         body: {
           warehouseId,
           date,
-          type: "income",
+          type,
+          counterpartyId,
           volumeTonnes,
           scenarioId,
           ...(basisId ? { basisId } : {}),
@@ -563,6 +590,22 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       scenarioA.id,
       0.02345,
       "2026-10-08T12:00:00.000Z",
+    );
+    const entryAWithoutSupplier = await createEntry(
+      scenarioA.id,
+      0.3,
+      "2026-10-15T12:00:00.000Z",
+      sourceBaseId,
+      "income",
+      null,
+    );
+    const entryAWithoutCustomer = await createEntry(
+      scenarioA.id,
+      0.4,
+      "2026-10-22T12:00:00.000Z",
+      customerBaseId,
+      "expense",
+      null,
     );
     const entryB = await createEntry(
       scenarioB.id,
@@ -592,6 +635,14 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       method: "POST", status: 400,
       body: { scenarioId: scenarioA.id, periodFrom: "2026-11-01", periodTo: "2026-11-30" },
     });
+    assert.deepEqual(
+      await api("/api/logistics-plan/sync/preflight", {
+        method: "POST",
+        body: { scenarioId: scenarioA.id, periodFrom: "2026-10-01", periodTo: "2026-10-31" },
+      }),
+      { withoutCustomer: 1, withoutSupplier: 1 },
+      "preflight counts missing customers and suppliers in the selected scenario",
+    );
     await api(`/api/planning/entries/${entryA1.id}`, {
       method: "PATCH", body: { notes: "isolation audit update" },
     });
@@ -620,7 +671,12 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     assert.deepEqual(mainEntries.map((entry) => entry.id), [mainEntry.id]);
     assert.deepEqual(
       entriesA.map((entry) => entry.id).sort(),
-      [entryA1.id, entryA2.id].sort(),
+      [
+        entryA1.id,
+        entryA2.id,
+        entryAWithoutSupplier.id,
+        entryAWithoutCustomer.id,
+      ].sort(),
     );
     assert.deepEqual(entriesB.map((entry) => entry.id), [entryB.id]);
     assert.equal(Number(entriesA.find((entry) => entry.id === entryA1.id).volumeTonnes), 0.12345);
@@ -711,7 +767,12 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     assert.equal(manualUpdate.oldData.notes, routeA.notes ?? null);
     assert.equal(manualUpdate.newData.notes, "manual route revised");
 
-    const syncA = await syncScenario(scenarioA.id, [entryA1.id, entryA2.id]);
+    const syncA = await syncScenario(scenarioA.id, [
+      entryA1.id,
+      entryA2.id,
+      entryAWithoutSupplier.id,
+      entryAWithoutCustomer.id,
+    ]);
     assert.equal(syncA.stats.created, 1, "auto-assignment creates a route from the selected scenario");
     let generatedRoutes = (
       await pool.query(
@@ -742,6 +803,55 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     assert.ok(
       auditA.data.every((entry) => entry.entityId !== routeB.id),
       "scenario filtering does not mix another scenario's route history",
+    );
+    const unassignedBeforeCounterparties = await api(
+      `/api/logistics-plan/routes/unassigned?periodFrom=2026-10-01&periodTo=2026-10-31&scenarioId=${scenarioA.id}`,
+    );
+    assert.deepEqual(
+      unassignedBeforeCounterparties.map((row) => row.id),
+      [entryA2.id],
+      "entries without a counterparty are not exposed as unassigned demands",
+    );
+
+    async function waitForAutoRouteForEntry(entryId) {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const result = await pool.query(
+          `SELECT id FROM logistics_plan_routes
+           WHERE sync_id = $1 AND plan_entry_id = $2 AND status = 'auto' AND deleted_at IS NULL`,
+          [syncA.id, entryId],
+        );
+        if (result.rows.length) {
+          routeIds.push(...result.rows.map((row) => row.id));
+          return result.rows[0];
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.fail(`Timed out waiting for auto route for plan entry ${entryId}`);
+    }
+
+    for (const entry of [entryAWithoutSupplier, entryAWithoutCustomer]) {
+      await api(`/api/planning/entries/${entry.id}`, {
+        method: "PATCH",
+        body: { counterpartyId: routeCounterpartyId },
+      });
+      const route = await waitForAutoRouteForEntry(entry.id);
+      await waitForAudit(route.id, "CREATE");
+    }
+    const activeAfterCounterparties = await pool.query(
+      `SELECT plan_entry_id FROM logistics_plan_routes
+       WHERE sync_id = $1 AND status = 'auto' AND deleted_at IS NULL`,
+      [syncA.id],
+    );
+    assert.ok(activeAfterCounterparties.rows.some((row) => row.plan_entry_id === entryAWithoutSupplier.id));
+    assert.ok(activeAfterCounterparties.rows.some((row) => row.plan_entry_id === entryAWithoutCustomer.id));
+    const snapshotAfterCounterparties = await api(
+      "/api/logistics-plan/sync/status?periodFrom=2026-10-01&periodTo=2026-10-31",
+    );
+    assert.ok(
+      snapshotAfterCounterparties.sync.snapshotData
+        .filter((row) => [entryAWithoutSupplier.id, entryAWithoutCustomer.id].includes(row.id))
+        .every((row) => row.counterpartyId === routeCounterpartyId),
+      "adding counterparties refreshes the active snapshot as well as generating routes",
     );
 
     const firstAutoRouteId = generatedRoutes[0].id;
@@ -779,7 +889,7 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     assert.equal(Number(activeASnapshot.sync.snapshotData.find((row) => row.id === entryA1.id).volumeTonnes), 0.22345);
     assert.ok(activeASnapshot.sync.snapshotData.every((row) => row.scenarioId === scenarioA.id));
 
-    const routeBeforeDensityId = generatedRoutes[0].id;
+    const routesBeforeDensityIds = new Set(generatedRoutes.map((route) => route.id));
     await api(`/api/logistics-plan/sync/${syncA.id}/confirm-density`, {
       method: "POST",
       body: { averageDensity: 0.9 },
@@ -795,14 +905,19 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       densityAudit.data.some(
         (entry) =>
           entry.operation === "DELETE" &&
-          entry.entityId === routeBeforeDensityId &&
+          routesBeforeDensityIds.has(entry.entityId) &&
           entry.entityMeta?.__auditNote?.includes("0.800 → 0.900"),
       ),
       "density recalculation records both the retired route and the changed setting",
     );
 
     const routesBeforeResync = generatedRoutes.map((route) => route.id);
-    await syncScenario(scenarioA.id, [entryA1.id, entryA2.id], 200);
+    await syncScenario(scenarioA.id, [
+      entryA1.id,
+      entryA2.id,
+      entryAWithoutSupplier.id,
+      entryAWithoutCustomer.id,
+    ], 200);
     generatedRoutes = (
       await pool.query(
         "SELECT id FROM logistics_plan_routes WHERE sync_id = $1 AND status = 'auto' AND deleted_at IS NULL",
@@ -876,7 +991,10 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
     const novemberStatus = await api("/api/logistics-plan/sync/status?periodFrom=2026-11-01&periodTo=2026-11-30");
     assert.equal(novemberStatus.sync.id, novemberSync.id, "cancellation must not affect the adjacent month");
     await api(`/api/planning/entries/${entryA2.id}`, { method: "DELETE" });
-    assert.deepEqual((await api(entryQuery(scenarioA.id))).map((row) => row.id), [entryA1.id]);
+    assert.deepEqual(
+      (await api(entryQuery(scenarioA.id))).map((row) => row.id).sort(),
+      [entryA1.id, entryAWithoutSupplier.id, entryAWithoutCustomer.id].sort(),
+    );
     assert.equal((await api(entryQuery(scenarioB.id))).length, 1);
     const auditDeadline = Date.now() + 5000;
     let auditRows;

@@ -247,6 +247,12 @@ export async function runAutoAssignment(opts: {
   }
 
   for (const entry of entries) {
+    // Keep these records in the sync snapshot so adding a counterparty can
+    // trigger a later auto-resync, but do not create logistics routes yet.
+    if ((entry.type === "income" || entry.type === "expense") && !entry.counterpartyId) {
+      continue;
+    }
+
     const warehouseName = warehousesMap.get(entry.warehouseId)?.name ?? "Склад";
     const warehouseBasisId = warehousePrimaryBasis.get(entry.warehouseId);
     const B = DELIVERY_ENTITY_TYPE.BASE;

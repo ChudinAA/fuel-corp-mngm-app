@@ -38,6 +38,19 @@ export type PlanningPeriod = {
   to: Date;
 };
 
+type LogisticsPlanLaunch = {
+  periodFrom: string;
+  periodTo: string;
+  scenarioId: string | null;
+};
+
+type MissingCounterpartyCounts = {
+  withoutCustomer: number;
+  withoutSupplier: number;
+};
+
+type MissingCounterpartyWarning = LogisticsPlanLaunch & MissingCounterpartyCounts;
+
 interface PlanningPageViewState {
   month: string;
   activeTab: "volumes" | "warehouses";
@@ -138,6 +151,8 @@ export default function PlanningPage() {
   const [auditOpen, setAuditOpen] = useState(false);
   const [scenarioId, setScenarioId] = useState<string | null>(null);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [missingCounterpartyWarning, setMissingCounterpartyWarning] =
+    useState<MissingCounterpartyWarning | null>(null);
   const scenarioInitializedForRef = useRef<string | null>(null);
   const restoredSyncRef = useRef<{ periodFrom: string; syncId: string | null } | null>(null);
   const manuallySelectedScenarioPeriodsRef = useRef(new Set<string>());
@@ -247,7 +262,7 @@ export default function PlanningPage() {
     : "Основной";
 
   const syncMutation = useMutation({
-    mutationFn: (launch: { periodFrom: string; periodTo: string; scenarioId: string | null }) =>
+    mutationFn: (launch: LogisticsPlanLaunch) =>
       apiRequest("POST", "/api/logistics-plan/sync", launch).then((r) => r.json()),
     onSuccess: (_result, launch) => {
       const canOpenLogistics = hasPermission("planning-logistics", "view");
@@ -264,6 +279,22 @@ export default function PlanningPage() {
       if (canOpenLogistics) navigate(`/logistics-plan?month=${launch.periodFrom.slice(0, 7)}`);
     },
     onError: (e: any) => toast({ title: e?.message || "Ошибка синхронизации", variant: "destructive" }),
+  });
+
+  const preflightMutation = useMutation({
+    mutationFn: (launch: LogisticsPlanLaunch) =>
+      apiRequest("POST", "/api/logistics-plan/sync/preflight", launch).then(
+        (r) => r.json() as Promise<MissingCounterpartyCounts>,
+      ),
+    onSuccess: (counts, launch) => {
+      if (counts.withoutCustomer > 0 || counts.withoutSupplier > 0) {
+        setMissingCounterpartyWarning({ ...launch, ...counts });
+        return;
+      }
+      syncMutation.mutate(launch);
+    },
+    onError: (e: any) =>
+      toast({ title: e?.message || "Ошибка проверки плановых записей", variant: "destructive" }),
   });
 
   const cancelMutation = useMutation({
@@ -308,13 +339,13 @@ export default function PlanningPage() {
                 size="sm"
                 onClick={() =>
                   !isAlreadySynced &&
-                  syncMutation.mutate({
+                  preflightMutation.mutate({
                     periodFrom,
                     periodTo,
                     scenarioId: scenarioId || null,
                   })
                 }
-                disabled={syncMutation.isPending || isAlreadySynced}
+                disabled={syncMutation.isPending || preflightMutation.isPending || isAlreadySynced}
                 data-testid="button-sync-logistics"
               >
                 {isAlreadySynced ? (
@@ -324,6 +355,8 @@ export default function PlanningPage() {
                 )}
                 {syncMutation.isPending
                   ? "Синхронизация..."
+                  : preflightMutation.isPending
+                  ? "Проверка записей..."
                   : isAlreadySynced
                   ? "Запущен в логистику"
                   : "Запустить в план логистики"}
@@ -425,6 +458,44 @@ export default function PlanningPage() {
         entityType="planning"
         entityName="Планирование"
       />
+      <AlertDialog
+        open={!!missingCounterpartyWarning}
+        onOpenChange={(open) => !open && setMissingCounterpartyWarning(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Запустить план без записей с контрагентами?</AlertDialogTitle>
+            <AlertDialogDescription>
+              <span className="block">
+                Отгрузок без указания Клиента: {missingCounterpartyWarning?.withoutCustomer ?? 0}.
+              </span>
+              <span className="block">
+                Поставок без указания Поставщика: {missingCounterpartyWarning?.withoutSupplier ?? 0}.
+              </span>
+              Эти записи не попадут в План Логистики и появятся там после добавления Клиента или Поставщика.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Отмена</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                if (!missingCounterpartyWarning) return;
+                const { periodFrom, periodTo, scenarioId: launchScenarioId } =
+                  missingCounterpartyWarning;
+                setMissingCounterpartyWarning(null);
+                syncMutation.mutate({
+                  periodFrom,
+                  periodTo,
+                  scenarioId: launchScenarioId,
+                });
+              }}
+            >
+              Запустить без них
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

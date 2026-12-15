@@ -285,7 +285,7 @@ export class LogisticsPlanStorage implements ILogisticsPlanStorage {
     const assignedSet = new Set(
       assignedEntryIds.map((r) => r.planEntryId).filter(Boolean),
     );
-    return entries.filter((e) => !assignedSet.has(e.id));
+    return entries.filter((e) => !!e.counterpartyId && !assignedSet.has(e.id));
   }
 
   // ========== PLAN COMMENTS ==========
