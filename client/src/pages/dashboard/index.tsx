@@ -54,7 +54,6 @@ interface DashboardViewState {
   dashboardFrom: string;
   dashboardTo: string;
   comparePreviousMonth: boolean;
-  activeTab: "main" | "templates";
 }
 
 type OwnedCustomWidget = WidgetDefinition & {
@@ -71,7 +70,6 @@ function createDefaultDashboardViewState(): DashboardViewState {
     dashboardFrom: `${dashboardMonth}-01`,
     dashboardTo: `${dashboardMonth}-${String(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()).padStart(2, "0")}`,
     comparePreviousMonth: false,
-    activeTab: "main",
   };
 }
 
@@ -85,8 +83,7 @@ function isDashboardViewState(value: unknown): value is DashboardViewState {
     && /^\d{4}-\d{2}-\d{2}$/.test(state.dashboardFrom)
     && typeof state.dashboardTo === "string"
     && /^\d{4}-\d{2}-\d{2}$/.test(state.dashboardTo)
-    && typeof state.comparePreviousMonth === "boolean"
-    && (state.activeTab === "main" || state.activeTab === "templates");
+    && typeof state.comparePreviousMonth === "boolean";
 }
 
 export default function CustomizableDashboard() {
@@ -97,13 +94,13 @@ export default function CustomizableDashboard() {
     createDefaultDashboardViewState(),
     isDashboardViewState,
   );
+  const [activeTab, setActiveTabState] = useState<"main" | "templates">("main");
   const {
     dashboardMonth,
     useCustomPeriod,
     dashboardFrom,
     dashboardTo,
     comparePreviousMonth,
-    activeTab,
   } = viewState;
   const setDashboardMonth = (month: string) => {
     const [year, monthNumber] = month.split("-").map(Number);
@@ -128,7 +125,7 @@ export default function CustomizableDashboard() {
   };
   const setActiveTab = (activeTab: string) => {
     if (activeTab !== "main" && activeTab !== "templates") return;
-    setViewState((current) => ({ ...current, activeTab }));
+    setActiveTabState(activeTab);
   };
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [showWidgetSelector, setShowWidgetSelector] = useState(false);
@@ -302,7 +299,10 @@ export default function CustomizableDashboard() {
         showError("Сначала сохраните или отмените изменения расположения блоков.");
         return;
       }
-      setEditingCustomWidget(definition);
+      setEditingCustomWidget({
+        ...definition,
+        defaultConfig: widget.config ?? definition.defaultConfig ?? {},
+      });
       setShowInlineWidgetEditor(true);
       return;
     }

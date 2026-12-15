@@ -1034,10 +1034,37 @@ async function clickExactButton(cdp, label) {
     const button = [...document.querySelectorAll("button")]
       .find((element) => element.textContent?.trim() === ${JSON.stringify(label)});
     if (!button || button.disabled) return false;
+    button.focus();
     button.click();
     return true;
   })()`);
   assert.equal(clicked, true, `dashboard should have an enabled "${label}" button`);
+}
+
+async function clickExactButtonWithMouse(cdp, label) {
+  const point = await cdp.evaluate(`(() => {
+    const button = [...document.querySelectorAll("button")]
+      .find((element) => element.textContent?.trim() === ${JSON.stringify(label)});
+    if (!button || button.disabled) return null;
+    const rect = button.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })()`);
+  assert.ok(point, `dashboard should have an enabled "${label}" button`);
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: point.x,
+    y: point.y,
+    button: "left",
+    clickCount: 1,
+  });
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: point.x,
+    y: point.y,
+    button: "left",
+    clickCount: 1,
+  });
 }
 
 async function verifyDashboardEditorCancel(cdp) {
@@ -2336,7 +2363,7 @@ test("authenticated browser can load the core business pages", async () => {
 
       if (route === "/dashboard") {
         await verifyDashboardEditorCancel(cdp);
-        await clickExactButton(cdp, "Шаблоны");
+        await clickExactButtonWithMouse(cdp, "Шаблоны");
         await waitForExpression(
           cdp,
           `(() => {
