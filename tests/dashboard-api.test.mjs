@@ -40,7 +40,15 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.ok(sessionCookie);
   const customMetricRole = await pool.query(
     "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
-    [`dashboard-custom-metrics-${randomUUID()}`, ["opt.view", "refueling.view", "warehouses.view", "transportation.view"]],
+    [`dashboard-custom-metrics-${randomUUID()}`, [
+      "opt.view",
+      "refueling.view",
+      "warehouses.view",
+      "transportation.view",
+      "planning.view",
+      "exchange-advances.view",
+      "abroad.view",
+    ]],
   );
   const sharedDashboardRole = await pool.query(
     "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
@@ -288,6 +296,44 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.ok(customCatalog.body.some((item) => item.key === "warehouse.stock_tonnes" && item.unit === "т" && item.periodType === "snapshot"));
   assert.ok(customCatalog.body.some((item) => item.key === "logistics.delivery_count" && item.unit === "шт."));
   assert.ok(customCatalog.body.some((item) => item.key === "logistics.delivery_volume_tonnes" && item.unit === "т"));
+  for (const metricKey of [
+    "planning.expense_plan_tonnes",
+    "planning.expense_actual_tonnes",
+    "exchange.advance_balance",
+    "logistics.fleet_status",
+    "logistics.plan_route_count",
+    "logistics.unplanned_route_count",
+    "opt.margin_percent",
+    "refueling.margin_percent",
+    "abroad.margin_percent",
+    "logistics.margin_percent",
+  ]) {
+    assert.ok(customCatalog.body.some((item) => item.key === metricKey), `custom metric catalog should include ${metricKey}`);
+  }
+
+  for (const metricKey of [
+    "planning.expense_plan_tonnes",
+    "planning.expense_actual_tonnes",
+    "exchange.advance_balance",
+    "logistics.fleet_status",
+    "logistics.plan_route_count",
+    "logistics.unplanned_route_count",
+    "opt.margin_percent",
+    "refueling.margin_percent",
+    "abroad.margin_percent",
+    "logistics.margin_percent",
+  ]) {
+    const preview = await api("/api/dashboard/widgets/custom/preview", {
+      method: "POST",
+      body: JSON.stringify({
+        metricKey,
+        visualization: "bar",
+        config: { range: "custom", from: "2026-01-01", to: "2026-01-31" },
+      }),
+    });
+    assert.equal(preview.response.status, 200, `${metricKey} should have a working safe preview`);
+    assert.ok(Array.isArray(preview.body.series));
+  }
 
   const availableDashboardWarehouses = await api("/api/dashboard/widgets/custom/warehouses");
   assert.equal(availableDashboardWarehouses.response.status, 200);

@@ -28,6 +28,9 @@ export const WIDGET_REGISTRY: Record<string, React.ComponentType<WidgetProps>> =
 
 // Get widget component by key
 export function getWidgetComponent(widgetKey: string): React.ComponentType<WidgetProps> | null {
-  if (/^custom-[0-9a-f-]{36}$/i.test(widgetKey)) return CustomDashboardWidget;
+  if (/^custom-(?:opt|refueling|warehouse|logistics|planning|exchange|abroad)-[0-9a-f-]{36}$/i.test(widgetKey)
+    || /^custom-[0-9a-f-]{36}$/i.test(widgetKey)) {
+    return CustomDashboardWidget;
+  }
   return WIDGET_REGISTRY[widgetKey] || null;
 }

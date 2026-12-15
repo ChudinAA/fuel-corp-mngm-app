@@ -19,6 +19,7 @@ interface SortableDashboardWidgetProps {
   onMove: (widgetId: string, direction: -1 | 1) => void;
   onResize: (widgetId: string, size: DashboardWidgetSize) => void;
   onConfigChange: (widgetId: string, config: Record<string, unknown>) => void;
+  dashboardPeriod?: { from: string; to: string; compareFrom?: string; compareTo?: string };
 }
 
 const sizeClasses: Record<DashboardWidgetSize, string> = {
@@ -36,6 +37,7 @@ export function SortableDashboardWidget({
   onMove,
   onResize,
   onConfigChange,
+  dashboardPeriod,
 }: SortableDashboardWidgetProps) {
   const {
     attributes,
@@ -123,6 +125,7 @@ export function SortableDashboardWidget({
             <WidgetComponent
               widgetKey={widget.widgetKey}
               config={widget.config}
+              dashboardPeriod={dashboardPeriod}
               isEditMode={isEditing}
               onRemove={() => onRemove(widget.id)}
               onConfigChange={(config) => onConfigChange(widget.id, config)}

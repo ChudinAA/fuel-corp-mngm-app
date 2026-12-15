@@ -58,7 +58,7 @@ export const dashboardCustomWidgets = pgTable("dashboard_custom_widgets", {
   name: text("name").notNull(),
   description: text("description"),
   metricKey: text("metric_key").notNull(),
-  widgetKeyModule: text("widget_key_module").$type<"opt" | "refueling" | "warehouse" | "logistics">().notNull(),
+  widgetKeyModule: text("widget_key_module").$type<"opt" | "refueling" | "warehouse" | "logistics" | "planning" | "exchange" | "abroad">().notNull(),
   visualization: text("visualization").notNull(),
   defaultConfig: jsonb("default_config").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),

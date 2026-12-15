@@ -22,12 +22,27 @@ const DASHBOARD_WIDGETS_BY_ENTITY: Record<string, string[]> = {
   bases: ["opt_summary", "refueling_summary"],
 };
 
+const CUSTOM_WIDGET_MODULE_BY_ENTITY: Record<string, string> = {
+  opt: "opt",
+  refueling: "refueling",
+  "warehouses-crud": "warehouse",
+  "warehouses-equipment-crud": "warehouse",
+  "equipment-movement": "warehouse",
+  transportation: "logistics",
+  "logistics-directories": "logistics",
+  "logistics-plan": "logistics",
+  "plan-entries": "planning",
+  planning: "planning",
+  "exchange-advances": "exchange",
+  "exchange-deals": "exchange",
+  "refueling-abroad": "abroad",
+};
+
 export function dashboardWidgetQueryKeysForEntity(entity: string): string[][] {
   const keys = (DASHBOARD_WIDGETS_BY_ENTITY[entity] ?? [])
     .map((widgetKey) => [`/api/dashboard/widget/${widgetKey}`]);
-  if (entity === "opt" || entity === "refueling") {
-    keys.push(["/api/dashboard/custom-widget-data", entity]);
-  }
+  const customModule = CUSTOM_WIDGET_MODULE_BY_ENTITY[entity];
+  if (customModule) keys.push(["/api/dashboard/custom-widget-data", customModule]);
   return keys;
 }
 

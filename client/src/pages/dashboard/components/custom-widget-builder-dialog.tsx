@@ -21,6 +21,7 @@ interface CustomMetricOption {
   module: string;
   unit: string;
   periodType: "snapshot" | "period";
+  breakdowns: Array<"time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty">;
 }
 
 interface CustomWidgetWarehouseOption {
@@ -49,7 +50,7 @@ interface CustomWidgetBuilderDialogProps {
 }
 
 type Range = "week" | "month" | "quarter" | "custom";
-type Visualization = "kpi" | "line" | "bar" | "table";
+type Visualization = "kpi" | "line" | "bar" | "pie" | "table";
 
 function defaultCustomRange() {
   const to = new Date();
@@ -82,6 +83,7 @@ export function CustomWidgetBuilderDialog({
   const [visualization, setVisualization] = useState<Visualization>("kpi");
   const [range, setRange] = useState<Range>("month");
   const [groupBy, setGroupBy] = useState<"day" | "week" | "month">("day");
+  const [breakdownBy, setBreakdownBy] = useState<"" | "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty">("");
   const [customDates, setCustomDates] = useState(defaultCustomRange);
   const [warehouseIds, setWarehouseIds] = useState<string[]>([]);
   const [preview, setPreview] = useState<CustomWidgetPreview | null>(null);
@@ -101,7 +103,7 @@ export function CustomWidgetBuilderDialog({
       "/api/dashboard/widgets/custom/warehouses",
       { credentials: "include" },
     )),
-    enabled: open && metricKey.startsWith("warehouse."),
+    enabled: open && (metricKey.startsWith("warehouse.") || metricKey.startsWith("planning.")),
   });
 
   useEffect(() => {
@@ -114,6 +116,7 @@ export function CustomWidgetBuilderDialog({
       setVisualization(widget.visualization ?? "kpi");
       setRange((config.range as Range) ?? "month");
       setGroupBy((config.groupBy as "day" | "week" | "month") ?? "day");
+      setBreakdownBy((config.breakdownBy as "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty") ?? "");
       setCustomDates({
         from: typeof config.from === "string" ? config.from : defaultCustomRange().from,
         to: typeof config.to === "string" ? config.to : defaultCustomRange().to,
@@ -124,6 +127,7 @@ export function CustomWidgetBuilderDialog({
       setPreview(null);
     } else {
       setWarehouseIds([]);
+      setBreakdownBy("");
     }
   }, [open, widget]);
 
@@ -133,13 +137,19 @@ export function CustomWidgetBuilderDialog({
     }
   }, [catalogQuery.data, metricKey, open, widget]);
 
-  const buildConfig = () => selectedMetric?.periodType === "snapshot"
-    ? selectedMetric.module === "warehouse" && warehouseIds.length ? { warehouseIds } : {}
-    : {
+  const buildConfig = () => ({
+    ...(breakdownBy || selectedMetric?.breakdowns[0]
+      ? { breakdownBy: breakdownBy || selectedMetric?.breakdowns[0] }
+      : {}),
+    ...(warehouseIds.length ? { warehouseIds } : {}),
+    ...(selectedMetric?.periodType === "snapshot"
+      ? {}
+      : {
       range,
       groupBy,
       ...(range === "custom" ? customDates : {}),
-    };
+      }),
+  });
 
   const previewMutation = useMutation({
     mutationFn: async () => readResponse<CustomWidgetPreview>(await fetch("/api/dashboard/widgets/custom/preview", {
@@ -224,7 +234,11 @@ export function CustomWidgetBuilderDialog({
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
                 <Label>Показатель</Label>
-                <Select value={metricKey} onValueChange={(value) => { setMetricKey(value); setPreview(null); }}>
+                <Select value={metricKey} onValueChange={(value) => {
+                  setMetricKey(value);
+                  setBreakdownBy("");
+                  setPreview(null);
+                }}>
                   <SelectTrigger aria-label="Показатель виджета">
                     <SelectValue placeholder="Выберите показатель" />
                   </SelectTrigger>
@@ -249,6 +263,7 @@ export function CustomWidgetBuilderDialog({
                     <SelectItem value="kpi">Числовой показатель</SelectItem>
                     <SelectItem value="line">Линейный график</SelectItem>
                     <SelectItem value="bar">Столбчатый график</SelectItem>
+                    <SelectItem value="pie">Круговая диаграмма</SelectItem>
                     <SelectItem value="table">Таблица по периодам</SelectItem>
                   </SelectContent>
                 </Select>
@@ -332,6 +347,57 @@ export function CustomWidgetBuilderDialog({
                 </div>
               </div>
             )}
+            {selectedMetric?.breakdowns?.length ? (
+              <div className="grid gap-2">
+                <Label>Показывать данные по</Label>
+                <Select
+                  value={breakdownBy || selectedMetric.breakdowns[0]}
+                  onValueChange={(value: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty") => {
+                    setBreakdownBy(value);
+                    setPreview(null);
+                  }}
+                >
+                  <SelectTrigger aria-label="Группировка данных"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {selectedMetric.breakdowns.map((item) => (
+                      <SelectItem key={item} value={item}>
+                        {item === "time" ? "Периоду"
+                          : item === "basis" ? "Базе / аэропорту"
+                            : item === "warehouse" ? "Складу"
+                              : item === "seller" ? "Продавцу"
+                                : item === "status" ? "Состоянию" : item === "carrier" ? "Перевозчику" : "Контрагенту"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+            {selectedMetric?.module === "planning" && (
+              <div className="grid gap-2">
+                <Label>Склады</Label>
+                <p className="text-xs text-muted-foreground">Можно выбрать до 8 складов. Если ничего не выбрано, учитываются все доступные склады.</p>
+                <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+                  {(warehousesQuery.data ?? []).map((warehouse) => (
+                    <label key={warehouse.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={warehouseIds.includes(warehouse.id)}
+                        disabled={!warehouseIds.includes(warehouse.id) && warehouseIds.length >= 8}
+                        onCheckedChange={(checked) => {
+                          setWarehouseIds((current) => checked
+                            ? [...current, warehouse.id]
+                            : current.filter((id) => id !== warehouse.id));
+                          setPreview(null);
+                        }}
+                      />
+                      <span>{warehouse.name}</span>
+                    </label>
+                  ))}
+                  {!warehousesQuery.isLoading && !warehousesQuery.data?.length && (
+                    <p className="text-sm text-muted-foreground">Нет доступных складов.</p>
+                  )}
+                </div>
+              </div>
+            )}
             {selectedMetric?.periodType !== "snapshot" && range === "custom" && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-2 text-sm">
@@ -358,6 +424,10 @@ export function CustomWidgetBuilderDialog({
                 ) : visualization === "bar" && preview.series.length > 0 ? (
                   <Suspense fallback={<div className="mt-3 h-32 animate-pulse rounded bg-muted" />}>
                     <CustomWidgetPreviewChart visualization="bar" series={preview.series} unit={preview.unit} />
+                  </Suspense>
+                ) : visualization === "pie" && preview.series.length > 0 ? (
+                  <Suspense fallback={<div className="mt-3 h-32 animate-pulse rounded bg-muted" />}>
+                    <CustomWidgetPreviewChart visualization="pie" series={preview.series} unit={preview.unit} />
                   </Suspense>
                 ) : visualization === "table" ? (
                   <div className="mt-3 max-h-36 overflow-y-auto text-xs text-muted-foreground">

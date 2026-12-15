@@ -1,7 +1,7 @@
 import { z } from "zod";
 const customWidgetRangeSchema = z.enum(["week", "month", "quarter", "custom"]);
 
-export const CUSTOM_WIDGET_VISUALIZATIONS = ["kpi", "line", "bar", "table"] as const;
+export const CUSTOM_WIDGET_VISUALIZATIONS = ["kpi", "line", "bar", "pie", "table"] as const;
 export type CustomWidgetVisualization = typeof CUSTOM_WIDGET_VISUALIZATIONS[number];
 
 export const CUSTOM_WIDGET_METRICS = [
@@ -12,6 +12,7 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "шт.",
     periodType: "period",
     requiredPermissions: ["opt.view"],
+    breakdowns: ["time", "basis"],
   },
   {
     key: "opt.revenue",
@@ -20,6 +21,7 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "₽",
     periodType: "period",
     requiredPermissions: ["opt.view"],
+    breakdowns: ["time", "basis"],
   },
   {
     key: "opt.profit",
@@ -28,6 +30,16 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "₽",
     periodType: "period",
     requiredPermissions: ["opt.view"],
+    breakdowns: ["time", "basis"],
+  },
+  {
+    key: "opt.margin_percent",
+    label: "ОПТ: доходность / маржа",
+    module: "opt",
+    unit: "%",
+    periodType: "period",
+    requiredPermissions: ["opt.view"],
+    breakdowns: ["time", "basis", "counterparty"],
   },
   {
     key: "opt.volume_tonnes",
@@ -36,6 +48,7 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "т",
     periodType: "period",
     requiredPermissions: ["opt.view"],
+    breakdowns: ["time", "basis"],
   },
   {
     key: "refueling.operation_count",
@@ -44,6 +57,7 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "шт.",
     periodType: "period",
     requiredPermissions: ["refueling.view"],
+    breakdowns: ["time", "basis"],
   },
   {
     key: "refueling.revenue",
@@ -52,6 +66,7 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "₽",
     periodType: "period",
     requiredPermissions: ["refueling.view"],
+    breakdowns: ["time", "basis"],
   },
   {
     key: "refueling.profit",
@@ -60,6 +75,16 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "₽",
     periodType: "period",
     requiredPermissions: ["refueling.view"],
+    breakdowns: ["time", "basis"],
+  },
+  {
+    key: "refueling.margin_percent",
+    label: "Заправки: доходность / маржа",
+    module: "refueling",
+    unit: "%",
+    periodType: "period",
+    requiredPermissions: ["refueling.view"],
+    breakdowns: ["time", "basis", "counterparty"],
   },
   {
     key: "refueling.volume_tonnes",
@@ -68,6 +93,7 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "т",
     periodType: "period",
     requiredPermissions: ["refueling.view"],
+    breakdowns: ["time", "basis"],
   },
   {
     key: "warehouse.stock_tonnes",
@@ -76,6 +102,7 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "т",
     periodType: "snapshot",
     requiredPermissions: ["warehouses.view"],
+    breakdowns: ["warehouse"],
   },
   {
     key: "warehouse.stock_kerosene_tonnes",
@@ -84,6 +111,7 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "т",
     periodType: "snapshot",
     requiredPermissions: ["warehouses.view"],
+    breakdowns: ["warehouse"],
   },
   {
     key: "warehouse.stock_pvkj_tonnes",
@@ -92,6 +120,61 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "т",
     periodType: "snapshot",
     requiredPermissions: ["warehouses.view"],
+    breakdowns: ["warehouse"],
+  },
+  {
+    key: "planning.expense_plan_tonnes",
+    label: "Планирование: плановый расход по складам",
+    module: "planning",
+    unit: "т",
+    periodType: "period",
+    requiredPermissions: ["planning.view", "warehouses.view"],
+    breakdowns: ["time", "warehouse"],
+  },
+  {
+    key: "planning.expense_actual_tonnes",
+    label: "Планирование: фактический расход по складам",
+    module: "planning",
+    unit: "т",
+    periodType: "period",
+    requiredPermissions: ["planning.view", "warehouses.view"],
+    breakdowns: ["time", "warehouse"],
+  },
+  {
+    key: "planning.income_plan_tonnes",
+    label: "Планирование: плановое поступление по складам",
+    module: "planning",
+    unit: "т",
+    periodType: "period",
+    requiredPermissions: ["planning.view", "warehouses.view"],
+    breakdowns: ["time", "warehouse"],
+  },
+  {
+    key: "planning.income_actual_tonnes",
+    label: "Планирование: фактическое поступление по складам",
+    module: "planning",
+    unit: "т",
+    periodType: "period",
+    requiredPermissions: ["planning.view", "warehouses.view"],
+    breakdowns: ["time", "warehouse"],
+  },
+  {
+    key: "exchange.advance_balance",
+    label: "Биржа: остаток авансов",
+    module: "exchange",
+    unit: "₽",
+    periodType: "snapshot",
+    requiredPermissions: ["exchange-advances.view"],
+    breakdowns: ["seller"],
+  },
+  {
+    key: "abroad.margin_percent",
+    label: "Зарубеж: доходность / маржа",
+    module: "abroad",
+    unit: "%",
+    periodType: "period",
+    requiredPermissions: ["abroad.view"],
+    breakdowns: ["time", "basis"],
   },
   {
     key: "logistics.delivery_count",
@@ -100,6 +183,7 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "шт.",
     periodType: "period",
     requiredPermissions: ["transportation.view"],
+    breakdowns: ["time"],
   },
   {
     key: "logistics.delivery_volume_tonnes",
@@ -108,6 +192,52 @@ export const CUSTOM_WIDGET_METRICS = [
     unit: "т",
     periodType: "period",
     requiredPermissions: ["transportation.view"],
+    breakdowns: ["time"],
+  },
+  {
+    key: "logistics.margin_percent",
+    label: "Перевозки: доходность / маржа",
+    module: "logistics",
+    unit: "%",
+    periodType: "period",
+    requiredPermissions: ["transportation.view"],
+    breakdowns: ["time"],
+  },
+  {
+    key: "logistics.plan_route_count",
+    label: "Логистика: маршруты в периоде",
+    module: "logistics",
+    unit: "маршрутов",
+    periodType: "period",
+    requiredPermissions: ["transportation.view"],
+    breakdowns: ["time"],
+  },
+  {
+    key: "logistics.unplanned_route_count",
+    label: "Логистика: нерасписанные маршруты",
+    module: "logistics",
+    unit: "маршрутов",
+    periodType: "period",
+    requiredPermissions: ["transportation.view"],
+    breakdowns: ["time"],
+  },
+  {
+    key: "logistics.plan_route_volume_tonnes",
+    label: "Логистика: объём маршрутов",
+    module: "logistics",
+    unit: "т",
+    periodType: "period",
+    requiredPermissions: ["transportation.view"],
+    breakdowns: ["time"],
+  },
+  {
+    key: "logistics.fleet_status",
+    label: "Логистика: состояние автопарка",
+    module: "logistics",
+    unit: "машин",
+    periodType: "snapshot",
+    requiredPermissions: ["transportation.view"],
+    breakdowns: ["status", "carrier"],
   },
 ] as const;
 
@@ -117,8 +247,11 @@ export const customWidgetConfigSchema = z.object({
   range: customWidgetRangeSchema.optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  compareFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  compareTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   basisId: z.string().uuid().optional(),
   groupBy: z.enum(["day", "week", "month"]).optional(),
+  breakdownBy: z.enum(["time", "basis", "warehouse", "seller", "status", "carrier", "counterparty"]).optional(),
   warehouseIds: z.array(z.string().uuid()).max(500).refine(
     (ids) => new Set(ids).size === ids.length,
     "Склады не должны повторяться",
@@ -126,6 +259,21 @@ export const customWidgetConfigSchema = z.object({
 }).strict().superRefine((value, context) => {
   if (Boolean(value.from) !== Boolean(value.to)) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "Укажите обе даты периода" });
+  }
+  if (Boolean(value.compareFrom) !== Boolean(value.compareTo)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Укажите обе даты периода сравнения" });
+  }
+  if (value.compareFrom && value.compareTo && value.compareFrom > value.compareTo) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Начало периода сравнения не может быть позже окончания" });
+  }
+  if (value.compareFrom && value.compareTo) {
+    const compareStart = Date.parse(`${value.compareFrom}T00:00:00.000Z`);
+    const compareEnd = Date.parse(`${value.compareTo}T00:00:00.000Z`);
+    if (!Number.isFinite(compareStart) || new Date(compareStart).toISOString().slice(0, 10) !== value.compareFrom
+      || !Number.isFinite(compareEnd) || new Date(compareEnd).toISOString().slice(0, 10) !== value.compareTo
+      || (compareEnd - compareStart) / 86_400_000 > 365) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Укажите корректный период сравнения не длиннее 366 дней" });
+    }
   }
   if (value.from && value.to) {
     if (value.from > value.to) {
@@ -165,11 +313,21 @@ export function getCustomWidgetMetric(metricKey: string): CustomWidgetMetric | u
   return CUSTOM_WIDGET_METRICS.find((metric) => metric.key === metricKey);
 }
 
-export function getCustomWidgetKey(id: string, module: "opt" | "refueling" | "warehouse" | "logistics") {
+export function getCustomWidgetKey(
+  id: string,
+  module: "opt" | "refueling" | "warehouse" | "logistics" | "planning" | "exchange" | "abroad",
+) {
   return `custom-${module}-${id}`;
 }
 
 export function getCustomWidgetId(widgetKey: string) {
-  const match = /^custom-(?:opt|refueling|warehouse|logistics)-([0-9a-f-]{36})$/i.exec(widgetKey);
+  const match = /^custom-(?:opt|refueling|warehouse|logistics|planning|exchange|abroad)-([0-9a-f-]{36})$/i.exec(widgetKey);
   return match?.[1];
+}
+
+export function customWidgetSupportsBreakdown(
+  metric: CustomWidgetMetric,
+  breakdownBy: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty" | undefined,
+) {
+  return !breakdownBy || (metric.breakdowns as readonly string[]).includes(breakdownBy);
 }

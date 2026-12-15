@@ -1,15 +1,37 @@
-import { and, eq, gte, inArray, isNull, lt, or, sql, type SQLWrapper } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lt, lte, or, sql, type SQLWrapper } from "drizzle-orm";
 import { db } from "server/db";
-import { aircraftRefueling, opt, transportation, userWarehouseAccess, warehouses } from "@shared/schema";
+import {
+  aircraftRefueling,
+  bases,
+  customers,
+  exchangeAdvanceCards,
+  opt,
+  suppliers,
+  transportation,
+  userWarehouseAccess,
+  warehouseTransactions,
+  warehouses,
+  refuelingAbroad,
+} from "@shared/schema";
 import { optMassTonnesSql } from "../opt/opt-mass-sql";
 import { getCustomWidgetMetric } from "./custom-widget-contract";
+import { planEntries } from "../planning/entities/planning";
+import {
+  logisticsPlanRoutes,
+  logisticsTransportUnits,
+  logisticsVehicleAvailability,
+} from "../logistics-plan/entities/logistics-plan";
+import { logisticsCarriers, logisticsVehicles } from "../logistics/entities/logistics";
 
 type CustomWidgetConfig = {
   range?: "week" | "month" | "quarter" | "custom";
   from?: string;
   to?: string;
+  compareFrom?: string;
+  compareTo?: string;
   basisId?: string;
   groupBy?: "day" | "week" | "month";
+  breakdownBy?: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty";
   warehouseIds?: string[];
 };
 
@@ -56,52 +78,108 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
 
   if (metric.module === "opt") {
     const bucket = getBucketExpression(opt.dealDate, groupBy);
+    const label = config.breakdownBy === "basis"
+      ? sql<string>`COALESCE(${bases.name}, 'Без базы')`
+      : config.breakdownBy === "counterparty"
+        ? sql<string>`COALESCE(${customers.name}, ${suppliers.name}, 'Не указан')`
+        : sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`;
+    const group = config.breakdownBy === "basis"
+      ? bases.name
+      : config.breakdownBy === "counterparty"
+        ? sql`COALESCE(${customers.name}, ${suppliers.name}, 'Не указан')`
+        : bucket;
     const valueExpression = metric.key === "opt.operation_count"
       ? sql`COUNT(*)`
       : metric.key === "opt.revenue"
         ? sql`COALESCE(SUM(CAST(${opt.saleAmount} AS NUMERIC)), 0)`
         : metric.key === "opt.profit"
           ? sql`COALESCE(SUM(CAST(${opt.profit} AS NUMERIC)), 0)`
-          : sql`COALESCE(SUM(${optMassTonnesSql()}), 0)`;
+          : metric.key === "opt.margin_percent"
+            ? sql`COALESCE(SUM(CAST(${opt.profit} AS NUMERIC)) / NULLIF(SUM(CAST(${opt.saleAmount} AS NUMERIC)), 0) * 100, 0)`
+            : sql`COALESCE(SUM(${optMassTonnesSql()}), 0)`;
     const rows = await db.select({
-      label: sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`,
+      label,
       value: sql<string>`${valueExpression}::text`,
+      numerator: sql<string>`COALESCE(SUM(CAST(${opt.profit} AS NUMERIC)), 0)::text`,
+      denominator: sql<string>`COALESCE(SUM(CAST(${opt.saleAmount} AS NUMERIC)), 0)::text`,
     })
       .from(opt)
+      .leftJoin(bases, eq(opt.basisId, bases.id))
+      .leftJoin(customers, eq(opt.buyerId, customers.id))
+      .leftJoin(suppliers, eq(opt.supplierId, suppliers.id))
       .where(and(
         gte(opt.dealDate, startDate),
         lt(opt.dealDate, endExclusive),
         isNull(opt.deletedAt),
         ...(config.basisId ? [eq(opt.basisId, config.basisId)] : []),
       ))
-      .groupBy(bucket)
-      .orderBy(bucket);
-    return { metric, startDate, endDate, series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })) };
+      .groupBy(group)
+      .orderBy(group);
+    return {
+      metric,
+      startDate,
+      endDate,
+      series: rows.map((row) => ({
+        label: row.label,
+        value: Number(row.value ?? 0),
+        ...(metric.key === "opt.margin_percent"
+          ? { numerator: Number(row.numerator ?? 0), denominator: Number(row.denominator ?? 0) }
+          : {}),
+      })),
+    };
   }
 
   if (metric.module === "refueling") {
     const bucket = getBucketExpression(aircraftRefueling.refuelingDate, groupBy);
+    const label = config.breakdownBy === "basis"
+      ? sql<string>`COALESCE(${bases.name}, 'Без базы')`
+      : config.breakdownBy === "counterparty"
+        ? sql<string>`COALESCE(${customers.name}, ${suppliers.name}, 'Не указан')`
+        : sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`;
+    const group = config.breakdownBy === "basis"
+      ? bases.name
+      : config.breakdownBy === "counterparty"
+        ? sql`COALESCE(${customers.name}, ${suppliers.name}, 'Не указан')`
+        : bucket;
     const valueExpression = metric.key === "refueling.operation_count"
       ? sql`COUNT(*)`
       : metric.key === "refueling.revenue"
         ? sql`COALESCE(SUM(CAST(${aircraftRefueling.saleAmount} AS NUMERIC)), 0)`
         : metric.key === "refueling.profit"
           ? sql`COALESCE(SUM(CAST(${aircraftRefueling.profit} AS NUMERIC)), 0)`
-          : sql`COALESCE(SUM(CAST(${aircraftRefueling.quantityTonnes} AS NUMERIC)), 0)`;
+          : metric.key === "refueling.margin_percent"
+            ? sql`COALESCE(SUM(CAST(${aircraftRefueling.profit} AS NUMERIC)) / NULLIF(SUM(CAST(${aircraftRefueling.saleAmount} AS NUMERIC)), 0) * 100, 0)`
+            : sql`COALESCE(SUM(CAST(${aircraftRefueling.quantityTonnes} AS NUMERIC)), 0)`;
     const rows = await db.select({
-      label: sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`,
+      label,
       value: sql<string>`${valueExpression}::text`,
+      numerator: sql<string>`COALESCE(SUM(CAST(${aircraftRefueling.profit} AS NUMERIC)), 0)::text`,
+      denominator: sql<string>`COALESCE(SUM(CAST(${aircraftRefueling.saleAmount} AS NUMERIC)), 0)::text`,
     })
       .from(aircraftRefueling)
+      .leftJoin(bases, eq(aircraftRefueling.basisId, bases.id))
+      .leftJoin(customers, eq(aircraftRefueling.buyerId, customers.id))
+      .leftJoin(suppliers, eq(aircraftRefueling.supplierId, suppliers.id))
       .where(and(
         gte(aircraftRefueling.refuelingDate, startDate),
         lt(aircraftRefueling.refuelingDate, endExclusive),
         isNull(aircraftRefueling.deletedAt),
         ...(config.basisId ? [eq(aircraftRefueling.basisId, config.basisId)] : []),
       ))
-      .groupBy(bucket)
-      .orderBy(bucket);
-    return { metric, startDate, endDate, series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })) };
+      .groupBy(group)
+      .orderBy(group);
+    return {
+      metric,
+      startDate,
+      endDate,
+      series: rows.map((row) => ({
+        label: row.label,
+        value: Number(row.value ?? 0),
+        ...(metric.key === "refueling.margin_percent"
+          ? { numerator: Number(row.numerator ?? 0), denominator: Number(row.denominator ?? 0) }
+          : {}),
+      })),
+    };
   }
 
   if (metric.module === "warehouse") {
@@ -124,6 +202,31 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       : metric.key === "warehouse.stock_pvkj_tonnes"
         ? sql`SUM(CAST(${warehouses.pvkjBalanceTonnes} AS NUMERIC))`
         : sql`SUM(CAST(${warehouses.currentBalanceTonnes} AS NUMERIC) + CAST(${warehouses.pvkjBalanceTonnes} AS NUMERIC))`;
+    if (config.breakdownBy === "warehouse") {
+      const warehouseExpression = metric.key === "warehouse.stock_kerosene_tonnes"
+        ? sql`CAST(${warehouses.currentBalanceTonnes} AS NUMERIC)`
+        : metric.key === "warehouse.stock_pvkj_tonnes"
+          ? sql`CAST(${warehouses.pvkjBalanceTonnes} AS NUMERIC)`
+          : sql`CAST(${warehouses.currentBalanceTonnes} AS NUMERIC) + CAST(${warehouses.pvkjBalanceTonnes} AS NUMERIC)`;
+      const rows = await db.select({
+        label: warehouses.name,
+        value: sql<string>`COALESCE(${warehouseExpression}, 0)::text`,
+      })
+        .from(warehouses)
+        .where(and(
+          eq(warehouses.isActive, true),
+          isNull(warehouses.deletedAt),
+          ...(config.warehouseIds?.length ? [inArray(warehouses.id, config.warehouseIds)] : []),
+          ...(warehouseScope ? [warehouseScope] : []),
+        ))
+        .orderBy(warehouses.name);
+      return {
+        metric,
+        startDate,
+        endDate,
+        series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })),
+      };
+    }
     const [row] = await db.select({
       value: sql<string>`COALESCE(${balanceExpression}, 0)::text`,
     })
@@ -143,16 +246,312 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
     };
   }
 
+  if (metric.module === "planning") {
+    const accessRows = userId
+      ? await db.select({ warehouseId: userWarehouseAccess.warehouseId })
+        .from(userWarehouseAccess)
+        .where(eq(userWarehouseAccess.userId, userId))
+      : [];
+    const allowedLikIds = accessRows.map((row) => row.warehouseId);
+    const warehouseScope = !userId
+      ? sql`${warehouses.equipmentType} <> 'lik'`
+      : accessRows.length
+        ? or(sql`${warehouses.equipmentType} <> 'lik'`, inArray(warehouses.id, allowedLikIds))
+        : undefined;
+    const isActual = metric.key.includes("_actual_");
+    const type = metric.key.includes(".expense_") ? "expense" : "income";
+    if (isActual) {
+      const dateExpression = sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})`;
+      const bucket = getBucketExpression(dateExpression, groupBy);
+      const label = config.breakdownBy === "warehouse" ? warehouses.name : sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`;
+      const group = config.breakdownBy === "warehouse" ? warehouses.name : bucket;
+      const quantity = sql`ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))`;
+      const isExpenseExpression = sql`CASE
+        WHEN ${warehouseTransactions.transactionType} = 'inventory' THEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) < 0
+        WHEN ${warehouseTransactions.transactionType} IN ('receipt', 'transfer_in') THEN FALSE
+        ELSE TRUE
+      END`;
+      const rows = await db.select({
+        label,
+        value: sql<string>`COALESCE(SUM(${quantity}), 0)::text`,
+      })
+        .from(warehouseTransactions)
+        .innerJoin(warehouses, eq(warehouseTransactions.warehouseId, warehouses.id))
+        .where(and(
+          isNull(warehouseTransactions.deletedAt),
+          eq(warehouses.isActive, true),
+          isNull(warehouses.deletedAt),
+          sql`${dateExpression} >= ${startDate}::date AND ${dateExpression} < ${endExclusive}::date`,
+          sql`${isExpenseExpression} = ${type === "expense"}`,
+          ...(config.warehouseIds?.length ? [inArray(warehouses.id, config.warehouseIds)] : []),
+          ...(warehouseScope ? [warehouseScope] : []),
+        ))
+        .groupBy(group)
+        .orderBy(group);
+      return {
+        metric,
+        startDate,
+        endDate,
+        series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })),
+      };
+    }
+    const bucket = getBucketExpression(planEntries.date, groupBy);
+    const label = config.breakdownBy === "warehouse" ? warehouses.name : sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`;
+    const group = config.breakdownBy === "warehouse" ? warehouses.name : bucket;
+    const rows = await db.select({
+      label,
+      value: sql<string>`COALESCE(SUM(ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC))), 0)::text`,
+    })
+      .from(planEntries)
+      .innerJoin(warehouses, eq(planEntries.warehouseId, warehouses.id))
+      .where(and(
+        eq(planEntries.type, type),
+        isNull(planEntries.deletedAt),
+        isNull(planEntries.scenarioId),
+        gte(planEntries.date, startDate),
+        lt(planEntries.date, endExclusive),
+        eq(warehouses.isActive, true),
+        isNull(warehouses.deletedAt),
+        ...(config.warehouseIds?.length ? [inArray(warehouses.id, config.warehouseIds)] : []),
+        ...(warehouseScope ? [warehouseScope] : []),
+      ))
+      .groupBy(group)
+      .orderBy(group);
+    return {
+      metric,
+      startDate,
+      endDate,
+      series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })),
+    };
+  }
+
+  if (metric.module === "exchange") {
+    const conditions = and(
+        eq(exchangeAdvanceCards.isActive, true),
+        isNull(exchangeAdvanceCards.deletedAt),
+        isNull(suppliers.deletedAt),
+      );
+    if (config.breakdownBy === "seller") {
+      const rows = await db.select({
+        label: suppliers.name,
+        value: sql<string>`COALESCE(SUM(CAST(${exchangeAdvanceCards.currentBalance} AS NUMERIC)), 0)::text`,
+      })
+        .from(exchangeAdvanceCards)
+        .innerJoin(suppliers, eq(exchangeAdvanceCards.sellerId, suppliers.id))
+        .where(conditions)
+        .groupBy(suppliers.name)
+        .orderBy(suppliers.name);
+      return {
+        metric,
+        startDate,
+        endDate,
+        series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })),
+      };
+    }
+    const [row] = await db.select({
+      value: sql<string>`COALESCE(SUM(CAST(${exchangeAdvanceCards.currentBalance} AS NUMERIC)), 0)::text`,
+    })
+      .from(exchangeAdvanceCards)
+      .innerJoin(suppliers, eq(exchangeAdvanceCards.sellerId, suppliers.id))
+      .where(conditions);
+    return {
+      metric,
+      startDate,
+      endDate,
+      series: [{ label: "Итого", value: Number(row?.value ?? 0) }],
+    };
+  }
+
+  if (metric.module === "logistics" && metric.key === "logistics.fleet_status") {
+    const vehicles = await db.select({
+      id: logisticsVehicles.id,
+      carrierName: logisticsCarriers.name,
+      regNumber: logisticsVehicles.regNumber,
+    })
+      .from(logisticsVehicles)
+      .leftJoin(logisticsCarriers, eq(logisticsVehicles.carrierId, logisticsCarriers.id))
+      .where(and(eq(logisticsVehicles.isActive, true), isNull(logisticsVehicles.deletedAt)));
+    const vehicleIds = vehicles.map((vehicle) => vehicle.id);
+    if (!vehicleIds.length) {
+      return { metric, startDate, endDate, series: [] };
+    }
+    const now = new Date();
+    const mondayOffset = (now.getUTCDay() + 6) % 7;
+    const weekStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - mondayOffset));
+    const weekEnd = new Date(weekStart);
+    weekEnd.setUTCDate(weekEnd.getUTCDate() + 6);
+    const weekStartString = weekStart.toISOString().slice(0, 10);
+    const weekEndString = weekEnd.toISOString().slice(0, 10);
+    const [availability, units, routes] = await Promise.all([
+      db.select({
+        vehicleId: logisticsVehicleAvailability.vehicleId,
+        type: logisticsVehicleAvailability.type,
+      })
+        .from(logisticsVehicleAvailability)
+        .where(and(
+          inArray(logisticsVehicleAvailability.vehicleId, vehicleIds),
+          isNull(logisticsVehicleAvailability.deletedAt),
+          lte(logisticsVehicleAvailability.dateFrom, `${weekEndString}T23:59:59.999Z`),
+          gte(logisticsVehicleAvailability.dateTo, `${weekStartString}T00:00:00.000Z`),
+        )),
+      db.select({
+        id: logisticsTransportUnits.id,
+        vehicleId: logisticsTransportUnits.vehicleId,
+      })
+        .from(logisticsTransportUnits)
+        .where(and(
+          inArray(logisticsTransportUnits.vehicleId, vehicleIds),
+          eq(logisticsTransportUnits.isActive, true),
+          isNull(logisticsTransportUnits.deletedAt),
+        )),
+      db.select({ transportUnitId: logisticsPlanRoutes.transportUnitId })
+        .from(logisticsPlanRoutes)
+        .where(and(
+          eq(logisticsPlanRoutes.type, "route"),
+          isNull(logisticsPlanRoutes.deletedAt),
+          sql`COALESCE(${logisticsPlanRoutes.dateStart}, ${logisticsPlanRoutes.periodFrom}) <= ${weekEndString}::date + interval '1 day'`,
+          sql`COALESCE(${logisticsPlanRoutes.dateEnd}, ${logisticsPlanRoutes.dateStart}, ${logisticsPlanRoutes.periodTo}, ${logisticsPlanRoutes.periodFrom}) >= ${weekStartString}::date`,
+        )),
+    ]);
+    const currentRouteUnits = new Set(routes.map((route) => route.transportUnitId).filter((id): id is string => Boolean(id)));
+    const unitsByVehicle = new Map<string, string[]>();
+    for (const unit of units) {
+      if (!unit.vehicleId) continue;
+      unitsByVehicle.set(unit.vehicleId, [...(unitsByVehicle.get(unit.vehicleId) ?? []), unit.id]);
+    }
+    const availabilityByVehicle = new Map<string, string[]>();
+    for (const row of availability) {
+      if (!row.vehicleId) continue;
+      availabilityByVehicle.set(row.vehicleId, [...(availabilityByVehicle.get(row.vehicleId) ?? []), row.type]);
+    }
+    const counts = new Map<string, number>();
+    for (const vehicle of vehicles) {
+      const inactiveType = availabilityByVehicle.get(vehicle.id) ?? [];
+      const status = inactiveType.includes("repair")
+        ? "Ремонт"
+        : inactiveType.some((type) => type === "maintenance" || type === "to")
+          ? "Техническое обслуживание"
+          : inactiveType.length
+            ? "Недоступна"
+            : (unitsByVehicle.get(vehicle.id) ?? []).some((unitId) => currentRouteUnits.has(unitId))
+              ? "На линии"
+              : "Простаивает";
+      const label = config.breakdownBy === "carrier"
+        ? vehicle.carrierName || "Без перевозчика"
+        : status;
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return {
+      metric,
+      startDate: weekStartString,
+      endDate: weekEndString,
+      series: [...counts].map(([label, value]) => ({ label, value })),
+    };
+  }
+
+  if (metric.module === "abroad") {
+    const bucket = getBucketExpression(refuelingAbroad.refuelingDate, groupBy);
+    const label = config.breakdownBy === "basis"
+      ? sql<string>`COALESCE(${bases.name}, 'Без базы')`
+      : sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`;
+    const group = config.breakdownBy === "basis" ? bases.name : bucket;
+    const rows = await db.select({
+      label,
+      value: sql<string>`COALESCE(SUM(CAST(${refuelingAbroad.profitRub} AS NUMERIC)) / NULLIF(SUM(CAST(${refuelingAbroad.saleAmountRub} AS NUMERIC)), 0) * 100, 0)::text`,
+      numerator: sql<string>`COALESCE(SUM(CAST(${refuelingAbroad.profitRub} AS NUMERIC)), 0)::text`,
+      denominator: sql<string>`COALESCE(SUM(CAST(${refuelingAbroad.saleAmountRub} AS NUMERIC)), 0)::text`,
+    })
+      .from(refuelingAbroad)
+      .leftJoin(bases, eq(refuelingAbroad.basisId, bases.id))
+      .where(and(
+        gte(refuelingAbroad.refuelingDate, startDate),
+        lt(refuelingAbroad.refuelingDate, endExclusive),
+        isNull(refuelingAbroad.deletedAt),
+        eq(refuelingAbroad.isDraft, false),
+      ))
+      .groupBy(group)
+      .orderBy(group);
+    return {
+      metric,
+      startDate,
+      endDate,
+      series: rows.map((row) => ({
+        label: row.label,
+        value: Number(row.value ?? 0),
+        numerator: Number(row.numerator ?? 0),
+        denominator: Number(row.denominator ?? 0),
+      })),
+    };
+  }
+
+  if (metric.module === "logistics"
+    && (metric.key.startsWith("logistics.plan_") || metric.key === "logistics.unplanned_route_count")) {
+    const dateExpression = sql`COALESCE(${logisticsPlanRoutes.dateStart}, ${logisticsPlanRoutes.periodFrom})`;
+    const dateEndExpression = sql`COALESCE(${logisticsPlanRoutes.dateEnd}, ${logisticsPlanRoutes.dateStart}, ${logisticsPlanRoutes.periodTo}, ${logisticsPlanRoutes.periodFrom})`;
+    const bucket = getBucketExpression(dateExpression, groupBy);
+    const conditions = [
+      eq(logisticsPlanRoutes.type, "route"),
+      isNull(logisticsPlanRoutes.deletedAt),
+      sql`${dateExpression} < ${endExclusive}::date`,
+      sql`${dateEndExpression} >= ${startDate}::date`,
+    ];
+    if (metric.key === "logistics.plan_route_count") {
+      const rows = await db.select({
+        label: sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`,
+        value: sql<string>`COUNT(*)::text`,
+      })
+        .from(logisticsPlanRoutes)
+        .where(and(...conditions))
+        .groupBy(bucket)
+        .orderBy(bucket);
+      return { metric, startDate, endDate, series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })) };
+    }
+    if (metric.key === "logistics.plan_route_volume_tonnes") {
+      const rows = await db.select({
+        label: sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`,
+        value: sql<string>`COALESCE(SUM(CAST(${logisticsPlanRoutes.cargoVolumeTonnes} AS NUMERIC)), 0)::text`,
+      })
+        .from(logisticsPlanRoutes)
+        .where(and(...conditions))
+        .groupBy(bucket)
+        .orderBy(bucket);
+      return { metric, startDate, endDate, series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })) };
+    }
+    const rows = await db.select({
+      routeFrom: logisticsPlanRoutes.fromEntityName,
+      routeTo: logisticsPlanRoutes.toEntityName,
+      dateStart: logisticsPlanRoutes.dateStart,
+      periodFrom: logisticsPlanRoutes.periodFrom,
+    })
+      .from(logisticsPlanRoutes)
+      .where(and(...conditions, eq(logisticsPlanRoutes.isUnplanned, true)))
+      .orderBy(logisticsPlanRoutes.dateStart)
+      .limit(200);
+    return {
+      metric,
+      startDate,
+      endDate,
+      series: rows.map((row) => ({
+        label: `${row.dateStart?.slice(0, 10) ?? row.periodFrom?.slice(0, 10) ?? "Без даты"} · ${row.routeFrom ?? "Откуда не указано"} → ${row.routeTo ?? "Куда не указано"}`,
+        value: 1,
+      })),
+    };
+  }
+
   if (metric.module === "logistics") {
     const bucket = getBucketExpression(transportation.dealDate, groupBy);
     const valueExpression = metric.key === "logistics.delivery_count"
       ? sql`COUNT(*)`
+      : metric.key === "logistics.margin_percent"
+        ? sql`COALESCE(SUM(CAST(${transportation.profit} AS NUMERIC)) / NULLIF(SUM(CAST(${transportation.saleAmount} AS NUMERIC)), 0) * 100, 0)`
       : sql`COALESCE(SUM(CAST(${transportation.quantityTonnes} AS NUMERIC)), 0)`;
     const previousPeriod = getPreviousPeriod(startDate, endDate);
     const [rows, [previousTotals]] = await Promise.all([
       db.select({
         label: sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`,
         value: sql<string>`${valueExpression}::text`,
+        numerator: sql<string>`COALESCE(SUM(CAST(${transportation.profit} AS NUMERIC)), 0)::text`,
+        denominator: sql<string>`COALESCE(SUM(CAST(${transportation.saleAmount} AS NUMERIC)), 0)::text`,
       })
         .from(transportation)
         .where(and(
@@ -179,7 +578,13 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       metric,
       startDate,
       endDate,
-      series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })),
+      series: rows.map((row) => ({
+        label: row.label,
+        value: Number(row.value ?? 0),
+        ...(metric.key === "logistics.margin_percent"
+          ? { numerator: Number(row.numerator ?? 0), denominator: Number(row.denominator ?? 0) }
+          : {}),
+      })),
       previousPeriod: {
         ...previousPeriod,
         value: Number(previousTotals?.value ?? 0),

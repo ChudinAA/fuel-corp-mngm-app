@@ -2,8 +2,12 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Line,
   LineChart,
+  Legend,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -18,7 +22,7 @@ import type { WidgetProps } from "../../types";
 interface CustomWidgetData {
   title: string;
   description?: string | null;
-  visualization: "kpi" | "line" | "bar" | "table";
+  visualization: "kpi" | "line" | "bar" | "pie" | "table";
   metricLabel: string;
   unit: string;
   startDate: string;
@@ -59,11 +63,20 @@ function formatChangePercentage(value: number) {
   }).format(value)}%`;
 }
 
-export default function CustomDashboardWidget({ widgetKey, config, isEditMode, onRemove }: WidgetProps) {
+export default function CustomDashboardWidget({ widgetKey, config, dashboardPeriod, isEditMode, onRemove }: WidgetProps) {
   const params = new URLSearchParams();
   for (const key of ["range", "from", "to", "basisId", "groupBy"] as const) {
     const value = config?.[key];
     if (typeof value === "string" && value) params.set(key, value);
+  }
+  if (dashboardPeriod) {
+    params.set("range", "custom");
+    params.set("from", dashboardPeriod.from);
+    params.set("to", dashboardPeriod.to);
+    if (dashboardPeriod.compareFrom && dashboardPeriod.compareTo) {
+      params.set("compareFrom", dashboardPeriod.compareFrom);
+      params.set("compareTo", dashboardPeriod.compareTo);
+    }
   }
   const queryString = params.toString();
   const module = /^custom-([a-z]+)-/i.exec(widgetKey)?.[1] ?? "unknown";
@@ -121,7 +134,7 @@ export default function CustomDashboardWidget({ widgetKey, config, isEditMode, o
               <div className="mt-1 font-medium">
                 Изменение: {formatChangeValue(data.changes.value.absolute, data.unit)}
                 {data.changes.value.percentage === null
-                  ? ` · ${data.previousPeriod.operationCount > 0 ? "процент не рассчитывается при нулевом значении" : "в предыдущем периоде перевозок не было"}`
+                  ? " · процент не рассчитывается при нулевом значении"
                   : ` (${formatChangePercentage(data.changes.value.percentage)})`}
               </div>
             </div>
@@ -148,7 +161,17 @@ export default function CustomDashboardWidget({ widgetKey, config, isEditMode, o
             ) : (
               <div className="h-48 w-full" role="img" aria-label={`${data.metricLabel} по периодам`}>
                 <ResponsiveContainer width="100%" height="100%">
-                  {data.visualization === "line" ? (
+                  {data.visualization === "pie" ? (
+                    <PieChart>
+                      <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
+                      <Legend wrapperStyle={{ fontSize: 10 }} />
+                      <Pie data={data.series} dataKey="value" nameKey="label" cx="50%" cy="50%" outerRadius={70}>
+                        {data.series.map((point, index) => (
+                          <Cell key={point.label} fill={`hsl(${(index * 67) % 360} 65% 52%)`} />
+                        ))}
+                      </Pie>
+                    </PieChart>
+                  ) : data.visualization === "line" ? (
                     <LineChart data={data.series} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />

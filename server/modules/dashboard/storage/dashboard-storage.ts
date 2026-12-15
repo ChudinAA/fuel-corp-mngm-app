@@ -456,15 +456,41 @@ export class DashboardStorage implements IDashboardStorage {
       range?: "week" | "month" | "quarter" | "custom";
       from?: string;
       to?: string;
+      compareFrom?: string;
+      compareTo?: string;
       basisId?: string;
       groupBy?: "day" | "week" | "month";
+      breakdownBy?: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty";
       warehouseIds?: string[];
     },
     userId?: string,
   ) {
     const result = await queryCustomWidgetMetric(widget.metricKey, config, userId);
-    const value = result.series.reduce((total, item) => total + item.value, 0);
-    const previousPeriod = "previousPeriod" in result ? result.previousPeriod : undefined;
+    const aggregate = (series: Array<{ value: number; numerator?: number; denominator?: number }>) => {
+      if (result.metric.unit === "%") {
+        const numerator = series.reduce((total, item) => total + (item.numerator ?? 0), 0);
+        const denominator = series.reduce((total, item) => total + (item.denominator ?? 0), 0);
+        return denominator ? numerator / denominator * 100 : 0;
+      }
+      return series.reduce((total, item) => total + item.value, 0);
+    };
+    const value = aggregate(result.series);
+    let previousPeriod = "previousPeriod" in result ? result.previousPeriod : undefined;
+    if (config.compareFrom && config.compareTo && result.metric.periodType !== "snapshot") {
+      const comparison = await queryCustomWidgetMetric(widget.metricKey, {
+        ...config,
+        from: config.compareFrom,
+        to: config.compareTo,
+        compareFrom: undefined,
+        compareTo: undefined,
+      }, userId);
+      previousPeriod = {
+        startDate: comparison.startDate,
+        endDate: comparison.endDate,
+        value: aggregate(comparison.series),
+        operationCount: 0,
+      };
+    }
     return {
       title: widget.name,
       description: widget.description,

@@ -58,14 +58,28 @@ const ENTITY_QUERY_KEYS: Record<string, string[][]> = {
     ["/api/movement"],
     ...dashboardWidgetQueryKeysForEntity("exchange-deals"),
   ],
+  "exchange-advances": [
+    ["/api/exchange-advances"],
+    ...dashboardWidgetQueryKeysForEntity("exchange-advances"),
+  ],
   "refueling-abroad": [
     ["/api/refueling-abroad"],
     ["/api/refueling-abroad/contract-used"],
     ["/api/storage-cards/advances"],
     ["/api/settings/beneficiary"],
+    ...dashboardWidgetQueryKeysForEntity("refueling-abroad"),
   ],
   transportation: [
     ["/api/transportation"],
+    ...dashboardWidgetQueryKeysForEntity("transportation"),
+  ],
+  planning: [
+    ["/api/planning"],
+    ...dashboardWidgetQueryKeysForEntity("planning"),
+  ],
+  "plan-entries": [
+    ["/api/planning"],
+    ...dashboardWidgetQueryKeysForEntity("plan-entries"),
   ],
   "equipment-movement": [
     ["/api/equipment-movement"],
@@ -169,6 +183,8 @@ export function useWarehouseSSE(isAuthenticated: boolean) {
         queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/refueling_summary"] });
         queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/profit_month"] });
         queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/week_stats"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/custom-widget-data", "warehouse"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/custom-widget-data", "planning"] });
       } catch (error) {
         console.error("[SSE] Failed to parse warehouse_recalculated:", error);
       }
@@ -188,6 +204,7 @@ export function useWarehouseSSE(isAuthenticated: boolean) {
         queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/refueling_summary"] });
         queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/profit_month"] });
         queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widget/week_stats"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/custom-widget-data", "warehouse"] });
       } catch (error) {
         console.error("[SSE] Failed to parse equipment_recalculated:", error);
       }

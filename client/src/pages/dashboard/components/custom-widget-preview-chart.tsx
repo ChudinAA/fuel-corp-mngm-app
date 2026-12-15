@@ -2,8 +2,12 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Line,
   LineChart,
+  Legend,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -11,7 +15,7 @@ import {
 } from "recharts";
 
 interface CustomWidgetPreviewChartProps {
-  visualization: "line" | "bar";
+  visualization: "line" | "bar" | "pie";
   series: Array<{ label: string; value: number }>;
   unit: string;
 }
@@ -24,7 +28,17 @@ export function CustomWidgetPreviewChart({
   return (
     <div className="mt-3 h-32">
       <ResponsiveContainer width="100%" height="100%">
-        {visualization === "line" ? (
+        {visualization === "pie" ? (
+          <PieChart>
+            <Tooltip formatter={(value) => `${value} ${unit}`} />
+            <Legend wrapperStyle={{ fontSize: 9 }} />
+            <Pie data={series} dataKey="value" nameKey="label" cx="50%" cy="50%" outerRadius={48}>
+              {series.map((point, index) => (
+                <Cell key={point.label} fill={`hsl(${(index * 67) % 360} 65% 52%)`} />
+              ))}
+            </Pie>
+          </PieChart>
+        ) : visualization === "line" ? (
           <LineChart data={series}>
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey="label" tick={{ fontSize: 9 }} minTickGap={14} />

@@ -16,7 +16,7 @@ export interface WidgetDefinition {
   isCustom?: boolean;
   customWidgetId?: string;
   metricKey?: string;
-  visualization?: "kpi" | "line" | "bar" | "table";
+  visualization?: "kpi" | "line" | "bar" | "pie" | "table";
   defaultConfig?: Record<string, unknown>;
 }
 
@@ -54,6 +54,7 @@ export interface DashboardConfiguration {
 export interface WidgetProps {
   widgetKey: string;
   config?: any;
+  dashboardPeriod?: { from: string; to: string; compareFrom?: string; compareTo?: string };
   onConfigChange?: (config: Record<string, unknown>) => void;
   onRemove?: () => void;
   isEditMode?: boolean;
