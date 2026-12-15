@@ -46,6 +46,13 @@ type CustomWidgetConfig = {
   stockSeriesMode?: "total" | "warehouse_product";
 };
 
+function recordPeriodConditions(column: SQLWrapper, config: CustomWidgetConfig) {
+  return [
+    config.from ? sql`${column} >= ${config.from}::date` : undefined,
+    config.to ? sql`${column} < (${config.to}::date + interval '1 day')` : undefined,
+  ];
+}
+
 async function queryRecentRecords(
   metricKey: string,
   config: CustomWidgetConfig,
@@ -79,7 +86,11 @@ async function queryRecentRecords(
       .leftJoin(suppliers, eq(opt.supplierId, suppliers.id))
       .leftJoin(customers, eq(opt.buyerId, customers.id))
       .leftJoin(bases, eq(opt.basisId, bases.id))
-      .where(and(isNull(opt.deletedAt), eq(opt.isDraft, false)))
+      .where(and(
+        isNull(opt.deletedAt),
+        eq(opt.isDraft, false),
+        ...recordPeriodConditions(opt.dealDate, config),
+      ))
       .orderBy(desc(opt.dealDate), desc(opt.createdAt))
       .limit(rowLimit);
     records = rows.map((row) => pick(row));
@@ -97,7 +108,11 @@ async function queryRecentRecords(
       .from(aircraftRefueling)
       .leftJoin(customers, eq(aircraftRefueling.buyerId, customers.id))
       .leftJoin(bases, eq(aircraftRefueling.basisId, bases.id))
-      .where(and(isNull(aircraftRefueling.deletedAt), eq(aircraftRefueling.isDraft, false)))
+      .where(and(
+        isNull(aircraftRefueling.deletedAt),
+        eq(aircraftRefueling.isDraft, false),
+        ...recordPeriodConditions(aircraftRefueling.refuelingDate, config),
+      ))
       .orderBy(desc(aircraftRefueling.refuelingDate), desc(aircraftRefueling.createdAt))
       .limit(rowLimit);
     records = rows.map((row) => pick(row));
@@ -130,6 +145,10 @@ async function queryRecentRecords(
           isNull(warehouses.deletedAt),
           eq(warehouses.isActive, true),
           warehouseScope,
+          ...recordPeriodConditions(
+            sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})`,
+            config,
+          ),
         ))
         .orderBy(desc(sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})`))
         .limit(rowLimit);
@@ -151,6 +170,7 @@ async function queryRecentRecords(
           isNull(warehouses.deletedAt),
           eq(warehouses.isActive, true),
           warehouseScope,
+          ...recordPeriodConditions(planEntries.date, config),
         ))
         .orderBy(desc(planEntries.date), desc(planEntries.createdAt))
         .limit(rowLimit);
@@ -173,6 +193,10 @@ async function queryRecentRecords(
         isNull(exchangeAdvanceCards.deletedAt),
         eq(exchangeAdvanceCards.isActive, true),
         isNull(suppliers.deletedAt),
+        ...recordPeriodConditions(
+          sql`COALESCE(${exchangeAdvanceTransactions.transactionDate}, ${exchangeAdvanceTransactions.createdAt})`,
+          config,
+        ),
       ))
       .orderBy(desc(sql`COALESCE(${exchangeAdvanceTransactions.transactionDate}, ${exchangeAdvanceTransactions.createdAt})`))
       .limit(rowLimit);
@@ -192,6 +216,7 @@ async function queryRecentRecords(
       .where(and(
         isNull(refuelingAbroad.deletedAt),
         eq(refuelingAbroad.isDraft, false),
+        ...recordPeriodConditions(refuelingAbroad.refuelingDate, config),
       ))
       .orderBy(desc(refuelingAbroad.refuelingDate), desc(refuelingAbroad.createdAt))
       .limit(rowLimit);
@@ -209,6 +234,7 @@ async function queryRecentRecords(
       .where(and(
         eq(logisticsPlanRoutes.type, "route"),
         isNull(logisticsPlanRoutes.deletedAt),
+        ...recordPeriodConditions(logisticsPlanRoutes.dateStart, config),
       ))
       .orderBy(desc(logisticsPlanRoutes.dateStart), desc(logisticsPlanRoutes.createdAt))
       .limit(rowLimit);
@@ -216,8 +242,8 @@ async function queryRecentRecords(
   }
   return {
     metric: source,
-    startDate: date,
-    endDate: date,
+    startDate: config.from ?? date,
+    endDate: config.to ?? date,
     series: [],
     columns,
     records,

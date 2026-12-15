@@ -10,7 +10,7 @@ import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useErrorModal } from "@/hooks/use-error-modal";
-import type { WidgetDefinition } from "../types";
+import type { DashboardPeriod, WidgetDefinition } from "../types";
 import { CustomWidgetBuilderDialog } from "./custom-widget-builder-dialog";
 
 interface CustomWidgetUsage {
@@ -36,6 +36,7 @@ interface CustomWidgetLibraryDialogProps {
   onOpenChange: (open: boolean) => void;
   onCreated: (widget: WidgetDefinition) => void;
   onUpdated?: (widget: WidgetDefinition) => void;
+  dashboardPeriod?: DashboardPeriod;
 }
 
 async function readResponse<T>(response: Response): Promise<T> {
@@ -49,6 +50,7 @@ export function CustomWidgetLibraryDialog({
   onOpenChange,
   onCreated,
   onUpdated,
+  dashboardPeriod,
 }: CustomWidgetLibraryDialogProps) {
   const [editingWidget, setEditingWidget] = useState<WidgetDefinition | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -258,6 +260,7 @@ export function CustomWidgetLibraryDialog({
           if (!nextOpen) setEditingWidget(null);
         }}
         widget={editingWidget}
+        dashboardPeriod={dashboardPeriod}
         onCreated={onCreated}
         onUpdated={handleUpdated}
       />

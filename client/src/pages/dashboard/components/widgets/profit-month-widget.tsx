@@ -3,10 +3,14 @@ import { DollarSign } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { WidgetProps } from "../../types";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useDashboardWidgetQuery } from "../../dashboard-widget-query";
+import { dashboardPeriodParams, useDashboardWidgetQuery } from "../../dashboard-widget-query";
 
-export default function ProfitMonthWidget({ isEditMode, onRemove }: WidgetProps) {
-  const { data, isLoading } = useDashboardWidgetQuery<{ value: number }>("profit_month");
+export default function ProfitMonthWidget({ dashboardPeriod, isEditMode, onEdit, onRemove }: WidgetProps) {
+  const params = dashboardPeriodParams(dashboardPeriod);
+  const { data, isLoading } = useDashboardWidgetQuery<{ value: number }>("profit_month", params);
+  const description = dashboardPeriod
+    ? `Прибыль с ${dashboardPeriod.from} по ${dashboardPeriod.to}`
+    : "Общая прибыль за месяц";
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('ru-RU', {
@@ -19,10 +23,11 @@ export default function ProfitMonthWidget({ isEditMode, onRemove }: WidgetProps)
 
   return (
     <BaseWidget
-      title="Прибыль за месяц"
-      description="Общая прибыль"
+      title="Прибыль за период"
+      description={description}
       icon={DollarSign}
       isEditMode={isEditMode}
+      onEdit={onEdit}
       onRemove={onRemove}
     >
       {isLoading ? (

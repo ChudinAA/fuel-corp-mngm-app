@@ -63,6 +63,15 @@ test("dashboard configurations and templates remain personal and permission-filt
      VALUES ('test_w_0', 'Unsupported test widget', 'test', '[]'::jsonb, true)
      ON CONFLICT (widget_key) DO UPDATE SET is_active = true`,
   );
+  await pool.query(
+    `INSERT INTO widget_definitions (widget_key, name, category, required_permissions, is_active)
+     VALUES
+       ('opt_stats', 'Сделки ОПТ за период', 'statistics', '["opt.view"]'::jsonb, true),
+       ('refueling_stats', 'Заправки ВС за период', 'statistics', '["refueling.view"]'::jsonb, true),
+       ('profit_month', 'Прибыль за период', 'statistics', '["opt.view","refueling.view"]'::jsonb, true),
+       ('recent_operations', 'Последние операции', 'operations', '["opt.view","refueling.view","movement.view"]'::jsonb, true)
+     ON CONFLICT (widget_key) DO NOTHING`,
+  );
   const bases = await pool.query(
     "INSERT INTO bases (name, base_type) VALUES ($1, 'wholesale'), ($2, 'wholesale') RETURNING id, name",
     [`dashboard-base-a-${testSuffix}`, `dashboard-base-b-${testSuffix}`],
@@ -119,6 +128,15 @@ test("dashboard configurations and templates remain personal and permission-filt
       warehouseRows.rows.find((row) => row.name === `dashboard-warehouse-allowed-lik-${testSuffix}`).id,
       warehouseRows.rows.find((row) => row.name === `dashboard-warehouse-inactive-lik-${testSuffix}`).id,
     ],
+  );
+  await pool.query(
+    `INSERT INTO warehouse_transactions
+       (warehouse_id, transaction_type, product_type, quantity_tonnes, sum,
+        balance_after_tonnes, average_cost_after_per_tonne, transaction_date, source_type)
+     VALUES
+       ($1, 'receipt', 'kerosene', 1, 100, 1, 100, '2026-01-15', 'dashboard_history_test'),
+       ($1, 'receipt', 'kerosene', 2, 300, 3, 150, '2026-03-15', 'dashboard_history_test')`,
+    [warehouseRows.rows[0].id],
   );
   const allowedLikWarehouse = warehouseRows.rows.find(
     (row) => row.name === `dashboard-warehouse-allowed-lik-${testSuffix}`,
@@ -220,6 +238,13 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.deepEqual(customSummary.body.changes.totalRevenue, { absolute: 350, percentage: 700 });
   assert.deepEqual(customSummary.body.changes.totalProfit, { absolute: 95, percentage: 1900 });
   assert.deepEqual(customSummary.body.changes.totalVolumeTonnes, { absolute: 3.5, percentage: 700 });
+  const explicitSummaryComparison = await api(
+    "/api/dashboard/widget/opt_summary?range=custom&from=2026-01-01&to=2026-01-31&compareFrom=2025-11-01&compareTo=2025-11-30",
+  );
+  assert.equal(explicitSummaryComparison.response.status, 200);
+  assert.equal(explicitSummaryComparison.body.previousPeriod.startDate, "2025-11-01");
+  assert.equal(explicitSummaryComparison.body.previousPeriod.endDate, "2025-11-30");
+  assert.equal(explicitSummaryComparison.body.previousPeriod.operationCount, 0);
   const filteredSummary = await api(`/api/dashboard/widget/opt_summary?range=custom&from=2026-01-01&to=2026-01-31&basisId=${bases.rows[0].id}`);
   assert.equal(filteredSummary.response.status, 200);
   assert.equal(filteredSummary.body.operationCount, 1);
@@ -239,6 +264,18 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(refuelingSummary.body.totalVolumeTonnes, 2);
   assert.equal(refuelingSummary.body.previousPeriod.totalRevenue, 100);
   assert.equal(refuelingSummary.body.changes.totalRevenue.percentage, 100);
+  const periodOptStats = await api("/api/dashboard/widget/opt_stats?range=custom&from=2026-01-01&to=2026-01-31");
+  assert.equal(periodOptStats.response.status, 200);
+  assert.equal(periodOptStats.body.value, 2);
+  assert.equal(periodOptStats.body.startDate, "2026-01-01");
+  const periodRefuelingStats = await api("/api/dashboard/widget/refueling_stats?range=custom&from=2026-01-01&to=2026-01-31");
+  assert.equal(periodRefuelingStats.response.status, 200);
+  assert.equal(periodRefuelingStats.body.value, 1);
+  const periodProfit = await api("/api/dashboard/widget/profit_month?range=custom&from=2026-01-01&to=2026-01-31");
+  assert.equal(periodProfit.response.status, 200);
+  assert.equal(periodProfit.body.value, 120);
+  const invalidPeriodStats = await api("/api/dashboard/widget/opt_stats?range=custom&from=2026-01-01");
+  assert.equal(invalidPeriodStats.response.status, 400);
   const emptyBaseline = await api("/api/dashboard/widget/opt_summary?range=custom&from=2026-03-01&to=2026-03-31");
   assert.equal(emptyBaseline.response.status, 200);
   assert.equal(emptyBaseline.body.operationCount, 0);
@@ -405,6 +442,24 @@ test("dashboard configurations and templates remain personal and permission-filt
   });
   assert.equal(selectedWarehousePreview.response.status, 200);
   assert.equal(selectedWarehousePreview.body.value, 3, "preview must restrict results to selected warehouses the user can access");
+  const monthlyStockComparison = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "warehouse.monthly_stock_economics",
+      visualization: "line",
+      config: {
+        historyFrom: "2026-03-01",
+        historyTo: "2026-03-31",
+        compareFrom: "2026-02-01",
+        compareTo: "2026-02-28",
+        warehouseIds: [warehouseRows.rows[0].id],
+        productTypes: ["kerosene"],
+      },
+    }),
+  });
+  assert.equal(monthlyStockComparison.response.status, 200);
+  assert.equal(monthlyStockComparison.body.value, 3);
+  assert.equal(monthlyStockComparison.body.previousPeriod.value, 1);
   const selectedWarehouseWidget = await api("/api/dashboard/widgets/custom", {
     method: "POST",
     body: JSON.stringify({
@@ -619,6 +674,14 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(recentRecordsData.response.status, 200);
   assert.equal(recentRecordsData.body.records.length, 1);
   assert.deepEqual(Object.keys(recentRecordsData.body.records[0]), ["buyer"]);
+  const periodRecentRecords = await api(
+    `/api/dashboard/widget/${recentRecordsWidget.body.widgetKey}?rowLimit=50&visibleFields=date&range=custom&from=2026-01-01&to=2026-01-31`,
+  );
+  assert.equal(periodRecentRecords.response.status, 200);
+  assert.ok(
+    periodRecentRecords.body.records.every((record) => record.date >= "2026-01-01" && record.date <= "2026-01-31"),
+    "custom record widgets must filter rows by the dashboard period",
+  );
   const warehouseRecordsWidget = await api("/api/dashboard/widgets/custom", {
     method: "POST",
     body: JSON.stringify({
@@ -938,7 +1001,10 @@ test("dashboard configurations and templates remain personal and permission-filt
 
   const restrictedReset = await api("/api/dashboard/reset", { method: "POST" });
   assert.equal(restrictedReset.response.status, 200);
-  assert.deepEqual(restrictedReset.body.widgets.map((item) => item.widgetKey), ["refueling_summary"]);
+  assert.deepEqual(
+    restrictedReset.body.widgets.map((item) => item.widgetKey),
+    ["refueling_summary", "refueling_stats"],
+  );
 
   const removedCustomTemplate = await api(`/api/dashboard/templates/${customTemplate.body.id}`, { method: "DELETE" });
   assert.equal(removedCustomTemplate.response.status, 200);

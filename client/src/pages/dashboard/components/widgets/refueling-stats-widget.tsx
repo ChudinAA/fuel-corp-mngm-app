@@ -3,17 +3,22 @@ import { Plane } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { WidgetProps } from "../../types";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useDashboardWidgetQuery } from "../../dashboard-widget-query";
+import { dashboardPeriodParams, useDashboardWidgetQuery } from "../../dashboard-widget-query";
 
-export default function RefuelingStatsWidget({ isEditMode, onRemove }: WidgetProps) {
-  const { data, isLoading } = useDashboardWidgetQuery<{ value: number }>("refueling_stats");
+export default function RefuelingStatsWidget({ dashboardPeriod, isEditMode, onEdit, onRemove }: WidgetProps) {
+  const params = dashboardPeriodParams(dashboardPeriod);
+  const { data, isLoading } = useDashboardWidgetQuery<{ value: number }>("refueling_stats", params);
+  const description = dashboardPeriod
+    ? `Заправки с ${dashboardPeriod.from} по ${dashboardPeriod.to}`
+    : "Выполнено заправок";
 
   return (
     <BaseWidget
-      title="Заправки ВС сегодня"
-      description="Выполнено заправок"
+      title="Заправки ВС за период"
+      description={description}
       icon={Plane}
       isEditMode={isEditMode}
+      onEdit={onEdit}
       onRemove={onRemove}
     >
       {isLoading ? (

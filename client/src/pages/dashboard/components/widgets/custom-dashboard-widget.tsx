@@ -19,7 +19,6 @@ import { BarChart3 } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { WidgetProps } from "../../types";
 import { dashboardCustomWidgetRefreshInterval } from "../../dashboard-realtime";
@@ -78,38 +77,6 @@ interface CustomWidgetBasisOption {
   name: string;
 }
 
-function currentMonthDates() {
-  const now = new Date();
-  const dateString = (date: Date) => {
-    const local = new Date(date);
-    local.setMinutes(local.getMinutes() - local.getTimezoneOffset());
-    return local.toISOString().slice(0, 10);
-  };
-  return {
-    from: dateString(new Date(now.getFullYear(), now.getMonth(), 1)),
-    to: dateString(now),
-  };
-}
-
-function monthInputValue(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function monthInputStart(value: string) {
-  return `${value}-01`;
-}
-
-function monthInputEnd(value: string) {
-  const [year, month] = value.split("-").map(Number);
-  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-}
-
-function defaultMonthlyHistoryRange() {
-  const end = new Date();
-  const start = new Date(end.getFullYear(), end.getMonth() - 11, 1);
-  return { from: monthInputValue(start), to: monthInputValue(end) };
-}
-
 function formatValue(value: number, unit: string) {
   const formatted = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(value);
   return unit ? `${formatted} ${unit}` : formatted;
@@ -142,17 +109,12 @@ function getProductLabels(productTypes: CustomWidgetData["stockProductTypes"]) {
     .join(" и ");
 }
 
-export default function CustomDashboardWidget({ widgetKey, config, dashboardPeriod, isEditMode, onRemove }: WidgetProps) {
+export default function CustomDashboardWidget({ widgetKey, config, dashboardPeriod, isEditMode, onEdit, onRemove }: WidgetProps) {
   const [isMonthlyEconomics, setIsMonthlyEconomics] = useState(config?.metricKey === "warehouse.monthly_stock_economics");
   const [isExpenseExecution, setIsExpenseExecution] = useState(Array.isArray(config?.basisIds));
   const [executionBasisIds, setExecutionBasisIds] = useState<string[]>(
     Array.isArray(config?.basisIds) ? config.basisIds.filter((id: unknown): id is string => typeof id === "string") : [],
   );
-  const [executionDates, setExecutionDates] = useState(() => ({
-    from: typeof config?.from === "string" ? config.from : currentMonthDates().from,
-    to: typeof config?.to === "string" ? config.to : currentMonthDates().to,
-  }));
-  const [monthlyDates, setMonthlyDates] = useState(defaultMonthlyHistoryRange);
   const [stockSeriesMode, setStockSeriesMode] = useState<"total" | "warehouse_product">("total");
   const [hiddenWarehouseProductSeries, setHiddenWarehouseProductSeries] = useState<string[]>([]);
   const params = new URLSearchParams();
@@ -177,15 +139,25 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
     }
   }
   if (isMonthlyEconomics) {
-    params.set("historyFrom", monthInputStart(monthlyDates.from));
-    params.set("historyTo", monthInputEnd(monthlyDates.to));
+    const periodFrom = dashboardPeriod?.from ?? new Date().toISOString().slice(0, 7) + "-01";
+    const periodTo = dashboardPeriod?.to ?? new Date().toISOString().slice(0, 10);
+    params.set("historyFrom", `${periodFrom.slice(0, 7)}-01`);
+    params.set("historyTo", periodTo);
+    if (dashboardPeriod?.compareFrom && dashboardPeriod?.compareTo) {
+      params.set("compareFrom", dashboardPeriod.compareFrom);
+      params.set("compareTo", dashboardPeriod.compareTo);
+    }
     if (stockSeriesMode === "warehouse_product") params.set("stockSeriesMode", stockSeriesMode);
   }
   if (isExpenseExecution) {
     params.set("range", "custom");
-    params.set("from", executionDates.from);
-    params.set("to", executionDates.to);
+    if (dashboardPeriod?.from) params.set("from", dashboardPeriod.from);
+    if (dashboardPeriod?.to) params.set("to", dashboardPeriod.to);
     params.set("basisIds", executionBasisIds.join(","));
+    if (dashboardPeriod?.compareFrom && dashboardPeriod?.compareTo) {
+      params.set("compareFrom", dashboardPeriod.compareFrom);
+      params.set("compareTo", dashboardPeriod.compareTo);
+    }
   } else if (dashboardPeriod && !isMonthlyEconomics) {
     params.set("range", "custom");
     params.set("from", dashboardPeriod.from);
@@ -214,11 +186,12 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
   });
 
   useEffect(() => {
-    if (query.data?.metricKey === EXPENSE_EXECUTION_METRIC) setIsExpenseExecution(true);
-  }, [query.data?.metricKey]);
-  useEffect(() => {
-    if (query.data?.metricKey === "warehouse.monthly_stock_economics") setIsMonthlyEconomics(true);
-  }, [query.data?.metricKey]);
+    setIsExpenseExecution(Array.isArray(config?.basisIds) || query.data?.metricKey === EXPENSE_EXECUTION_METRIC);
+    setIsMonthlyEconomics(
+      config?.metricKey === "warehouse.monthly_stock_economics"
+      || query.data?.metricKey === "warehouse.monthly_stock_economics",
+    );
+  }, [config?.basisIds, config?.metricKey, query.data?.metricKey]);
 
   const basisOptionsQuery = useQuery<CustomWidgetBasisOption[]>({
     queryKey: ["/api/dashboard/widgets/custom/bases"],
@@ -250,6 +223,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
       description={data?.description ?? data?.metricLabel}
       icon={BarChart3}
       isEditMode={isEditMode}
+      onEdit={onEdit}
       onRemove={onRemove}
     >
       {query.isLoading ? (
@@ -287,18 +261,6 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
             )
           ) : isExpenseExecution ? (
             <div className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="grid gap-1 text-xs text-muted-foreground">
-                  <span>Период с</span>
-                  <Input type="date" value={executionDates.from} max={executionDates.to}
-                    onChange={(event) => setExecutionDates((current) => ({ ...current, from: event.target.value }))} />
-                </label>
-                <label className="grid gap-1 text-xs text-muted-foreground">
-                  <span>Период по</span>
-                  <Input type="date" value={executionDates.to} min={executionDates.from}
-                    onChange={(event) => setExecutionDates((current) => ({ ...current, to: event.target.value }))} />
-                </label>
-              </div>
               <div className="grid gap-2">
                 <Label className="text-xs">Аэропорты / базы · до 8</Label>
                 <div className="max-h-28 space-y-2 overflow-y-auto rounded-md border p-2">
@@ -321,7 +283,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                   )}
                 </div>
               </div>
-              <div className="text-xs text-muted-foreground">{data.startDate} — {data.endDate}</div>
+              <div className="text-xs text-muted-foreground">Период дашборда: {data.startDate} — {data.endDate}</div>
               {!executionBasisIds.length ? (
                 <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">
                   Выберите аэропорты, чтобы увидеть исполнение плана.
@@ -352,31 +314,10 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                   </table>
                 </div>
               ) : <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">Нет данных за выбранный период.</p>}
-              <p className="text-xs text-muted-foreground">Изменение аэропортов и периода действует только для этого просмотра, настройки виджета не меняются.</p>
+              <p className="text-xs text-muted-foreground">Период задаётся вверху дашборда; выбор аэропортов действует только для этого блока.</p>
             </div>
           ) : isMonthlyEconomics ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="grid gap-1 text-xs text-muted-foreground">
-                <span>Первый месяц</span>
-                <Input
-                  type="month"
-                  value={monthlyDates.from}
-                  min={monthInputValue(new Date(new Date().getFullYear(), new Date().getMonth() - 59, 1))}
-                  max={monthlyDates.to}
-                  onChange={(event) => setMonthlyDates((current) => ({ ...current, from: event.target.value }))}
-                />
-              </label>
-              <label className="grid gap-1 text-xs text-muted-foreground">
-                <span>Последний месяц</span>
-                <Input
-                  type="month"
-                  value={monthlyDates.to}
-                  min={monthlyDates.from}
-                  max={monthInputValue(new Date())}
-                  onChange={(event) => setMonthlyDates((current) => ({ ...current, to: event.target.value }))}
-                />
-              </label>
-            </div>
+            <p className="text-xs text-muted-foreground">История остатков следует периоду дашборда: {data.startDate} — {data.endDate}</p>
           ) : data.visualization === "kpi" ? (
             <div>
               <div className="text-3xl font-semibold">{formatValue(data.value, data.unit)}</div>

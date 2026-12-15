@@ -13,7 +13,7 @@ interface WeekStats {
   profitWeek: number;
 }
 
-export default function WeekStatsWidget({ isEditMode, onRemove }: WidgetProps) {
+export default function WeekStatsWidget({ isEditMode, onEdit, onRemove }: WidgetProps) {
   const { data, isLoading } = useDashboardWidgetQuery<WeekStats>("week_stats");
 
   const formatCurrency = (value: number) => {
@@ -31,6 +31,7 @@ export default function WeekStatsWidget({ isEditMode, onRemove }: WidgetProps) {
       description="Последние 7 дней"
       icon={TrendingUp}
       isEditMode={isEditMode}
+      onEdit={onEdit}
       onRemove={onRemove}
     >
       {isLoading ? (

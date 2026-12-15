@@ -4,7 +4,7 @@ import { BaseWidget } from "../base-widget";
 import { WidgetProps } from "../../types";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
-import { useDashboardWidgetQuery } from "../../dashboard-widget-query";
+import { dashboardPeriodParams, useDashboardWidgetQuery } from "../../dashboard-widget-query";
 
 interface Operation {
   type: string;
@@ -13,15 +13,20 @@ interface Operation {
   status: string;
 }
 
-export default function RecentOperationsWidget({ isEditMode, onRemove }: WidgetProps) {
-  const { data, isLoading } = useDashboardWidgetQuery<Operation[]>("recent_operations");
+export default function RecentOperationsWidget({ dashboardPeriod, isEditMode, onEdit, onRemove }: WidgetProps) {
+  const params = dashboardPeriodParams(dashboardPeriod);
+  const { data, isLoading } = useDashboardWidgetQuery<Operation[]>("recent_operations", params);
+  const description = dashboardPeriod
+    ? `Записи с ${dashboardPeriod.from} по ${dashboardPeriod.to}`
+    : "Недавние сделки и перемещения";
 
   return (
     <BaseWidget
       title="Последние операции"
-      description="Недавние сделки и перемещения"
+      description={description}
       icon={Activity}
       isEditMode={isEditMode}
+      onEdit={onEdit}
       onRemove={onRemove}
     >
       {isLoading ? (

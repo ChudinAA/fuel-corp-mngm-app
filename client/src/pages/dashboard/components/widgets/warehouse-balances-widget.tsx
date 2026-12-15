@@ -11,7 +11,7 @@ interface WarehouseBalance {
   currentTonnes: number;
 }
 
-export default function WarehouseBalancesWidget({ isEditMode, onRemove }: WidgetProps) {
+export default function WarehouseBalancesWidget({ isEditMode, onEdit, onRemove }: WidgetProps) {
   const { data, isLoading } = useDashboardWidgetQuery<WarehouseBalance[]>("warehouse_balances");
 
   return (
@@ -20,6 +20,7 @@ export default function WarehouseBalancesWidget({ isEditMode, onRemove }: Widget
       description="Текущее состояние"
       icon={Warehouse}
       isEditMode={isEditMode}
+      onEdit={onEdit}
       onRemove={onRemove}
     >
       {isLoading ? (

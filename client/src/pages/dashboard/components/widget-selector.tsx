@@ -15,7 +15,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Plus, Search, WandSparkles } from "lucide-react";
-import { WidgetDefinition } from "../types";
+import { DashboardPeriod, WidgetDefinition } from "../types";
 import { CustomWidgetBuilderDialog } from "./custom-widget-builder-dialog";
 import { CustomWidgetLibraryDialog } from "./custom-widget-library-dialog";
 
@@ -24,6 +24,7 @@ interface WidgetSelectorProps {
   onOpenChange: (open: boolean) => void;
   onAddWidget: (widget: WidgetDefinition) => void;
   currentWidgets: string[];
+  dashboardPeriod?: DashboardPeriod;
 }
 
 export function WidgetSelector({
@@ -31,6 +32,7 @@ export function WidgetSelector({
   onOpenChange,
   onAddWidget,
   currentWidgets,
+  dashboardPeriod,
 }: WidgetSelectorProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -230,6 +232,7 @@ export function WidgetSelector({
       <CustomWidgetBuilderDialog
         open={showCustomWidgetBuilder}
         onOpenChange={setShowCustomWidgetBuilder}
+        dashboardPeriod={dashboardPeriod}
         onCreated={(widget) => {
           onAddWidget(widget);
           onOpenChange(false);
@@ -238,6 +241,7 @@ export function WidgetSelector({
       <CustomWidgetLibraryDialog
         open={showCustomWidgetLibrary}
         onOpenChange={setShowCustomWidgetLibrary}
+        dashboardPeriod={dashboardPeriod}
         onCreated={(widget) => {
           onAddWidget(widget);
           onOpenChange(false);

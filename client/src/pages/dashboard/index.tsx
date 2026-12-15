@@ -28,9 +28,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useErrorModal } from "@/hooks/use-error-modal";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
+import { useUserPersistedState } from "@/hooks/use-user-persisted-state";
 import { SortableDashboardWidget } from "./components/sortable-dashboard-widget";
 import { TemplateManager } from "./components/template-manager";
 import { WidgetSelector } from "./components/widget-selector";
+import { CustomWidgetBuilderDialog } from "./components/custom-widget-builder-dialog";
 import {
   buildDashboardConfiguration,
   orderDashboardWidgets,
@@ -45,19 +48,88 @@ interface ShareRole {
   name: string;
 }
 
-export default function CustomizableDashboard() {
+interface DashboardViewState {
+  dashboardMonth: string;
+  useCustomPeriod: boolean;
+  dashboardFrom: string;
+  dashboardTo: string;
+  comparePreviousMonth: boolean;
+  activeTab: "main" | "templates";
+}
+
+type OwnedCustomWidget = WidgetDefinition & {
+  canEdit: boolean;
+  sharedRoleId?: string | null;
+};
+
+function createDefaultDashboardViewState(): DashboardViewState {
   const now = new Date();
-  const [dashboardMonth, setDashboardMonth] = useState(
-    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`,
+  const dashboardMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  return {
+    dashboardMonth,
+    useCustomPeriod: false,
+    dashboardFrom: `${dashboardMonth}-01`,
+    dashboardTo: `${dashboardMonth}-${String(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()).padStart(2, "0")}`,
+    comparePreviousMonth: false,
+    activeTab: "main",
+  };
+}
+
+function isDashboardViewState(value: unknown): value is DashboardViewState {
+  if (!value || typeof value !== "object") return false;
+  const state = value as Partial<DashboardViewState>;
+  return typeof state.dashboardMonth === "string"
+    && /^\d{4}-\d{2}$/.test(state.dashboardMonth)
+    && typeof state.useCustomPeriod === "boolean"
+    && typeof state.dashboardFrom === "string"
+    && /^\d{4}-\d{2}-\d{2}$/.test(state.dashboardFrom)
+    && typeof state.dashboardTo === "string"
+    && /^\d{4}-\d{2}-\d{2}$/.test(state.dashboardTo)
+    && typeof state.comparePreviousMonth === "boolean"
+    && (state.activeTab === "main" || state.activeTab === "templates");
+}
+
+export default function CustomizableDashboard() {
+  const { user } = useAuth();
+  const [viewState, setViewState] = useUserPersistedState(
+    user?.id,
+    "dashboard-view",
+    createDefaultDashboardViewState(),
+    isDashboardViewState,
   );
-  const [useCustomPeriod, setUseCustomPeriod] = useState(false);
-  const [dashboardFrom, setDashboardFrom] = useState(
-    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`,
-  );
-  const [dashboardTo, setDashboardTo] = useState(
-    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()).padStart(2, "0")}`,
-  );
-  const [comparePreviousMonth, setComparePreviousMonth] = useState(false);
+  const {
+    dashboardMonth,
+    useCustomPeriod,
+    dashboardFrom,
+    dashboardTo,
+    comparePreviousMonth,
+    activeTab,
+  } = viewState;
+  const setDashboardMonth = (month: string) => {
+    const [year, monthNumber] = month.split("-").map(Number);
+    setViewState((current) => ({
+      ...current,
+      dashboardMonth: month,
+      dashboardFrom: `${month}-01`,
+      dashboardTo: `${month}-${String(new Date(year, monthNumber, 0).getDate()).padStart(2, "0")}`,
+    }));
+  };
+  const setUseCustomPeriod = (useCustomPeriod: boolean) => {
+    setViewState((current) => ({ ...current, useCustomPeriod }));
+  };
+  const setDashboardFrom = (dashboardFrom: string) => {
+    setViewState((current) => ({ ...current, dashboardFrom }));
+  };
+  const setDashboardTo = (dashboardTo: string) => {
+    setViewState((current) => ({ ...current, dashboardTo }));
+  };
+  const setComparePreviousMonth = (comparePreviousMonth: boolean) => {
+    setViewState((current) => ({ ...current, comparePreviousMonth }));
+  };
+  const setActiveTab = (activeTab: string) => {
+    if (activeTab !== "main" && activeTab !== "templates") return;
+    setViewState((current) => ({ ...current, activeTab }));
+  };
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [showWidgetSelector, setShowWidgetSelector] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -67,10 +139,21 @@ export default function CustomizableDashboard() {
   const [newTemplateName, setNewTemplateName] = useState("");
   const [newTemplateDescription, setNewTemplateDescription] = useState("");
   const [newTemplateRoleId, setNewTemplateRoleId] = useState("personal");
-  const [activeTab, setActiveTab] = useState("main");
+  const [editingCustomWidget, setEditingCustomWidget] = useState<WidgetDefinition | null>(null);
+  const [showInlineWidgetEditor, setShowInlineWidgetEditor] = useState(false);
   const { toast } = useToast();
   const { showError, ErrorModalComponent } = useErrorModal();
   const queryClient = useQueryClient();
+  const customWidgetsQuery = useQuery<OwnedCustomWidget[]>({
+    queryKey: ["/api/dashboard/widgets/custom"],
+    queryFn: async () => {
+      const response = await fetch("/api/dashboard/widgets/custom", { credentials: "include" });
+      if (!response.ok) throw new Error("Не удалось загрузить ваши виджеты.");
+      return response.json();
+    },
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
   const { data: shareRoles = [] } = useQuery<ShareRole[]>({
     queryKey: ["/api/dashboard/sharing/roles"],
     queryFn: async () => {
@@ -208,6 +291,47 @@ export default function CustomizableDashboard() {
     saveMutation.mutate(buildDashboardConfiguration(widgets));
   };
 
+  const openWidgetEditor = (widget: DashboardWidget) => {
+    if (widget.widgetKey.startsWith("custom-")) {
+      const definition = customWidgetsQuery.data?.find((item) => item.widgetKey === widget.widgetKey);
+      if (!definition?.canEdit) {
+        showError("У вас нет доступа к редактированию этого пользовательского виджета.");
+        return;
+      }
+      if (isEditing && hasUnsavedChanges) {
+        showError("Сначала сохраните или отмените изменения расположения блоков.");
+        return;
+      }
+      setEditingCustomWidget(definition);
+      setShowInlineWidgetEditor(true);
+      return;
+    }
+
+    startEditing();
+    toast({
+      title: "Настройки блока открыты",
+      description: "Меняйте доступные параметры блока и сохраните дашборд.",
+    });
+  };
+
+  const handleInlineWidgetUpdated = (updatedWidget: WidgetDefinition) => {
+    const nextWidgets = widgets.map((item) => item.widgetKey === updatedWidget.widgetKey
+      ? { ...item, config: updatedWidget.defaultConfig ?? {} }
+      : item);
+    setWidgets(nextWidgets);
+    setHasUnsavedChanges(true);
+    setIsEditing(true);
+    saveMutation.mutate(buildDashboardConfiguration(nextWidgets));
+    void queryClient.invalidateQueries({
+      predicate: (query) =>
+        typeof query.queryKey[0] === "string"
+        && query.queryKey[0].startsWith("/api/dashboard/widget/"),
+    });
+    void queryClient.invalidateQueries({ queryKey: ["/api/dashboard/custom-widget-data"] });
+    void queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widgets/custom"] });
+    void queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widgets/available"] });
+  };
+
   const getDashboardPeriod = () => {
     if (useCustomPeriod && dashboardFrom && dashboardTo && dashboardFrom <= dashboardTo) {
       if (!comparePreviousMonth) return { from: dashboardFrom, to: dashboardTo };
@@ -342,10 +466,7 @@ export default function CustomizableDashboard() {
                   value={dashboardMonth}
                   onChange={(event) => {
                     const monthValue = event.target.value || dashboardMonth;
-                    const [year, month] = monthValue.split("-").map(Number);
                     setDashboardMonth(monthValue);
-                    setDashboardFrom(`${monthValue}-01`);
-                    setDashboardTo(`${monthValue}-${String(new Date(year, month, 0).getDate()).padStart(2, "0")}`);
                   }}
                   className="w-48"
                 />
@@ -451,6 +572,7 @@ export default function CustomizableDashboard() {
                         onMove={moveWidget}
                         onResize={resizeWidget}
                         onConfigChange={updateWidgetConfig}
+                        onEdit={openWidgetEditor}
                         dashboardPeriod={getDashboardPeriod()}
                       />
                     ))}
@@ -479,6 +601,7 @@ export default function CustomizableDashboard() {
               onOpenChange={setShowWidgetSelector}
               onAddWidget={addWidget}
               currentWidgets={widgets.map((widget) => widget.widgetKey)}
+              dashboardPeriod={getDashboardPeriod()}
             />
           )}
         </TabsContent>
@@ -487,6 +610,18 @@ export default function CustomizableDashboard() {
           <TemplateManager />
         </TabsContent>
       </Tabs>
+
+      <CustomWidgetBuilderDialog
+        open={showInlineWidgetEditor}
+        onOpenChange={(open) => {
+          setShowInlineWidgetEditor(open);
+          if (!open) setEditingCustomWidget(null);
+        }}
+        widget={editingCustomWidget}
+        dashboardPeriod={getDashboardPeriod()}
+        onCreated={addWidget}
+        onUpdated={handleInlineWidgetUpdated}
+      />
 
       <Dialog open={showCreateTemplateDialog} onOpenChange={setShowCreateTemplateDialog}>
         <DialogContent>

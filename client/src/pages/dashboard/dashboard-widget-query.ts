@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { DASHBOARD_LIVE_EVENT_WIDGETS } from "./dashboard-realtime";
+import type { DashboardPeriod } from "./types";
 
 export function dashboardWidgetQueryPrefix(widgetKey: string): string {
   return `/api/dashboard/widget/${widgetKey}`;
@@ -7,6 +8,16 @@ export function dashboardWidgetQueryPrefix(widgetKey: string): string {
 
 export function dashboardWidgetRefreshInterval(widgetKey: string): number | false {
   return DASHBOARD_LIVE_EVENT_WIDGETS.has(widgetKey) ? false : 30_000;
+}
+
+export function dashboardPeriodParams(period?: DashboardPeriod): URLSearchParams {
+  const params = new URLSearchParams();
+  if (period) {
+    params.set("range", "custom");
+    params.set("from", period.from);
+    params.set("to", period.to);
+  }
+  return params;
 }
 
 async function fetchDashboardWidget<T>(url: string): Promise<T> {

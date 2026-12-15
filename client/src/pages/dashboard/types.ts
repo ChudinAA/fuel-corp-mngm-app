@@ -51,11 +51,19 @@ export interface DashboardConfiguration {
   updatedAt?: string;
 }
 
+export interface DashboardPeriod {
+  from: string;
+  to: string;
+  compareFrom?: string;
+  compareTo?: string;
+}
+
 export interface WidgetProps {
   widgetKey: string;
   config?: any;
-  dashboardPeriod?: { from: string; to: string; compareFrom?: string; compareTo?: string };
+  dashboardPeriod?: DashboardPeriod;
   onConfigChange?: (config: Record<string, unknown>) => void;
+  onEdit?: () => void;
   onRemove?: () => void;
   isEditMode?: boolean;
 }

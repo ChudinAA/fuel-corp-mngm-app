@@ -5,7 +5,7 @@ import { WidgetProps } from "../../types";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDashboardWidgetQuery } from "../../dashboard-widget-query";
 
-export default function WarehouseAlertsWidget({ isEditMode, onRemove }: WidgetProps) {
+export default function WarehouseAlertsWidget({ isEditMode, onEdit, onRemove }: WidgetProps) {
   const { data, isLoading } = useDashboardWidgetQuery<{ value: number; enabled: boolean }>("warehouse_alerts");
 
   return (
@@ -14,6 +14,7 @@ export default function WarehouseAlertsWidget({ isEditMode, onRemove }: WidgetPr
       description="Проверка вместимости отключена"
       icon={Warehouse}
       isEditMode={isEditMode}
+      onEdit={onEdit}
       onRemove={onRemove}
     >
       {isLoading ? (

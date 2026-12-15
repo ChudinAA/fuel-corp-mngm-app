@@ -75,6 +75,20 @@ test("dashboard summary filters validate bounded custom dates and known keys", (
     to: "2026-02-01",
   }).success, false);
   assert.equal(dashboardSummaryFilterSchema.safeParse({
+    range: "custom",
+    from: "2026-01-01",
+    to: "2026-01-31",
+    compareFrom: "2025-11-01",
+    compareTo: "2025-11-30",
+  }).success, true);
+  assert.equal(dashboardSummaryFilterSchema.safeParse({
+    range: "custom",
+    from: "2026-01-01",
+    to: "2026-01-31",
+    compareFrom: "2025-11-30",
+    compareTo: "2025-11-01",
+  }).success, false);
+  assert.equal(dashboardSummaryFilterSchema.safeParse({
     range: "week",
     unexpected: "ignored?",
   }).success, false);

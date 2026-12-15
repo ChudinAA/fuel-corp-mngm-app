@@ -665,7 +665,9 @@ export function registerDashboardRoutes(app: Express) {
           return res.status(400).json({ message: filters.error.issues[0]?.message ?? "Недопустимый фильтр" });
         }
         const { startDate, endDate } = getSummaryPeriod(filters.data);
-        const previousPeriod = getPreviousSummaryPeriod({ startDate, endDate });
+        const previousPeriod = filters.data.compareFrom && filters.data.compareTo
+          ? { startDate: filters.data.compareFrom, endDate: filters.data.compareTo }
+          : getPreviousSummaryPeriod({ startDate, endDate });
         const module = req.params.widgetKey === "opt_summary" ? "opt" : "refueling";
         const [currentSummary, previousSummary] = await Promise.all([
           storage.analytics.getAssistantAnalyticsSummary(
@@ -702,6 +704,17 @@ export function registerDashboardRoutes(app: Express) {
             totalVolumeTonnes: getSummaryMetricChange(totalVolumeTonnes, previousVolumeTonnes),
           },
         };
+      } else if (["opt_stats", "refueling_stats", "profit_month", "recent_operations"].includes(req.params.widgetKey)) {
+        const filters = dashboardSummaryFilterSchema.safeParse(req.query);
+        if (!filters.success) {
+          return res.status(400).json({ message: filters.error.issues[0]?.message ?? "Недопустимый фильтр" });
+        }
+        const { startDate, endDate } = getSummaryPeriod(filters.data);
+        data = await storage.dashboard.getWidgetData(req.params.widgetKey, {
+          range: "custom",
+          from: startDate,
+          to: endDate,
+        });
       } else {
         data = await storage.dashboard.getWidgetData(req.params.widgetKey);
       }

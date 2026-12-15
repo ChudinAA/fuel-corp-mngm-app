@@ -1,4 +1,4 @@
-import { eq, sql, and, isNull, or } from "drizzle-orm";
+import { eq, sql, and, isNull, or, type SQLWrapper } from "drizzle-orm";
 import { db } from "server/db";
 import {
   opt,
@@ -25,6 +25,15 @@ import {
 } from "../dashboard-contract";
 import { getCustomWidgetKey, getCustomWidgetMetric } from "../custom-widget-contract";
 import { queryCustomWidgetMetric } from "../custom-widget-data";
+
+type DashboardWidgetPeriod = { from?: string; to?: string };
+
+function widgetPeriodConditions(column: SQLWrapper, period?: DashboardWidgetPeriod) {
+  return [
+    period?.from ? sql`${column} >= ${period.from}::date` : undefined,
+    period?.to ? sql`${column} < (${period.to}::date + interval '1 day')` : undefined,
+  ];
+}
 
 export class DashboardStorage implements IDashboardStorage {
   private readonly dashboardConfigVersion = 2;
@@ -102,14 +111,14 @@ export class DashboardStorage implements IDashboardStorage {
     };
   }
 
-  async getRecentOperations(): Promise<any[]> {
+  async getRecentOperations(period?: DashboardWidgetPeriod): Promise<any[]> {
     const operations: any[] = [];
 
     // Получаем последние оптовые сделки
     const optDeals = await db
       .select()
       .from(opt)
-      .where(isNull(opt.deletedAt))
+      .where(and(isNull(opt.deletedAt), ...widgetPeriodConditions(opt.dealDate, period)))
       .orderBy(sql`${opt.createdAt} DESC`)
       .limit(3);
 
@@ -145,7 +154,10 @@ export class DashboardStorage implements IDashboardStorage {
     const refuelings = await db
       .select()
       .from(aircraftRefueling)
-      .where(isNull(aircraftRefueling.deletedAt))
+      .where(and(
+        isNull(aircraftRefueling.deletedAt),
+        ...widgetPeriodConditions(aircraftRefueling.refuelingDate, period),
+      ))
       .orderBy(sql`${aircraftRefueling.createdAt} DESC`)
       .limit(2);
 
@@ -164,7 +176,7 @@ export class DashboardStorage implements IDashboardStorage {
     const movements = await db
       .select()
       .from(movement)
-      .where(isNull(movement.deletedAt))
+      .where(and(isNull(movement.deletedAt), ...widgetPeriodConditions(movement.movementDate, period)))
       .orderBy(sql`${movement.createdAt} DESC`)
       .limit(2);
 
@@ -473,6 +485,9 @@ export class DashboardStorage implements IDashboardStorage {
   ) {
     const result = await queryCustomWidgetMetric(widget.metricKey, config, userId);
     const aggregate = (series: Array<{ value: number; numerator?: number; denominator?: number }>) => {
+      if (result.metric.periodType === "monthly_snapshot") {
+        return series.at(-1)?.value ?? 0;
+      }
       if (result.metric.unit === "%") {
         const numerator = series.reduce((total, item) => total + (item.numerator ?? 0), 0);
         const denominator = series.reduce((total, item) => total + (item.denominator ?? 0), 0);
@@ -485,13 +500,24 @@ export class DashboardStorage implements IDashboardStorage {
     if (config.compareFrom && config.compareTo
       && result.metric.periodType !== "snapshot"
       && result.metric.periodType !== "records") {
-      const comparison = await queryCustomWidgetMetric(widget.metricKey, {
-        ...config,
-        from: config.compareFrom,
-        to: config.compareTo,
-        compareFrom: undefined,
-        compareTo: undefined,
-      }, userId);
+      const comparisonConfig = result.metric.periodType === "monthly_snapshot"
+        ? {
+          ...config,
+          historyFrom: `${config.compareFrom.slice(0, 7)}-01`,
+          historyTo: config.compareTo,
+          from: undefined,
+          to: undefined,
+          compareFrom: undefined,
+          compareTo: undefined,
+        }
+        : {
+          ...config,
+          from: config.compareFrom,
+          to: config.compareTo,
+          compareFrom: undefined,
+          compareTo: undefined,
+        };
+      const comparison = await queryCustomWidgetMetric(widget.metricKey, comparisonConfig, userId);
       previousPeriod = {
         startDate: comparison.startDate,
         endDate: comparison.endDate,
@@ -645,15 +671,15 @@ export class DashboardStorage implements IDashboardStorage {
   async getWidgetData(widgetKey: string, config?: any): Promise<any> {
     switch (widgetKey) {
       case 'opt_stats':
-        return this.getOptStatsWidget();
+        return this.getOptStatsWidget(config);
       case 'refueling_stats':
-        return this.getRefuelingStatsWidget();
+        return this.getRefuelingStatsWidget(config);
       case 'profit_month':
-        return this.getProfitMonthWidget();
+        return this.getProfitMonthWidget(config);
       case 'warehouse_alerts':
         return this.getWarehouseAlertsWidget();
       case 'recent_operations':
-        return this.getRecentOperations();
+        return this.getRecentOperations(config);
       case 'warehouse_balances':
         return this.getWarehouseBalancesWidget();
       case 'week_stats':
@@ -664,50 +690,63 @@ export class DashboardStorage implements IDashboardStorage {
   }
 
   // Вспомогательные методы для виджетов
-  private async getOptStatsWidget() {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayStr = today.toISOString().split("T")[0];
+  private async getOptStatsWidget(period?: DashboardWidgetPeriod) {
+    const today = new Date().toISOString().slice(0, 10);
+    const from = period?.from ?? today;
+    const to = period?.to ?? today;
 
     const [result] = await db
       .select({ count: sql<number>`count(*)` })
       .from(opt)
-      .where(and(eq(opt.createdAt, todayStr), isNull(opt.deletedAt)));
+      .where(and(
+        isNull(opt.deletedAt),
+        ...widgetPeriodConditions(opt.dealDate, { from, to }),
+      ));
 
-    return { value: Number(result?.count || 0) };
+    return { value: Number(result?.count || 0), startDate: from, endDate: to };
   }
 
-  private async getRefuelingStatsWidget() {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayStr = today.toISOString().split("T")[0];
+  private async getRefuelingStatsWidget(period?: DashboardWidgetPeriod) {
+    const today = new Date().toISOString().slice(0, 10);
+    const from = period?.from ?? today;
+    const to = period?.to ?? today;
 
     const [result] = await db
       .select({ count: sql<number>`count(*)` })
       .from(aircraftRefueling)
-      .where(and(eq(aircraftRefueling.refuelingDate, todayStr), isNull(aircraftRefueling.deletedAt)));
+      .where(and(
+        isNull(aircraftRefueling.deletedAt),
+        ...widgetPeriodConditions(aircraftRefueling.refuelingDate, { from, to }),
+      ));
 
-    return { value: Number(result?.count || 0) };
+    return { value: Number(result?.count || 0), startDate: from, endDate: to };
   }
 
-  private async getProfitMonthWidget() {
-    const today = new Date();
-    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-    const monthStartStr = monthStart.toISOString().split("T")[0];
+  private async getProfitMonthWidget(period?: DashboardWidgetPeriod) {
+    const today = new Date().toISOString().slice(0, 10);
+    const monthStart = `${today.slice(0, 7)}-01`;
+    const from = period?.from ?? monthStart;
+    const to = period?.to ?? today;
 
     const [optProfit] = await db
       .select({ total: sql<number>`sum(CAST(${opt.profit} AS DECIMAL))` })
       .from(opt)
-      .where(and(sql`${opt.createdAt} >= ${monthStartStr}`, isNull(opt.deletedAt)));
+      .where(and(
+        isNull(opt.deletedAt),
+        ...widgetPeriodConditions(opt.dealDate, { from, to }),
+      ));
 
     const [refuelingProfit] = await db
       .select({ total: sql<number>`sum(CAST(${aircraftRefueling.profit} AS DECIMAL))` })
       .from(aircraftRefueling)
-      .where(and(sql`${aircraftRefueling.refuelingDate} >= ${monthStartStr}`, isNull(aircraftRefueling.deletedAt)));
+      .where(and(
+        isNull(aircraftRefueling.deletedAt),
+        ...widgetPeriodConditions(aircraftRefueling.refuelingDate, { from, to }),
+      ));
 
     const total = Number(optProfit?.total || 0) + Number(refuelingProfit?.total || 0);
 
-    return { value: total };
+    return { value: total, startDate: from, endDate: to };
   }
 
   private async getWarehouseAlertsWidget() {

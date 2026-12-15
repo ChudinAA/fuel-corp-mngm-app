@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { DASHBOARD_SIZE_OPTIONS, getDashboardWidgetSize, type DashboardWidgetSize } from "../dashboard-layout";
 import { getWidgetComponent } from "./widget-registry";
-import type { DashboardWidget, WidgetProps } from "../types";
+import type { DashboardPeriod, DashboardWidget, WidgetProps } from "../types";
 
 interface SortableDashboardWidgetProps {
   widget: DashboardWidget;
@@ -19,7 +19,8 @@ interface SortableDashboardWidgetProps {
   onMove: (widgetId: string, direction: -1 | 1) => void;
   onResize: (widgetId: string, size: DashboardWidgetSize) => void;
   onConfigChange: (widgetId: string, config: Record<string, unknown>) => void;
-  dashboardPeriod?: { from: string; to: string; compareFrom?: string; compareTo?: string };
+  onEdit: (widget: DashboardWidget) => void;
+  dashboardPeriod?: DashboardPeriod;
 }
 
 const sizeClasses: Record<DashboardWidgetSize, string> = {
@@ -37,6 +38,7 @@ export function SortableDashboardWidget({
   onMove,
   onResize,
   onConfigChange,
+  onEdit,
   dashboardPeriod,
 }: SortableDashboardWidgetProps) {
   const {
@@ -127,6 +129,7 @@ export function SortableDashboardWidget({
               config={widget.config}
               dashboardPeriod={dashboardPeriod}
               isEditMode={isEditing}
+              onEdit={() => onEdit(widget)}
               onRemove={() => onRemove(widget.id)}
               onConfigChange={(config) => onConfigChange(widget.id, config)}
             />

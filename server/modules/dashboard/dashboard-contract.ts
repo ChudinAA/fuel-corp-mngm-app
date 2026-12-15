@@ -14,11 +14,13 @@ const summaryDateFields = {
   range: summaryRangeSchema.optional(),
   from: isoDateSchema.optional(),
   to: isoDateSchema.optional(),
+  compareFrom: isoDateSchema.optional(),
+  compareTo: isoDateSchema.optional(),
   basisId: z.string().uuid().optional(),
 };
 
 function validateSummaryDateFields(
-  value: { range?: string; from?: string; to?: string },
+  value: { range?: string; from?: string; to?: string; compareFrom?: string; compareTo?: string },
   context: z.RefinementCtx,
 ) {
   const hasFrom = Boolean(value.from);
@@ -39,6 +41,20 @@ function validateSummaryDateFields(
     }
   } else if (value.range === "custom") {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "Для пользовательского периода укажите даты начала и окончания" });
+  }
+  const hasCompareFrom = Boolean(value.compareFrom);
+  const hasCompareTo = Boolean(value.compareTo);
+  if (hasCompareFrom !== hasCompareTo) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "Укажите обе даты периода сравнения" });
+  }
+  if (hasCompareFrom && hasCompareTo) {
+    if (value.compareFrom! > value.compareTo!) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Начало периода сравнения не может быть позже окончания" });
+    }
+    const days = (Date.parse(`${value.compareTo}T00:00:00.000Z`) - Date.parse(`${value.compareFrom}T00:00:00.000Z`)) / 86_400_000;
+    if (days > 365) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Период сравнения не может превышать 366 дней" });
+    }
   }
 }
 

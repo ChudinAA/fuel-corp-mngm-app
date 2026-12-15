@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Loader2, Pencil, Play, Plus } from "lucide-react";
+import { CircleHelp, Loader2, Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -8,8 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useErrorModal } from "@/hooks/use-error-modal";
-import type { WidgetDefinition } from "../types";
+import type { DashboardPeriod, WidgetDefinition } from "../types";
 
 const CustomWidgetPreviewChart = lazy(() =>
   import("./custom-widget-preview-chart").then((module) => ({ default: module.CustomWidgetPreviewChart })),
@@ -63,21 +64,45 @@ interface CustomWidgetBuilderDialogProps {
   onCreated: (widget: WidgetDefinition) => void;
   widget?: WidgetDefinition | null;
   onUpdated?: (widget: WidgetDefinition) => void;
+  dashboardPeriod?: DashboardPeriod;
 }
 
-type Range = "week" | "month" | "quarter" | "custom";
 type Visualization = "kpi" | "line" | "bar" | "pie" | "table";
 
-function defaultCustomRange() {
-  const to = new Date();
-  const from = new Date(to);
-  from.setDate(from.getDate() - 29);
-  const localDate = (date: Date) => {
-    const local = new Date(date);
-    local.setMinutes(local.getMinutes() - local.getTimezoneOffset());
-    return local.toISOString().slice(0, 10);
-  };
-  return { from: localDate(from), to: localDate(to) };
+const MODULE_LABELS: Record<string, string> = {
+  opt: "ОПТ",
+  refueling: "Заправки",
+  warehouse: "Склады и данные",
+  planning: "Планирование",
+  logistics: "Перевозка и логистика",
+  exchange: "Биржа",
+  abroad: "Зарубеж",
+};
+
+const BUILDER_STEPS = [
+  { title: "Раздел и данные", help: "Сначала выберите раздел, затем показатель или список записей. Здесь отображаются только доступные вам данные." },
+  { title: "Фильтры", help: "Уточните склады, аэропорты, поля таблицы и группировку. Период всегда берётся с дашборда." },
+  { title: "Вид", help: "Выберите карточку, график или таблицу. Предпросмотр автоматически обновится." },
+  { title: "Название", help: "Назовите блок так, чтобы смысл показателя был понятен вам и коллегам." },
+] as const;
+
+function HelpHint({ text }: { text: string }) {
+  return (
+    <TooltipProvider delayDuration={150}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label={`Подсказка: ${text}`}
+          >
+            <CircleHelp className="h-4 w-4" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-xs">{text}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
 }
 
 async function readResponse<T>(response: Response): Promise<T> {
@@ -92,20 +117,22 @@ export function CustomWidgetBuilderDialog({
   onCreated,
   widget = null,
   onUpdated,
+  dashboardPeriod,
 }: CustomWidgetBuilderDialogProps) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [selectedModule, setSelectedModule] = useState("");
   const [metricKey, setMetricKey] = useState("");
   const [visualization, setVisualization] = useState<Visualization>("kpi");
-  const [range, setRange] = useState<Range>("month");
+  const [activeStep, setActiveStep] = useState(0);
   const [groupBy, setGroupBy] = useState<"day" | "week" | "month">("day");
   const [breakdownBy, setBreakdownBy] = useState<"" | "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty">("");
-  const [customDates, setCustomDates] = useState(defaultCustomRange);
   const [warehouseIds, setWarehouseIds] = useState<string[]>([]);
   const [productTypes, setProductTypes] = useState<Array<"kerosene" | "pvkj">>([]);
   const [basisIds, setBasisIds] = useState<string[]>([]);
   const [rowLimit, setRowLimit] = useState(10);
   const [visibleFields, setVisibleFields] = useState<string[]>([]);
+  const [debouncedPreviewInput, setDebouncedPreviewInput] = useState("");
   const [preview, setPreview] = useState<CustomWidgetPreview | null>(null);
   const { showError, ErrorModalComponent } = useErrorModal();
   const catalogQuery = useQuery<CustomMetricOption[]>({
@@ -137,22 +164,22 @@ export function CustomWidgetBuilderDialog({
     enabled: open && metricKey === EXPENSE_EXECUTION_METRIC,
   });
   const selectedMetric = catalogQuery.data?.find((metric) => metric.key === metricKey);
+  const isRoleSharedWidget = Boolean(widget && "sharedRoleId" in widget && widget.sharedRoleId);
+  const availableModules = [...new Set((catalogQuery.data ?? []).map((metric) => metric.module))];
+  const moduleMetrics = (catalogQuery.data ?? []).filter((metric) => metric.module === selectedModule);
 
   useEffect(() => {
     if (!open) return;
     if (widget) {
       const config = widget.defaultConfig ?? {};
+      setActiveStep(0);
       setName(widget.name);
       setDescription(widget.description ?? "");
       setMetricKey(widget.metricKey ?? "");
+      setSelectedModule(widget.metricKey?.split(".")[0] ?? "");
       setVisualization(widget.visualization ?? "kpi");
-      setRange((config.range as Range) ?? "month");
       setGroupBy((config.groupBy as "day" | "week" | "month") ?? "day");
       setBreakdownBy((config.breakdownBy as "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty") ?? "");
-      setCustomDates({
-        from: typeof config.from === "string" ? config.from : defaultCustomRange().from,
-        to: typeof config.to === "string" ? config.to : defaultCustomRange().to,
-      });
       setWarehouseIds(Array.isArray(config.warehouseIds)
         ? config.warehouseIds.filter((id): id is string => typeof id === "string")
         : []);
@@ -174,14 +201,21 @@ export function CustomWidgetBuilderDialog({
       setBreakdownBy("");
       setRowLimit(10);
       setVisibleFields([]);
+      setSelectedModule("");
+      setMetricKey("");
+      setVisualization("kpi");
+      setActiveStep(0);
     }
   }, [open, widget]);
 
   useEffect(() => {
-    if (open && !widget && !metricKey && catalogQuery.data?.length) {
-      setMetricKey(catalogQuery.data[0].key);
+    if (open && !widget && !selectedModule && catalogQuery.data?.length) {
+      const firstModule = catalogQuery.data[0].module;
+      const firstMetric = catalogQuery.data.find((metric) => metric.module === firstModule);
+      setSelectedModule(firstModule);
+      setMetricKey(firstMetric?.key ?? "");
     }
-  }, [catalogQuery.data, metricKey, open, widget]);
+  }, [catalogQuery.data, open, selectedModule, widget]);
 
   useEffect(() => {
     if (selectedMetric?.periodType === "records" && visibleFields.length === 0) {
@@ -199,27 +233,80 @@ export function CustomWidgetBuilderDialog({
     ...(warehouseIds.length ? { warehouseIds } : {}),
     ...(productTypes.length ? { productTypes } : {}),
     ...(selectedMetric?.key === EXPENSE_EXECUTION_METRIC ? { basisIds } : {}),
-    ...(selectedMetric?.periodType === "snapshot"
-      || selectedMetric?.periodType === "monthly_snapshot"
-      || selectedMetric?.periodType === "records"
-      ? {}
-      : {
-      range,
-      groupBy,
-      ...(range === "custom" ? customDates : {}),
-      }),
+    ...(selectedMetric?.periodType === "period" ? { groupBy } : {}),
   });
 
-  const previewMutation = useMutation({
-    mutationFn: async () => readResponse<CustomWidgetPreview>(await fetch("/api/dashboard/widgets/custom/preview", {
+  const buildPreviewInput = () => {
+    const config = buildConfig();
+    if (selectedMetric?.periodType === "period" || selectedMetric?.periodType === "records") {
+      const period: DashboardPeriod = dashboardPeriod ?? (() => {
+        const today = new Date().toISOString().slice(0, 10);
+        return { from: `${today.slice(0, 7)}-01`, to: today };
+      })();
+      return {
+        metricKey,
+        visualization,
+        config: {
+          ...config,
+          range: "custom",
+          from: period.from,
+          to: period.to,
+          ...(period.compareFrom && period.compareTo
+            ? { compareFrom: period.compareFrom, compareTo: period.compareTo }
+            : {}),
+        },
+      };
+    }
+    if (selectedMetric?.periodType === "monthly_snapshot" && dashboardPeriod) {
+      return {
+        metricKey,
+        visualization,
+        config: {
+          ...config,
+          historyFrom: `${dashboardPeriod.from.slice(0, 7)}-01`,
+          historyTo: dashboardPeriod.to,
+          ...(dashboardPeriod.compareFrom && dashboardPeriod.compareTo
+            ? { compareFrom: dashboardPeriod.compareFrom, compareTo: dashboardPeriod.compareTo }
+            : {}),
+        },
+      };
+    }
+    return { metricKey, visualization, config };
+  };
+
+  const previewInput = JSON.stringify(buildPreviewInput());
+  const canPreview = Boolean(selectedMetric)
+    && (selectedMetric?.periodType !== "records" || visibleFields.length > 0);
+
+  useEffect(() => {
+    if (!open || activeStep < 2 || !canPreview) {
+      setDebouncedPreviewInput("");
+      return;
+    }
+    const timeout = window.setTimeout(() => setDebouncedPreviewInput(previewInput), 350);
+    return () => window.clearTimeout(timeout);
+  }, [activeStep, canPreview, open, previewInput]);
+
+  const previewQuery = useQuery<CustomWidgetPreview>({
+    queryKey: ["/api/dashboard/widgets/custom/preview", debouncedPreviewInput],
+    enabled: Boolean(debouncedPreviewInput && debouncedPreviewInput === previewInput),
+    queryFn: async () => readResponse(await fetch("/api/dashboard/widgets/custom/preview", {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ metricKey, visualization, config: buildConfig() }),
+      body: debouncedPreviewInput,
     })),
-    onSuccess: setPreview,
-    onError: (error) => showError(error instanceof Error ? error.message : "Не удалось загрузить предпросмотр."),
+    retry: false,
   });
+  useEffect(() => {
+    setPreview(null);
+  }, [previewInput, open]);
+
+  useEffect(() => {
+    if (debouncedPreviewInput === previewInput && previewQuery.data) {
+      setPreview(previewQuery.data);
+    }
+  }, [debouncedPreviewInput, previewInput, previewQuery.data]);
 
   const saveMutation = useMutation({
     mutationFn: async () => readResponse<WidgetDefinition>(await fetch(
@@ -250,13 +337,6 @@ export function CustomWidgetBuilderDialog({
     onError: (error) => showError(error instanceof Error ? error.message : "Не удалось сохранить виджет."),
   });
 
-  const canPreview = Boolean(metricKey) && (
-    selectedMetric?.periodType === "snapshot"
-    || selectedMetric?.periodType === "records"
-    || range !== "custom"
-    || Boolean(customDates.from && customDates.to)
-  ) && (selectedMetric?.periodType !== "records" || visibleFields.length > 0);
-
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -264,150 +344,247 @@ export function CustomWidgetBuilderDialog({
           <DialogHeader>
             <DialogTitle>{widget ? "Редактировать виджет" : "Создать свой виджет"}</DialogTitle>
             <DialogDescription>
-              Выберите показатель и вид отображения. Доступны только данные, разрешённые вашей роли.
+              Соберите виджет по шагам. Доступны только данные, разрешённые вашей роли; период берётся с дашборда.
             </DialogDescription>
           </DialogHeader>
 
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Шаги создания виджета">
+            {BUILDER_STEPS.map((step, index) => (
+              <Button
+                key={step.title}
+                type="button"
+                variant={activeStep === index ? "default" : "outline"}
+                size="sm"
+                className="justify-start"
+                disabled={index > activeStep}
+                onClick={() => setActiveStep(index)}
+                aria-current={activeStep === index ? "step" : undefined}
+              >
+                <span className="mr-2 rounded-full border px-1.5 text-xs">{index + 1}</span>
+                {step.title}
+              </Button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <span>Шаг {activeStep + 1} из {BUILDER_STEPS.length}: {BUILDER_STEPS[activeStep].title}</span>
+            <HelpHint text={BUILDER_STEPS[activeStep].help} />
+          </div>
+
           <div className="space-y-4">
-            <div className="grid gap-2">
-              <Label htmlFor="custom-widget-name">Название</Label>
-              <Input
-                id="custom-widget-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                maxLength={120}
-                placeholder={selectedMetric?.label ?? "Например, выручка за месяц"}
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="custom-widget-description">Описание (необязательно)</Label>
-              <Textarea
-                id="custom-widget-description"
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                maxLength={500}
-                rows={2}
-                placeholder="Кратко объясните, что показывает блок"
-              />
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="grid gap-2">
-                <Label>Показатель</Label>
-                <Select value={metricKey} onValueChange={(value) => {
-                  setMetricKey(value);
-                  setBreakdownBy("");
-                  setBasisIds([]);
-                  const metric = catalogQuery.data?.find((item) => item.key === value);
-                  setVisibleFields(metric?.periodType === "records"
-                    ? metric.fields?.map((field) => field.key) ?? []
-                    : []);
-                  if (metric?.periodType === "records" || value === EXPENSE_EXECUTION_METRIC) setVisualization("table");
-                  if (value === "warehouse.monthly_stock_economics") setVisualization("line");
-                  setPreview(null);
-                }}>
-                  <SelectTrigger aria-label="Показатель виджета">
-                    <SelectValue placeholder="Выберите показатель" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(catalogQuery.data ?? []).map((metric) => (
-                      <SelectItem key={metric.key} value={metric.key}>{metric.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {catalogQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить доступные показатели.</p>}
-                {!catalogQuery.isLoading && !catalogQuery.isError && !catalogQuery.data?.length && (
-                  <p className="text-xs text-muted-foreground">Для вашей роли пока нет доступных показателей.</p>
-                )}
-              </div>
-              <div className="grid gap-2">
-                <Label>Отображение</Label>
-                <Select value={visualization} onValueChange={(value: Visualization) => { setVisualization(value); setPreview(null); }}>
-                  <SelectTrigger aria-label="Вид отображения">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="kpi" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records"}>Числовой показатель</SelectItem>
-                    <SelectItem value="line" disabled={selectedMetric?.periodType === "records"}>Линейный график</SelectItem>
-                    <SelectItem value="bar" disabled={selectedMetric?.periodType === "records"}>Столбчатый график</SelectItem>
-                    <SelectItem value="pie" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records"}>Круговая диаграмма</SelectItem>
-                    <SelectItem value="table">Таблица по периодам</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            {selectedMetric?.periodType === "records" ? (
+            {activeStep === 0 && (
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="grid gap-2">
-                  <Label>Число последних строк</Label>
-                  <Select value={String(rowLimit)} onValueChange={(value) => { setRowLimit(Number(value)); setPreview(null); }}>
-                    <SelectTrigger aria-label="Число строк"><SelectValue /></SelectTrigger>
+                  <Label>Раздел</Label>
+                  <Select
+                    value={selectedModule}
+                    onValueChange={(value) => {
+                      const firstMetric = catalogQuery.data?.find((item) => item.module === value);
+                      setSelectedModule(value);
+                      setMetricKey(firstMetric?.key ?? "");
+                      setBreakdownBy("");
+                      setBasisIds([]);
+                      setWarehouseIds([]);
+                      setProductTypes([]);
+                      setVisibleFields(firstMetric?.periodType === "records"
+                        ? firstMetric.fields?.map((field) => field.key) ?? []
+                        : []);
+                      setVisualization(firstMetric?.periodType === "records" ? "table"
+                        : firstMetric?.key === "warehouse.monthly_stock_economics" ? "line" : "kpi");
+                      setPreview(null);
+                    }}
+                  >
+                    <SelectTrigger aria-label="Раздел данных"><SelectValue placeholder="Выберите раздел" /></SelectTrigger>
                     <SelectContent>
-                      {[5, 10, 20, 50].map((count) => <SelectItem key={count} value={String(count)}>{count} строк</SelectItem>)}
+                      {availableModules.map((module) => (
+                        <SelectItem key={module} value={module}>{MODULE_LABELS[module] ?? module}</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
                 <div className="grid gap-2">
-                  <Label>Видимые поля</Label>
-                  <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
-                    {(selectedMetric.fields ?? []).map((field) => (
-                      <label key={field.key} className="flex cursor-pointer items-center gap-2 text-sm">
-                        <Checkbox
-                          checked={visibleFields.includes(field.key)}
-                          onCheckedChange={(checked) => {
-                            setVisibleFields((current) => checked
-                              ? [...current, field.key]
-                              : current.filter((key) => key !== field.key));
-                            setPreview(null);
-                          }}
-                        />
-                        <span>{field.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                  {!visibleFields.length && <p role="alert" className="text-xs text-destructive">Выберите хотя бы одно поле.</p>}
+                  <Label>Что показать</Label>
+                  <Select value={metricKey} onValueChange={(value) => {
+                    setMetricKey(value);
+                    setBreakdownBy("");
+                    setBasisIds([]);
+                    const metric = catalogQuery.data?.find((item) => item.key === value);
+                    setWarehouseIds([]);
+                    setProductTypes([]);
+                    setVisibleFields(metric?.periodType === "records"
+                      ? metric.fields?.map((field) => field.key) ?? []
+                      : []);
+                    if (metric?.periodType === "records" || value === EXPENSE_EXECUTION_METRIC) setVisualization("table");
+                    else if (value === "warehouse.monthly_stock_economics") setVisualization("line");
+                    else setVisualization("kpi");
+                    setPreview(null);
+                  }}>
+                    <SelectTrigger aria-label="Показатель виджета"><SelectValue placeholder="Выберите данные" /></SelectTrigger>
+                    <SelectContent>
+                      {moduleMetrics.map((metric) => (
+                        <SelectItem key={metric.key} value={metric.key}>{metric.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {catalogQuery.isLoading && <p className="text-xs text-muted-foreground">Загружаем доступные показатели…</p>}
+                  {catalogQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить доступные показатели.</p>}
+                  {!catalogQuery.isLoading && !catalogQuery.isError && !catalogQuery.data?.length && (
+                    <p className="text-xs text-muted-foreground">Для вашей роли пока нет доступных показателей.</p>
+                  )}
                 </div>
               </div>
-            ) : selectedMetric?.periodType === "snapshot" || selectedMetric?.periodType === "monthly_snapshot" ? (
-              <div className="space-y-3">
+            )}
+
+            {activeStep === 1 && (
+              <div className="space-y-4">
                 <p className="text-sm text-muted-foreground">
-                  {selectedMetric.periodType === "monthly_snapshot"
-                    ? "Период выбирается при просмотре и не сохраняется в настройке виджета."
-                    : "Показатель отражает текущий остаток на сегодня."}
+                  Источник: <span className="font-medium text-foreground">{selectedMetric?.label ?? "выберите показатель"}</span>.
+                  Период будет взят с дашборда.
                 </p>
-                {selectedMetric.module === "warehouse" && (
-                  <div className="grid gap-2">
-                    <Label>Склады</Label>
-                    <p className="text-xs text-muted-foreground">
-                      Если ничего не выбрано, учитываются все доступные склады.
-                    </p>
-                    <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
-                      {warehousesQuery.isLoading && (
-                        <p className="text-sm text-muted-foreground">Загрузка доступных складов…</p>
-                      )}
-                      {warehousesQuery.isError && (
-                        <p role="alert" className="text-sm text-destructive">Не удалось загрузить доступные склады.</p>
-                      )}
-                      {!warehousesQuery.isLoading && !warehousesQuery.isError && !warehousesQuery.data?.length && (
-                        <p className="text-sm text-muted-foreground">Нет доступных складов.</p>
-                      )}
-                      {Boolean(warehousesQuery.data?.length) && (
-                        <label className="flex cursor-pointer items-center gap-2 border-b pb-2 text-sm font-medium">
-                          <Checkbox
-                            checked={warehouseIds.length === 0}
-                            onCheckedChange={(checked) => {
-                              if (checked) {
-                                setWarehouseIds([]);
+                {selectedMetric?.periodType === "records" ? (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-2">
+                      <Label>Число последних строк</Label>
+                      <Select value={String(rowLimit)} onValueChange={(value) => { setRowLimit(Number(value)); setPreview(null); }}>
+                        <SelectTrigger aria-label="Число строк"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {[5, 10, 20, 50].map((count) => <SelectItem key={count} value={String(count)}>{count} строк</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label>Видимые поля</Label>
+                      <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+                        {(selectedMetric.fields ?? []).map((field) => (
+                          <label key={field.key} className="flex cursor-pointer items-center gap-2 text-sm">
+                            <Checkbox
+                              checked={visibleFields.includes(field.key)}
+                              onCheckedChange={(checked) => {
+                                setVisibleFields((current) => checked
+                                  ? [...current, field.key]
+                                  : current.filter((key) => key !== field.key));
                                 setPreview(null);
-                              }
+                              }}
+                            />
+                            <span>{field.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                      {!visibleFields.length && <p role="alert" className="text-xs text-destructive">Выберите хотя бы одно поле.</p>}
+                    </div>
+                  </div>
+                ) : selectedMetric?.periodType === "snapshot" || selectedMetric?.periodType === "monthly_snapshot" ? (
+                  <div className="space-y-3">
+                    <p className="text-sm text-muted-foreground">
+                      {selectedMetric.periodType === "monthly_snapshot"
+                        ? "График по месяцам автоматически подстроится под период дашборда."
+                        : "Показатель отражает текущий остаток на сегодня."}
+                    </p>
+                    {selectedMetric.module === "warehouse" && (
+                      <div className="grid gap-2">
+                        <Label>Склады</Label>
+                        <p className="text-xs text-muted-foreground">Если ничего не выбрано, учитываются все доступные склады.</p>
+                        <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+                          {warehousesQuery.isLoading && <p className="text-sm text-muted-foreground">Загрузка доступных складов…</p>}
+                          {warehousesQuery.isError && <p role="alert" className="text-sm text-destructive">Не удалось загрузить доступные склады.</p>}
+                          {!warehousesQuery.isLoading && !warehousesQuery.isError && !warehousesQuery.data?.length && (
+                            <p className="text-sm text-muted-foreground">Нет доступных складов.</p>
+                          )}
+                          {Boolean(warehousesQuery.data?.length) && (
+                            <label className="flex cursor-pointer items-center gap-2 border-b pb-2 text-sm font-medium">
+                              <Checkbox checked={warehouseIds.length === 0} onCheckedChange={(checked) => {
+                                if (checked) { setWarehouseIds([]); setPreview(null); }
+                              }} />
+                              <span>Все доступные склады</span>
+                            </label>
+                          )}
+                          {(warehousesQuery.data ?? []).map((warehouse) => (
+                            <label key={warehouse.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                              <Checkbox
+                                checked={warehouseIds.includes(warehouse.id)}
+                                onCheckedChange={(checked) => {
+                                  setWarehouseIds((current) => checked
+                                    ? [...current, warehouse.id]
+                                    : current.filter((id) => id !== warehouse.id));
+                                  setPreview(null);
+                                }}
+                              />
+                              <span>{warehouse.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid gap-2">
+                    <Label>Шаг группировки</Label>
+                    <Select value={groupBy} onValueChange={(value: "day" | "week" | "month") => setGroupBy(value)}>
+                      <SelectTrigger aria-label="Шаг группировки"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="day">По дням</SelectItem>
+                        <SelectItem value="week">По неделям</SelectItem>
+                        <SelectItem value="month">По месяцам</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                {selectedMetric?.key === "warehouse.monthly_stock_economics" && (
+                  <div className="grid gap-2">
+                    <Label>Продукты</Label>
+                    <p className="text-xs text-muted-foreground">Если ничего не выбрано, учитываются оба продукта.</p>
+                    <div className="flex flex-wrap gap-4">
+                      {([
+                        ["kerosene", "Керосин"],
+                        ["pvkj", "ПВКЖ"],
+                      ] as const).map(([productType, label]) => (
+                        <label key={productType} className="flex cursor-pointer items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={productTypes.includes(productType)}
+                            onCheckedChange={(checked) => {
+                              setProductTypes((current) => checked
+                                ? [...current, productType]
+                                : current.filter((item) => item !== productType));
+                              setPreview(null);
                             }}
                           />
-                          <span>Все доступные склады</span>
+                          <span>{label}</span>
                         </label>
-                      )}
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {selectedMetric?.breakdowns?.length ? (
+                  <div className="grid gap-2">
+                    <Label>Группировать по</Label>
+                    <Select
+                      value={breakdownBy || selectedMetric.breakdowns[0]}
+                      onValueChange={(value: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty") => setBreakdownBy(value)}
+                    >
+                      <SelectTrigger aria-label="Группировка данных"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {selectedMetric.breakdowns.map((item) => (
+                          <SelectItem key={item} value={item}>
+                            {item === "time" ? "Периоду"
+                              : item === "basis" ? "Базе / аэропорту"
+                                : item === "warehouse" ? "Складу"
+                                  : item === "seller" ? "Продавцу"
+                                    : item === "status" ? "Состоянию" : item === "carrier" ? "Перевозчику" : "Контрагенту"}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+                {selectedMetric?.module === "planning" && selectedMetric.key !== EXPENSE_EXECUTION_METRIC && (
+                  <div className="grid gap-2">
+                    <Label>Склады</Label>
+                    <p className="text-xs text-muted-foreground">Можно выбрать до 8 складов. Если ничего не выбрано, учитываются все доступные склады.</p>
+                    <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
                       {(warehousesQuery.data ?? []).map((warehouse) => (
                         <label key={warehouse.id} className="flex cursor-pointer items-center gap-2 text-sm">
                           <Checkbox
                             checked={warehouseIds.includes(warehouse.id)}
+                            disabled={!warehouseIds.includes(warehouse.id) && warehouseIds.length >= 8}
                             onCheckedChange={(checked) => {
                               setWarehouseIds((current) => checked
                                 ? [...current, warehouse.id]
@@ -418,158 +595,73 @@ export function CustomWidgetBuilderDialog({
                           <span>{warehouse.name}</span>
                         </label>
                       ))}
+                      {!warehousesQuery.isLoading && !warehousesQuery.data?.length && (
+                        <p className="text-sm text-muted-foreground">Нет доступных складов.</p>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {selectedMetric?.key === EXPENSE_EXECUTION_METRIC && (
+                  <div className="grid gap-2">
+                    <Label>Аэропорты / базы</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Выберите до 8 баз. Период обновляется вместе с периодом дашборда.
+                    </p>
+                    <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+                      {basesQuery.isLoading && <p className="text-sm text-muted-foreground">Загрузка доступных аэропортов…</p>}
+                      {basesQuery.isError && <p role="alert" className="text-sm text-destructive">Не удалось загрузить аэропорты.</p>}
+                      {(basesQuery.data ?? []).map((basis) => (
+                        <label key={basis.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={basisIds.includes(basis.id)}
+                            disabled={!basisIds.includes(basis.id) && basisIds.length >= 8}
+                            onCheckedChange={(checked) => {
+                              setBasisIds((current) => checked
+                                ? [...current, basis.id]
+                                : current.filter((id) => id !== basis.id));
+                              setPreview(null);
+                            }}
+                          />
+                          <span>{basis.name}</span>
+                        </label>
+                      ))}
+                      {!basesQuery.isLoading && !basesQuery.isError && !basesQuery.data?.length && (
+                        <p className="text-sm text-muted-foreground">Нет доступных аэропортов с активными складами.</p>
+                      )}
                     </div>
                   </div>
                 )}
               </div>
-            ) : (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="grid gap-2">
-                  <Label>Период</Label>
-                  <Select value={range} onValueChange={(value: Range) => { setRange(value); setPreview(null); }}>
-                    <SelectTrigger aria-label="Период виджета"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="week">Последние 7 дней</SelectItem>
-                      <SelectItem value="month">Текущий месяц</SelectItem>
-                      <SelectItem value="quarter">Последние 90 дней</SelectItem>
-                      <SelectItem value="custom">Выбрать даты</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="grid gap-2">
-                  <Label>Шаг группировки</Label>
-                  <Select value={groupBy} onValueChange={(value: "day" | "week" | "month") => { setGroupBy(value); setPreview(null); }}>
-                    <SelectTrigger aria-label="Шаг группировки"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="day">По дням</SelectItem>
-                      <SelectItem value="week">По неделям</SelectItem>
-                      <SelectItem value="month">По месяцам</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            )}
-            {selectedMetric?.key === "warehouse.monthly_stock_economics" && (
-              <div className="grid gap-2">
-                <Label>Продукты</Label>
-                <p className="text-xs text-muted-foreground">Если ничего не выбрано, учитываются оба продукта.</p>
-                <div className="flex flex-wrap gap-4">
-                  {([
-                    ["kerosene", "Керосин"],
-                    ["pvkj", "ПВКЖ"],
-                  ] as const).map(([productType, label]) => (
-                    <label key={productType} className="flex cursor-pointer items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={productTypes.includes(productType)}
-                        onCheckedChange={(checked) => {
-                          setProductTypes((current) => checked
-                            ? [...current, productType]
-                            : current.filter((item) => item !== productType));
-                          setPreview(null);
-                        }}
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            )}
-            {selectedMetric?.breakdowns?.length ? (
-              <div className="grid gap-2">
-                <Label>Показывать данные по</Label>
-                <Select
-                  value={breakdownBy || selectedMetric.breakdowns[0]}
-                  onValueChange={(value: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty") => {
-                    setBreakdownBy(value);
-                    setPreview(null);
-                  }}
-                >
-                  <SelectTrigger aria-label="Группировка данных"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {selectedMetric.breakdowns.map((item) => (
-                      <SelectItem key={item} value={item}>
-                        {item === "time" ? "Периоду"
-                          : item === "basis" ? "Базе / аэропорту"
-                            : item === "warehouse" ? "Складу"
-                              : item === "seller" ? "Продавцу"
-                                : item === "status" ? "Состоянию" : item === "carrier" ? "Перевозчику" : "Контрагенту"}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : null}
-            {selectedMetric?.module === "planning" && selectedMetric.key !== EXPENSE_EXECUTION_METRIC && (
-              <div className="grid gap-2">
-                <Label>Склады</Label>
-                <p className="text-xs text-muted-foreground">Можно выбрать до 8 складов. Если ничего не выбрано, учитываются все доступные склады.</p>
-                <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
-                  {(warehousesQuery.data ?? []).map((warehouse) => (
-                    <label key={warehouse.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={warehouseIds.includes(warehouse.id)}
-                        disabled={!warehouseIds.includes(warehouse.id) && warehouseIds.length >= 8}
-                        onCheckedChange={(checked) => {
-                          setWarehouseIds((current) => checked
-                            ? [...current, warehouse.id]
-                            : current.filter((id) => id !== warehouse.id));
-                          setPreview(null);
-                        }}
-                      />
-                      <span>{warehouse.name}</span>
-                    </label>
-                  ))}
-                  {!warehousesQuery.isLoading && !warehousesQuery.data?.length && (
-                    <p className="text-sm text-muted-foreground">Нет доступных складов.</p>
-                  )}
-                </div>
-              </div>
-            )}
-            {selectedMetric?.key === EXPENSE_EXECUTION_METRIC && (
-              <div className="grid gap-2">
-                <Label>Аэропорты / базы</Label>
-                <p className="text-xs text-muted-foreground">
-                  Выберите до 8 баз. При просмотре блока можно менять выбор и период без изменения сохранённых настроек.
-                </p>
-                <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
-                  {basesQuery.isLoading && <p className="text-sm text-muted-foreground">Загрузка доступных аэропортов…</p>}
-                  {basesQuery.isError && <p role="alert" className="text-sm text-destructive">Не удалось загрузить аэропорты.</p>}
-                  {(basesQuery.data ?? []).map((basis) => (
-                    <label key={basis.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={basisIds.includes(basis.id)}
-                        disabled={!basisIds.includes(basis.id) && basisIds.length >= 8}
-                        onCheckedChange={(checked) => {
-                          setBasisIds((current) => checked
-                            ? [...current, basis.id]
-                            : current.filter((id) => id !== basis.id));
-                          setPreview(null);
-                        }}
-                      />
-                      <span>{basis.name}</span>
-                    </label>
-                  ))}
-                  {!basesQuery.isLoading && !basesQuery.isError && !basesQuery.data?.length && (
-                    <p className="text-sm text-muted-foreground">Нет доступных аэропортов с активными складами.</p>
-                  )}
-                </div>
-              </div>
-            )}
-            {selectedMetric?.periodType === "period" && range === "custom" && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="grid gap-2 text-sm">
-                  <span>С</span>
-                  <Input type="date" value={customDates.from} max={customDates.to} onChange={(event) => { setCustomDates((current) => ({ ...current, from: event.target.value })); setPreview(null); }} />
-                </label>
-                <label className="grid gap-2 text-sm">
-                  <span>По</span>
-                  <Input type="date" value={customDates.to} min={customDates.from} onChange={(event) => { setCustomDates((current) => ({ ...current, to: event.target.value })); setPreview(null); }} />
-                </label>
-              </div>
             )}
 
-            {preview && (
-              <div className="rounded-lg border bg-muted/20 p-4" aria-live="polite">
+            {activeStep === 2 && (
+              <div className="space-y-4">
+                <div className="grid gap-2">
+                  <Label>Форма отображения</Label>
+                  <Select value={visualization} onValueChange={(value: Visualization) => setVisualization(value)}>
+                    <SelectTrigger aria-label="Вид отображения"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="kpi" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records"}>Числовой показатель</SelectItem>
+                      <SelectItem value="line" disabled={selectedMetric?.periodType === "records"}>Линейный график</SelectItem>
+                      <SelectItem value="bar" disabled={selectedMetric?.periodType === "records"}>Столбчатая диаграмма</SelectItem>
+                      <SelectItem value="pie" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records"}>Круговая диаграмма</SelectItem>
+                      <SelectItem value="table">Таблица</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div aria-live="polite">
+                  {previewQuery.isFetching && (
+                    <div className="flex items-center gap-2 rounded-md border p-4 text-sm text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin" /> Обновляем предпросмотр…
+                    </div>
+                  )}
+                  {previewQuery.isError && (
+                    <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">
+                      {previewQuery.error instanceof Error ? previewQuery.error.message : "Не удалось обновить предпросмотр."}
+                    </p>
+                  )}
+                  {preview && (
+                    <div className="rounded-lg border bg-muted/20 p-4">
                 <div className="mb-2 text-sm font-medium">Предпросмотр · {preview.startDate} — {preview.endDate}</div>
                 {selectedMetric?.periodType === "records"
                   ? <div className="text-sm text-muted-foreground">{preview.records?.length ?? 0} строк · последние записи</div>
@@ -650,15 +742,83 @@ export function CustomWidgetBuilderDialog({
             )}
           </div>
 
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button type="button" variant="outline" onClick={() => previewMutation.mutate()} disabled={!canPreview || previewMutation.isPending}>
-              {previewMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
-              Предпросмотр
-            </Button>
-            <Button type="button" onClick={() => saveMutation.mutate()} disabled={!name.trim() || !canPreview || !selectedMetric || saveMutation.isPending}>
-              {saveMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : widget ? <Pencil className="mr-2 h-4 w-4" /> : <Plus className="mr-2 h-4 w-4" />}
-              {widget ? "Сохранить изменения" : "Сохранить виджет"}
-            </Button>
+              </div>
+            )}
+
+            {activeStep === 3 && (
+              <div className="space-y-4">
+                <div className="rounded-md border bg-muted/30 p-3 text-sm">
+                  <div className="font-medium">{selectedMetric?.label}</div>
+                  <div className="mt-1 text-muted-foreground">
+                    {visualization === "kpi" ? "Числовой показатель"
+                      : visualization === "line" ? "Линейный график"
+                        : visualization === "bar" ? "Столбчатая диаграмма"
+                          : visualization === "pie" ? "Круговая диаграмма" : "Таблица"}
+                    {" · "}{dashboardPeriod?.from ?? "текущий месяц"} — {dashboardPeriod?.to ?? "сегодня"}
+                  </div>
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="custom-widget-name">Название</Label>
+                  <Input
+                    id="custom-widget-name"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    maxLength={120}
+                    placeholder={selectedMetric?.label ?? "Например, выручка за месяц"}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="custom-widget-description">Описание (необязательно)</Label>
+                  <Textarea
+                    id="custom-widget-description"
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
+                    maxLength={500}
+                    rows={2}
+                    placeholder="Кратко объясните, что показывает блок"
+                  />
+                </div>
+                {isRoleSharedWidget && (
+                  <p className="rounded-md border border-amber-500/40 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+                    Виджет опубликован для команды. Новые показатель и отображение будут видны участникам роли; их личные фильтры и раскладка не изменятся.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2 sm:justify-between">
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setActiveStep((step) => Math.max(0, step - 1))}
+                disabled={activeStep === 0 || saveMutation.isPending}
+              >
+                Назад
+              </Button>
+              {activeStep < BUILDER_STEPS.length - 1 && (
+                <Button
+                  type="button"
+                  onClick={() => setActiveStep((step) => Math.min(BUILDER_STEPS.length - 1, step + 1))}
+                  disabled={!selectedMetric || (activeStep === 1 && !canPreview)}
+                >
+                  Далее
+                </Button>
+              )}
+            </div>
+            {activeStep === BUILDER_STEPS.length - 1 && (
+              <Button
+                type="button"
+                onClick={() => saveMutation.mutate()}
+                disabled={!name.trim() || !canPreview || !selectedMetric || saveMutation.isPending}
+              >
+                {saveMutation.isPending
+                  ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  : widget ? <Pencil className="mr-2 h-4 w-4" /> : <Plus className="mr-2 h-4 w-4" />}
+                {widget ? "Сохранить изменения" : "Добавить на дашборд"}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
