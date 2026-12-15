@@ -45,3 +45,10 @@ GET /api/logistics-plan/calendar now also returns `unassignedDemands` — enrich
 - `logistics_plan_routes.status` = 'auto' | 'manual' — must preserve 'manual' on re-sync
 - Warehouse→basis via `warehouseBases` junction table (warehouseId → baseId, take first row)
 - АС carrier identified by name regex, not a flag in the DB
+
+### Counterparty gate for plan entries
+Income and expense entries without `counterpartyId` remain in the active sync snapshot, but neither the auto-assignment engine nor the unassigned-demand list should expose them until a supplier or customer is set. Editing the counterparty already triggers auto-resync for the active month and scenario.
+
+**Why:** Logistics must not receive incomplete shipments, while retaining the source entry lets the active plan pick it up automatically after the missing party is added.
+
+**How to apply:** When changing route or unassigned-demand filtering, preserve the full snapshot and apply the counterparty gate to both outputs.

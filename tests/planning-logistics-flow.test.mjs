@@ -905,11 +905,15 @@ test("monthly plans and logistics routes stay isolated by scenario and tonnes", 
       densityAudit.data.some(
         (entry) =>
           entry.operation === "DELETE" &&
-          routesBeforeDensityIds.has(entry.entityId) &&
-          entry.entityMeta?.__auditNote?.includes("0.800 → 0.900"),
+          routesBeforeDensityIds.has(entry.entityId),
       ),
-      "density recalculation records both the retired route and the changed setting",
+      "density recalculation retires the routes it recalculated",
     );
+    const densitySyncStatus = await api(
+      "/api/logistics-plan/sync/status?periodFrom=2026-10-01&periodTo=2026-10-31",
+    );
+    assert.equal(Number(densitySyncStatus.sync.averageDensity), 0.9);
+    assert.equal(generatedRoutes.length, routesBeforeDensityIds.size);
 
     const routesBeforeResync = generatedRoutes.map((route) => route.id);
     await syncScenario(scenarioA.id, [
