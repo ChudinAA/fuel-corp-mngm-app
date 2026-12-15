@@ -154,6 +154,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
   }));
   const [monthlyDates, setMonthlyDates] = useState(defaultMonthlyHistoryRange);
   const [stockSeriesMode, setStockSeriesMode] = useState<"total" | "warehouse_product">("total");
+  const [hiddenWarehouseProductSeries, setHiddenWarehouseProductSeries] = useState<string[]>([]);
   const params = new URLSearchParams();
   for (const key of ["range", "from", "to", "historyFrom", "historyTo", "basisId", "groupBy"] as const) {
     const value = config?.[key];
@@ -454,7 +455,6 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                         />
                       ) : (
                         <>
-                          <Legend wrapperStyle={{ fontSize: 10 }} />
                           {warehouseProductSeries.map((item, index) => (
                             <Line
                               key={item.key}
@@ -465,6 +465,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                               strokeWidth={2}
                               dot={false}
                               connectNulls
+                              hide={hiddenWarehouseProductSeries.includes(item.key)}
                             />
                           ))}
                         </>
@@ -472,6 +473,40 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
+                {stockSeriesMode === "warehouse_product" && warehouseProductSeries.length > 0 && (
+                  <div
+                    className="flex max-h-24 flex-wrap gap-x-3 gap-y-1 overflow-y-auto text-xs"
+                    role="group"
+                    aria-label="Линии графика по складам и продуктам"
+                  >
+                    {warehouseProductSeries.map((item, index) => {
+                      const hidden = hiddenWarehouseProductSeries.includes(item.key);
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          aria-pressed={!hidden}
+                          aria-label={`${hidden ? "Показать" : "Скрыть"} линию ${item.label}`}
+                          onClick={() => setHiddenWarehouseProductSeries((current) => (
+                            current.includes(item.key)
+                              ? current.filter((key) => key !== item.key)
+                              : [...current, item.key]
+                          ))}
+                          className={`inline-flex items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-accent ${
+                            hidden ? "text-muted-foreground line-through" : ""
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="h-0.5 w-3 shrink-0"
+                            style={{ backgroundColor: `hsl(${(index * 67 + 18) % 360} 65% 48%)` }}
+                          />
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 <div className="max-h-64 overflow-auto">
                   <table className="w-full text-xs">
                     <thead className="sticky top-0 bg-background text-left text-muted-foreground">
