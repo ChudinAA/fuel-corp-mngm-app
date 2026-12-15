@@ -15,7 +15,11 @@ import {
   refuelingAbroad,
 } from "@shared/schema";
 import { optMassTonnesSql } from "../opt/opt-mass-sql";
-import { getCustomWidgetMetric, getCustomWidgetRecordSource } from "./custom-widget-contract";
+import {
+  CUSTOM_WIDGET_BUILDER_SOURCES,
+  getCustomWidgetMetric,
+  getCustomWidgetRecordSource,
+} from "./custom-widget-contract";
 import { planEntries } from "../planning/entities/planning";
 import { PlanningStorage } from "../planning/storage/planning-storage";
 import {
@@ -53,7 +57,165 @@ type CustomWidgetConfig = {
   productTypes?: Array<"kerosene" | "pvkj">;
   basisIds?: string[];
   stockSeriesMode?: "total" | "warehouse_product";
+  builder?: {
+    dimension: string;
+    measure?: string;
+    aggregation: "sum" | "average" | "count";
+    filters: Array<{
+      field: string;
+      operator: "eq" | "neq" | "contains" | "gt" | "gte" | "lt" | "lte";
+      value: string;
+    }>;
+  };
 };
+
+async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig, userId?: string) {
+  const source = CUSTOM_WIDGET_BUILDER_SOURCES.find((item) => item.key === metricKey);
+  if (!source || !config.builder) return null;
+  const builder = config.builder;
+  const { startDate, endDate } = resolvePeriod(config);
+  const endExclusive = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
+    .toISOString().slice(0, 10);
+  const groupBy = config.groupBy ?? "day";
+  let expressions: Record<string, SQLWrapper>;
+  let sourceKind: "opt" | "refueling" | "warehouse";
+  let conditions: Array<SQLWrapper | undefined>;
+
+  if (metricKey === "builder.opt") {
+    expressions = {
+      date: opt.dealDate,
+      supplier: suppliers.name,
+      buyer: customers.name,
+      basis: bases.name,
+      product: opt.productType,
+      volume: opt.quantityTonnes,
+      amount: opt.saleAmount,
+      profit: opt.profit,
+    };
+    sourceKind = "opt";
+    conditions = [
+      gte(opt.dealDate, startDate),
+      lt(opt.dealDate, endExclusive),
+      isNull(opt.deletedAt),
+      eq(opt.isDraft, false),
+    ];
+  } else if (metricKey === "builder.refueling") {
+    expressions = {
+      date: aircraftRefueling.refuelingDate,
+      aircraft: aircraftRefueling.aircraftNumber,
+      flight: aircraftRefueling.flightNumber,
+      buyer: customers.name,
+      basis: bases.name,
+      product: aircraftRefueling.productType,
+      volume: aircraftRefueling.quantityTonnes,
+      amount: aircraftRefueling.saleAmount,
+      profit: aircraftRefueling.profit,
+    };
+    sourceKind = "refueling";
+    conditions = [
+      gte(aircraftRefueling.refuelingDate, startDate),
+      lt(aircraftRefueling.refuelingDate, endExclusive),
+      isNull(aircraftRefueling.deletedAt),
+      eq(aircraftRefueling.isDraft, false),
+      or(isNull(aircraftRefueling.warehouseId), sql`${warehouses.equipmentType} <> 'lik'`),
+    ];
+  } else {
+    expressions = {
+      date: sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})`,
+      warehouse: warehouses.name,
+      type: warehouseTransactions.transactionType,
+      product: warehouseTransactions.productType,
+      quantity: warehouseTransactions.quantityTonnes,
+      amount: warehouseTransactions.sum,
+    };
+    sourceKind = "warehouse";
+    const accessRows = userId
+      ? await db.select({ warehouseId: userWarehouseAccess.warehouseId })
+        .from(userWarehouseAccess)
+        .where(eq(userWarehouseAccess.userId, userId))
+      : [];
+    const allowedLikIds = accessRows.map((row) => row.warehouseId);
+    const warehouseScope = allowedLikIds.length
+      ? or(sql`${warehouses.equipmentType} <> 'lik'`, inArray(warehouses.id, allowedLikIds))
+      : sql`${warehouses.equipmentType} <> 'lik'`;
+    const transactionDate = sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})`;
+    conditions = [
+      sql`${transactionDate} >= ${startDate}::date`,
+      sql`${transactionDate} < ${endExclusive}::date`,
+      isNull(warehouseTransactions.deletedAt),
+      isNull(warehouses.deletedAt),
+      eq(warehouses.isActive, true),
+      warehouseScope,
+    ];
+  }
+
+  const dimensionField = source.fields.find((field) => field.key === builder.dimension)!;
+  const dimensionExpression = expressions[builder.dimension];
+  const groupedDate = dimensionField.kind === "date"
+    ? groupBy === "week"
+      ? sql`date_trunc('week', ${dimensionExpression}::timestamp)`
+      : groupBy === "month"
+        ? sql`date_trunc('month', ${dimensionExpression}::timestamp)`
+        : sql`date_trunc('day', ${dimensionExpression}::timestamp)`
+    : sql`${dimensionExpression}`;
+  const labelExpression = dimensionField.kind === "date"
+    ? sql<string>`to_char(${groupedDate}, 'YYYY-MM-DD')`
+    : sql<string>`COALESCE(${dimensionExpression}::text, 'Не указано')`;
+  const measureExpression = builder.measure ? expressions[builder.measure] : undefined;
+  const aggregateExpression = builder.aggregation === "count"
+    ? sql`COUNT(*)`
+    : builder.aggregation === "average"
+      ? sql`COALESCE(AVG(CAST(${measureExpression ?? sql`0`} AS NUMERIC)), 0)`
+      : sql`COALESCE(SUM(CAST(${measureExpression ?? sql`0`} AS NUMERIC)), 0)`;
+  const filterConditions = builder.filters.map(({ field, operator, value }) => {
+    const expression = expressions[field];
+    switch (operator) {
+      case "contains": return sql`${expression} ILIKE ${`%${value}%`}`;
+      case "neq": return sql`${expression} <> ${value}`;
+      case "gt": return sql`${expression} > ${value}`;
+      case "gte": return sql`${expression} >= ${value}`;
+      case "lt": return sql`${expression} < ${value}`;
+      case "lte": return sql`${expression} <= ${value}`;
+      default: return sql`${expression} = ${value}`;
+    }
+  });
+  const selection = {
+    label: labelExpression,
+    value: sql<string>`${aggregateExpression}::text`,
+  };
+  const rows: Array<{ label: string | null; value: string | null }> = sourceKind === "opt"
+    ? await db.select(selection).from(opt)
+      .leftJoin(suppliers, eq(opt.supplierId, suppliers.id))
+      .leftJoin(customers, eq(opt.buyerId, customers.id))
+      .leftJoin(bases, eq(opt.basisId, bases.id))
+      .where(and(...conditions, ...filterConditions))
+      .groupBy(groupedDate)
+      .orderBy(groupedDate)
+      .limit(100)
+    : sourceKind === "refueling"
+      ? await db.select(selection).from(aircraftRefueling)
+        .leftJoin(warehouses, eq(aircraftRefueling.warehouseId, warehouses.id))
+        .leftJoin(customers, eq(aircraftRefueling.buyerId, customers.id))
+        .leftJoin(bases, eq(aircraftRefueling.basisId, bases.id))
+        .where(and(...conditions, ...filterConditions))
+        .groupBy(groupedDate)
+        .orderBy(groupedDate)
+        .limit(100)
+      : await db.select(selection).from(warehouseTransactions)
+        .innerJoin(warehouses, eq(warehouseTransactions.warehouseId, warehouses.id))
+        .where(and(...conditions, ...filterConditions))
+        .groupBy(groupedDate)
+        .orderBy(groupedDate)
+        .limit(100);
+  const measure = source.fields.find((field) => field.key === builder.measure) as { unit?: string } | undefined;
+  const unit = builder.aggregation === "count" ? "шт." : measure?.unit ?? source.unit;
+  return {
+    metric: { ...source, label: `${source.label}: ${dimensionField.label}`, unit },
+    startDate,
+    endDate,
+    series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })),
+  };
+}
 
 function recordPeriodConditions(column: SQLWrapper, config: CustomWidgetConfig) {
   return [
@@ -534,6 +696,8 @@ function getPreviousPeriod(startDate: string, endDate: string) {
 export async function queryCustomWidgetMetric(metricKey: string, config: CustomWidgetConfig, userId?: string) {
   const metric = getCustomWidgetMetric(metricKey);
   if (!metric) throw new Error("Unsupported custom dashboard metric");
+  const builderResult = await queryBuilderSource(metricKey, config, userId);
+  if (builderResult) return builderResult;
   const recentRecords = await queryRecentRecords(metricKey, config, userId);
   if (recentRecords) return recentRecords;
 

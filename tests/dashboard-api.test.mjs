@@ -990,7 +990,122 @@ test("dashboard configurations and templates remain personal and permission-filt
     body: JSON.stringify({ metricKey: "records.exchange_deals", visualization: "table", config: { rowLimit: 5, visibleFields: ["number"] } }),
   });
   assert.equal(deniedExchangePreview.response.status, 403);
+  assert.equal(movementOnlyCatalog.body.some((item) => item.key === "builder.opt"), false);
+  const deniedBuilderPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "builder.opt",
+      visualization: "bar",
+      config: {
+        range: "custom",
+        from: "2026-01-01",
+        to: "2026-01-31",
+        builder: { dimension: "basis", measure: "amount", aggregation: "sum", filters: [] },
+      },
+    }),
+  });
+  assert.equal(deniedBuilderPreview.response.status, 403);
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [customMetricRole.rows[0].id, registeredUser.id]);
+  const builderCatalog = await api("/api/dashboard/widgets/custom/catalog");
+  assert.ok(builderCatalog.body.some((item) => item.key === "builder.opt"
+    && item.fields.some((field) => field.key === "amount" && field.kind === "measure")));
+  const builderConfig = {
+    range: "custom",
+    from: "2026-01-01",
+    to: "2026-01-31",
+    compareFrom: "2025-12-01",
+    compareTo: "2025-12-31",
+    groupBy: "month",
+    builder: {
+      dimension: "basis",
+      measure: "amount",
+      aggregation: "sum",
+      filters: [{ field: "buyer", operator: "contains", value: `dashboard-buyer-${testSuffix}` }],
+    },
+  };
+  const builderPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "builder.opt", visualization: "bar", config: builderConfig }),
+  });
+  assert.equal(builderPreview.response.status, 200);
+  assert.equal(builderPreview.body.value, 400, "the selected buyer filter should only include matching January deals");
+  assert.equal(builderPreview.body.previousPeriod.value, 50, "comparison should apply the same builder filters to its own dates");
+  const averageBuilderPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "builder.opt",
+      visualization: "line",
+      config: {
+        range: "custom",
+        from: "2026-01-01",
+        to: "2026-01-31",
+        groupBy: "month",
+        builder: {
+          dimension: "date",
+          measure: "volume",
+          aggregation: "average",
+          filters: builderConfig.builder.filters,
+        },
+      },
+    }),
+  });
+  assert.equal(averageBuilderPreview.response.status, 200);
+  assert.equal(averageBuilderPreview.body.series[0]?.value, 2);
+  const countBuilderPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "builder.opt",
+      visualization: "bar",
+      config: {
+        range: "custom",
+        from: "2026-01-01",
+        to: "2026-01-31",
+        groupBy: "month",
+        builder: {
+          dimension: "date",
+          aggregation: "count",
+          filters: builderConfig.builder.filters,
+        },
+      },
+    }),
+  });
+  assert.equal(countBuilderPreview.response.status, 200);
+  assert.equal(countBuilderPreview.body.series[0]?.value, 2);
+  const invalidBuilderPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "builder.opt",
+      visualization: "bar",
+      config: {
+        ...builderConfig,
+        builder: {
+          ...builderConfig.builder,
+          dimension: "opt.sale_amount",
+          filters: [{ field: "profit", operator: "gte", value: "1; DROP TABLE opt" }],
+        },
+      },
+    }),
+  });
+  assert.equal(invalidBuilderPreview.response.status, 400);
+  const builderWidget = await api("/api/dashboard/widgets/custom", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "ОПТ по базам",
+      metricKey: "builder.opt",
+      visualization: "bar",
+      defaultConfig: {
+        groupBy: "month",
+        builder: builderConfig.builder,
+      },
+    }),
+  });
+  assert.equal(builderWidget.response.status, 201);
+  assert.deepEqual(builderWidget.body.defaultConfig.builder, builderConfig.builder);
+  const savedBuilderData = await api(
+    `/api/dashboard/widget/${builderWidget.body.widgetKey}?range=custom&from=2026-01-01&to=2026-01-31`,
+  );
+  assert.equal(savedBuilderData.response.status, 200);
+  assert.equal(savedBuilderData.body.value, 400, "saved grouping and filters should drive the widget data");
   const recordsPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({

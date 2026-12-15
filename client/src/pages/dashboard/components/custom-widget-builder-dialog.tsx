@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CircleHelp, Loader2, Pencil, Plus } from "lucide-react";
+import { CircleHelp, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -23,7 +23,13 @@ interface CustomMetricOption {
   unit: string;
   periodType: "snapshot" | "period" | "monthly_snapshot" | "records";
   breakdowns: Array<"time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty">;
-  fields?: Array<{ key: string; label: string }>;
+  fields?: Array<{ key: string; label: string; kind?: "dimension" | "measure" | "date"; unit?: string }>;
+}
+
+interface CustomWidgetBuilderFilter {
+  field: string;
+  operator: "eq" | "neq" | "contains" | "gt" | "gte" | "lt" | "lte";
+  value: string;
 }
 
 interface CustomWidgetWarehouseOption {
@@ -142,6 +148,10 @@ export function CustomWidgetBuilderDialog({
   const [basisIds, setBasisIds] = useState<string[]>([]);
   const [rowLimit, setRowLimit] = useState(10);
   const [visibleFields, setVisibleFields] = useState<string[]>([]);
+  const [builderDimension, setBuilderDimension] = useState("");
+  const [builderMeasure, setBuilderMeasure] = useState("");
+  const [builderAggregation, setBuilderAggregation] = useState<"sum" | "average" | "count">("sum");
+  const [builderFilters, setBuilderFilters] = useState<CustomWidgetBuilderFilter[]>([]);
   const [debouncedPreviewInput, setDebouncedPreviewInput] = useState("");
   const [preview, setPreview] = useState<CustomWidgetPreview | null>(null);
   const { showError, ErrorModalComponent } = useErrorModal();
@@ -174,6 +184,9 @@ export function CustomWidgetBuilderDialog({
     enabled: open && metricKey === EXPENSE_EXECUTION_METRIC,
   });
   const selectedMetric = catalogQuery.data?.find((metric) => metric.key === metricKey);
+  const isBuilderSource = metricKey.startsWith("builder.");
+  const builderDimensions = selectedMetric?.fields?.filter((field) => field.kind === "dimension" || field.kind === "date") ?? [];
+  const builderMeasures = selectedMetric?.fields?.filter((field) => field.kind === "measure") ?? [];
   const isRoleSharedWidget = Boolean(widget && "sharedRoleId" in widget && widget.sharedRoleId);
   const availableModules = [...new Set((catalogQuery.data ?? []).map((metric) => metric.module))];
   const moduleMetrics = (catalogQuery.data ?? []).filter((metric) => metric.module === selectedModule);
@@ -203,6 +216,16 @@ export function CustomWidgetBuilderDialog({
       setVisibleFields(Array.isArray(config.visibleFields)
         ? config.visibleFields.filter((field): field is string => typeof field === "string")
         : []);
+      const builderConfig = config.builder as {
+        dimension?: string;
+        measure?: string;
+        aggregation?: "sum" | "average" | "count";
+        filters?: CustomWidgetBuilderFilter[];
+      } | undefined;
+      setBuilderDimension(builderConfig?.dimension ?? "");
+      setBuilderMeasure(builderConfig?.measure ?? "");
+      setBuilderAggregation(builderConfig?.aggregation ?? "sum");
+      setBuilderFilters(Array.isArray(builderConfig?.filters) ? builderConfig.filters : []);
       setPreview(null);
     } else {
       setWarehouseIds([]);
@@ -211,6 +234,10 @@ export function CustomWidgetBuilderDialog({
       setBreakdownBy("");
       setRowLimit(10);
       setVisibleFields([]);
+      setBuilderDimension("");
+      setBuilderMeasure("");
+      setBuilderAggregation("sum");
+      setBuilderFilters([]);
       setSelectedModule("");
       setMetricKey("");
       setVisualization("kpi");
@@ -228,12 +255,27 @@ export function CustomWidgetBuilderDialog({
   }, [catalogQuery.data, open, selectedModule, widget]);
 
   useEffect(() => {
+    if (!isBuilderSource || builderDimension) return;
+    setBuilderDimension(builderDimensions[0]?.key ?? "");
+    setBuilderMeasure(builderMeasures[0]?.key ?? "");
+  }, [builderDimensions, builderDimension, builderMeasures, isBuilderSource]);
+
+  useEffect(() => {
     if (selectedMetric?.periodType === "records" && visibleFields.length === 0) {
       setVisibleFields(selectedMetric.fields?.map((field) => field.key) ?? []);
     }
   }, [selectedMetric, visibleFields.length]);
 
   const buildConfig = () => ({
+    ...(isBuilderSource ? {
+      builder: {
+        dimension: builderDimension,
+        ...(builderAggregation !== "count" ? { measure: builderMeasure } : {}),
+        aggregation: builderAggregation,
+        filters: builderFilters,
+      },
+      ...(builderDimensions.find((field) => field.key === builderDimension)?.kind === "date" ? { groupBy } : {}),
+    } : {}),
     ...(selectedMetric?.periodType === "records"
       ? { rowLimit, visibleFields }
       : {}),
@@ -286,6 +328,9 @@ export function CustomWidgetBuilderDialog({
 
   const previewInput = JSON.stringify(buildPreviewInput());
   const canPreview = Boolean(selectedMetric)
+    && (!isBuilderSource || Boolean(builderDimension && (
+      builderAggregation === "count" || builderMeasure
+    )) && builderFilters.every((filter) => filter.value.trim()))
     && (selectedMetric?.periodType !== "records" || visibleFields.length > 0);
 
   useEffect(() => {
@@ -398,6 +443,10 @@ export function CustomWidgetBuilderDialog({
                       setVisibleFields(firstMetric?.periodType === "records"
                         ? firstMetric.fields?.map((field) => field.key) ?? []
                         : []);
+                      setBuilderDimension(firstMetric?.fields?.find((field) => field.kind === "date" || field.kind === "dimension")?.key ?? "");
+                      setBuilderMeasure(firstMetric?.fields?.find((field) => field.kind === "measure")?.key ?? "");
+                      setBuilderAggregation("sum");
+                      setBuilderFilters([]);
                       setVisualization(firstMetric?.periodType === "records" ? "table"
                         : firstMetric?.key === "warehouse.monthly_stock_economics" ? "line" : "kpi");
                       setPreview(null);
@@ -423,6 +472,10 @@ export function CustomWidgetBuilderDialog({
                     setVisibleFields(metric?.periodType === "records"
                       ? metric.fields?.map((field) => field.key) ?? []
                       : []);
+                    setBuilderDimension(metric?.fields?.find((field) => field.kind === "date" || field.kind === "dimension")?.key ?? "");
+                    setBuilderMeasure(metric?.fields?.find((field) => field.kind === "measure")?.key ?? "");
+                    setBuilderAggregation("sum");
+                    setBuilderFilters([]);
                     if (metric?.periodType === "records" || value === EXPENSE_EXECUTION_METRIC) setVisualization("table");
                     else if (value === "warehouse.monthly_stock_economics") setVisualization("line");
                     else setVisualization("kpi");
@@ -450,7 +503,132 @@ export function CustomWidgetBuilderDialog({
                   Источник: <span className="font-medium text-foreground">{selectedMetric?.label ?? "выберите показатель"}</span>.
                   Период будет взят с дашборда.
                 </p>
-                {selectedMetric?.periodType === "records" ? (
+                {isBuilderSource ? (
+                  <div className="space-y-4">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="grid gap-2">
+                        <Label>Ось и группировка</Label>
+                        <Select value={builderDimension} onValueChange={(value) => {
+                          setBuilderDimension(value);
+                          setPreview(null);
+                        }}>
+                          <SelectTrigger aria-label="Поле группировки"><SelectValue placeholder="Выберите поле" /></SelectTrigger>
+                          <SelectContent>{builderDimensions.map((field) => (
+                            <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>
+                          ))}</SelectContent>
+                        </Select>
+                      </div>
+                      <div className="grid gap-2">
+                        <Label>Расчёт показателя</Label>
+                        <Select value={builderAggregation} onValueChange={(value: "sum" | "average" | "count") => {
+                          setBuilderAggregation(value);
+                          setPreview(null);
+                        }}>
+                          <SelectTrigger aria-label="Агрегация"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="sum">Сумма</SelectItem>
+                            <SelectItem value="average">Среднее</SelectItem>
+                            <SelectItem value="count">Количество записей</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                    {builderAggregation !== "count" && (
+                      <div className="grid gap-2">
+                        <Label>Поле для суммирования или среднего</Label>
+                        <Select value={builderMeasure} onValueChange={(value) => {
+                          setBuilderMeasure(value);
+                          setPreview(null);
+                        }}>
+                          <SelectTrigger aria-label="Поле показателя"><SelectValue placeholder="Выберите числовое поле" /></SelectTrigger>
+                          <SelectContent>{builderMeasures.map((field) => (
+                            <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>
+                          ))}</SelectContent>
+                        </Select>
+                      </div>
+                    )}
+                    {builderDimensions.find((field) => field.key === builderDimension)?.kind === "date" && (
+                      <div className="grid gap-2">
+                        <Label>Группировка по времени</Label>
+                        <Select value={groupBy} onValueChange={(value: "day" | "week" | "month") => {
+                          setGroupBy(value);
+                          setPreview(null);
+                        }}>
+                          <SelectTrigger aria-label="Период группировки"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="day">По дням</SelectItem>
+                            <SelectItem value="week">По неделям</SelectItem>
+                            <SelectItem value="month">По месяцам</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label>Фильтры</Label>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={builderFilters.length >= 8}
+                          onClick={() => {
+                            const firstField = selectedMetric?.fields?.[0]?.key ?? "";
+                            setBuilderFilters((current) => [...current, { field: firstField, operator: "eq", value: "" }]);
+                            setPreview(null);
+                          }}
+                        >Добавить фильтр</Button>
+                      </div>
+                      {!builderFilters.length && <p className="text-xs text-muted-foreground">Необязательно. Можно добавить до 8 условий.</p>}
+                      {builderFilters.map((filter, index) => {
+                        const field = selectedMetric?.fields?.find((item) => item.key === filter.field);
+                        const operators = field?.kind === "dimension"
+                          ? [["eq", "равно"], ["neq", "не равно"], ["contains", "содержит"]]
+                          : [["eq", "равно"], ["neq", "не равно"], ["gt", "больше"], ["gte", "не меньше"], ["lt", "меньше"], ["lte", "не больше"]];
+                        return (
+                          <div key={index} className="grid gap-2 rounded-md border p-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                            <Select value={filter.field} onValueChange={(value) => {
+                              setBuilderFilters((current) => current.map((item, itemIndex) => itemIndex === index
+                                ? { ...item, field: value, operator: "eq" } : item));
+                              setPreview(null);
+                            }}>
+                              <SelectTrigger aria-label={`Поле фильтра ${index + 1}`}><SelectValue /></SelectTrigger>
+                              <SelectContent>{(selectedMetric?.fields ?? []).map((item) => (
+                                <SelectItem key={item.key} value={item.key}>{item.label}</SelectItem>
+                              ))}</SelectContent>
+                            </Select>
+                            <Select value={filter.operator} onValueChange={(value: CustomWidgetBuilderFilter["operator"]) => {
+                              setBuilderFilters((current) => current.map((item, itemIndex) => itemIndex === index
+                                ? { ...item, operator: value } : item));
+                              setPreview(null);
+                            }}>
+                              <SelectTrigger aria-label={`Условие фильтра ${index + 1}`}><SelectValue /></SelectTrigger>
+                              <SelectContent>{operators.map(([value, label]) => (
+                                <SelectItem key={value} value={value}>{label}</SelectItem>
+                              ))}</SelectContent>
+                            </Select>
+                            <Input
+                              aria-label={`Значение фильтра ${index + 1}`}
+                              type={field?.kind === "date" ? "date" : field?.kind === "measure" ? "number" : "text"}
+                              step={field?.kind === "measure" ? "any" : undefined}
+                              value={filter.value}
+                              maxLength={100}
+                              placeholder="Значение"
+                              onChange={(event) => {
+                                setBuilderFilters((current) => current.map((item, itemIndex) => itemIndex === index
+                                  ? { ...item, value: event.target.value } : item));
+                                setPreview(null);
+                              }}
+                            />
+                            <Button type="button" variant="ghost" size="icon" aria-label="Удалить фильтр" onClick={() => {
+                              setBuilderFilters((current) => current.filter((_, itemIndex) => itemIndex !== index));
+                              setPreview(null);
+                            }}><Trash2 className="h-4 w-4" /></Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : selectedMetric?.periodType === "records" ? (
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="grid gap-2">
                       <Label>Число последних строк</Label>

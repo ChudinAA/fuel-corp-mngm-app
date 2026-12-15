@@ -3,6 +3,65 @@ const customWidgetRangeSchema = z.enum(["week", "month", "quarter", "custom"]);
 
 export const CUSTOM_WIDGET_VISUALIZATIONS = ["kpi", "line", "bar", "pie", "table"] as const;
 export type CustomWidgetVisualization = typeof CUSTOM_WIDGET_VISUALIZATIONS[number];
+export const CUSTOM_WIDGET_BUILDER_SOURCES = [
+  {
+    key: "builder.opt",
+    label: "Настраиваемые данные: сделки ОПТ",
+    module: "opt",
+    unit: "₽",
+    periodType: "period",
+    requiredPermissions: ["opt.view"],
+    breakdowns: [],
+    fields: [
+      { key: "date", label: "Дата", kind: "date" },
+      { key: "supplier", label: "Поставщик", kind: "dimension" },
+      { key: "buyer", label: "Покупатель", kind: "dimension" },
+      { key: "basis", label: "База", kind: "dimension" },
+      { key: "product", label: "Продукт", kind: "dimension" },
+      { key: "volume", label: "Объём, т", kind: "measure", unit: "т" },
+      { key: "amount", label: "Сумма, ₽", kind: "measure", unit: "₽" },
+      { key: "profit", label: "Прибыль, ₽", kind: "measure", unit: "₽" },
+    ],
+  },
+  {
+    key: "builder.refueling",
+    label: "Настраиваемые данные: заправки",
+    module: "refueling",
+    unit: "₽",
+    periodType: "period",
+    requiredPermissions: ["refueling.view"],
+    breakdowns: [],
+    fields: [
+      { key: "date", label: "Дата", kind: "date" },
+      { key: "aircraft", label: "Борт", kind: "dimension" },
+      { key: "flight", label: "Рейс", kind: "dimension" },
+      { key: "buyer", label: "Покупатель", kind: "dimension" },
+      { key: "basis", label: "База", kind: "dimension" },
+      { key: "product", label: "Продукт", kind: "dimension" },
+      { key: "volume", label: "Объём, т", kind: "measure", unit: "т" },
+      { key: "amount", label: "Сумма, ₽", kind: "measure", unit: "₽" },
+      { key: "profit", label: "Прибыль, ₽", kind: "measure", unit: "₽" },
+    ],
+  },
+  {
+    key: "builder.warehouse",
+    label: "Настраиваемые данные: складские операции",
+    module: "warehouse",
+    unit: "т",
+    periodType: "period",
+    requiredPermissions: ["warehouses.view"],
+    breakdowns: [],
+    fields: [
+      { key: "date", label: "Дата", kind: "date" },
+      { key: "warehouse", label: "Склад", kind: "dimension" },
+      { key: "type", label: "Тип операции", kind: "dimension" },
+      { key: "product", label: "Продукт", kind: "dimension" },
+      { key: "quantity", label: "Объём, т", kind: "measure", unit: "т" },
+      { key: "amount", label: "Сумма, ₽", kind: "measure", unit: "₽" },
+    ],
+  },
+] as const;
+
 export type CustomWidgetModule =
   | "opt" | "refueling" | "warehouse" | "logistics" | "planning" | "exchange" | "abroad"
   | "movement" | "exchange-deals" | "abroad-advances" | "budget" | "prices" | "delivery"
@@ -322,6 +381,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
 ] as const;
 
 export const CUSTOM_WIDGET_METRICS = [
+  ...CUSTOM_WIDGET_BUILDER_SOURCES,
   {
     key: "opt.operation_count",
     label: "ОПТ: количество сделок",
@@ -703,6 +763,16 @@ export const customWidgetConfigSchema = z.object({
     ),
   ).optional(),
   stockSeriesMode: z.enum(["total", "warehouse_product"]).optional(),
+  builder: z.object({
+    dimension: z.string().min(1).max(40),
+    measure: z.string().min(1).max(40).optional(),
+    aggregation: z.enum(["sum", "average", "count"]),
+    filters: z.array(z.object({
+      field: z.string().min(1).max(40),
+      operator: z.enum(["eq", "neq", "contains", "gt", "gte", "lt", "lte"]),
+      value: z.string().min(1).max(100),
+    }).strict()).max(8),
+  }).strict().optional(),
   basisIds: z.preprocess(
     (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
     z.array(z.string().uuid()).max(8).refine(
@@ -789,6 +859,32 @@ export function customWidgetSupportsConfig(
   visualization: CustomWidgetVisualization,
   config: z.infer<typeof customWidgetConfigSchema>,
 ) {
+  const builderSource = CUSTOM_WIDGET_BUILDER_SOURCES.find((source) => source.key === metric.key);
+  if (builderSource) {
+    const query = config.builder;
+    if (!query || !["line", "bar", "pie", "table", "kpi"].includes(visualization)) return false;
+    const dimension = builderSource.fields.find((field) => field.key === query.dimension);
+    const measure = query.measure
+      ? builderSource.fields.find((field) => field.key === query.measure)
+      : undefined;
+    if (!dimension || dimension.kind === "measure") return false;
+    if (query.aggregation === "count" ? query.measure !== undefined : measure?.kind !== "measure") return false;
+    return query.filters.every((filter) => {
+      const field = builderSource.fields.find((candidate) => candidate.key === filter.field);
+      if (!field) return false;
+      if (filter.operator === "contains") return field.kind === "dimension";
+      if (field.kind === "measure" && !/^-?\d+(?:\.\d+)?$/.test(filter.value)) return false;
+      if (field.kind === "date") {
+        const parsed = Date.parse(`${filter.value}T00:00:00.000Z`);
+        if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== filter.value) return false;
+      }
+      if (["gt", "gte", "lt", "lte"].includes(filter.operator)) {
+        if (field.kind === "dimension") return false;
+        return true;
+      }
+      return true;
+    });
+  }
   const source = getCustomWidgetRecordSource(metric.key);
   if (!source) return true;
   const allowedFields = new Set<string>(source.fields.map((field) => field.key));

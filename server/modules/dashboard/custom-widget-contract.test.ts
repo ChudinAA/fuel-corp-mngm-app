@@ -118,6 +118,9 @@ test("recent-record widgets expose only curated fields and bounded row counts", 
   assert.equal(customWidgetConfigSchema.safeParse({ rowLimit: "10", visibleFields: "date,buyer" }).success, true);
 
   const sourceKeys = [
+    "builder.opt",
+    "builder.refueling",
+    "builder.warehouse",
     "records.opt",
     "records.refueling",
     "records.warehouse",
@@ -136,7 +139,14 @@ test("recent-record widgets expose only curated fields and bounded row counts", 
     "records.lik_movement",
     "records.equipment",
   ];
-  assert.deepEqual(sourceKeys.map((key) => getCustomWidgetRecordSource(key)?.key), sourceKeys);
+  assert.deepEqual(
+    sourceKeys.slice(0, 3).map((key) => getCustomWidgetMetric(key)?.key),
+    sourceKeys.slice(0, 3),
+  );
+  assert.deepEqual(
+    sourceKeys.slice(3).map((key) => getCustomWidgetRecordSource(key)?.key),
+    sourceKeys.slice(3),
+  );
   for (const [key, permission] of [
     ["records.movement", "movement.view"],
     ["records.exchange_deals", "exchange-deals.view"],
@@ -161,4 +171,67 @@ test("recent-record widgets expose only curated fields and bounded row counts", 
   assert.equal(getCustomWidgetMetric("counterparties.margin_percent")?.requiredPermissions.includes("counterparties.view"), true);
   assert.equal(getCustomWidgetMetric("records.finance"), undefined);
   assert.equal(getCustomWidgetMetric("records.reports"), undefined);
+});
+
+test("custom widget builders restrict dimensions, measures, operators, and filter values", () => {
+  const metric = getCustomWidgetMetric("builder.opt")!;
+  const base = {
+    range: "custom" as const,
+    from: "2026-01-01",
+    to: "2026-01-31",
+    builder: {
+      dimension: "basis",
+      measure: "amount",
+      aggregation: "sum" as const,
+      filters: [{ field: "buyer", operator: "contains" as const, value: "Example" }],
+    },
+  };
+  assert.equal(customWidgetSupportsConfig(metric, "bar", base), true);
+  assert.equal(customWidgetSupportsConfig(metric, "bar", {
+    ...base,
+    builder: { dimension: "date", measure: "volume", aggregation: "average", filters: [] },
+  }), true);
+  assert.equal(customWidgetSupportsConfig(metric, "bar", {
+    ...base,
+    builder: { dimension: "date", aggregation: "count", filters: [] },
+  }), true);
+  assert.equal(customWidgetSupportsConfig(metric, "bar", {
+    ...base,
+    builder: { ...base.builder, dimension: "sale_amount" },
+  }), false);
+  assert.equal(customWidgetSupportsConfig(metric, "bar", {
+    ...base,
+    builder: { ...base.builder, measure: "buyer" },
+  }), false);
+  assert.equal(customWidgetSupportsConfig(metric, "bar", {
+    ...base,
+    builder: {
+      ...base.builder,
+      filters: [{ field: "profit", operator: "gte", value: "1; DROP TABLE opt" }],
+    },
+  }), false);
+  assert.equal(customWidgetSupportsConfig(metric, "bar", {
+    ...base,
+    builder: {
+      ...base.builder,
+      filters: [{ field: "date", operator: "eq", value: "2026-99-99" }],
+    },
+  }), false);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    ...base,
+    builder: {
+      ...base.builder,
+      filters: Array.from({ length: 9 }, () => ({ field: "buyer", operator: "eq", value: "x" })),
+    },
+  }).success, false);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    ...base,
+    table: "opt",
+  }).success, false);
+  assert.equal(customWidgetDefinitionInputSchema.safeParse({
+    name: "ОПТ по базам",
+    metricKey: metric.key,
+    visualization: "bar",
+    defaultConfig: base,
+  }).success, true);
 });
