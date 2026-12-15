@@ -1,6 +1,7 @@
 import { pgTable, uuid, text, jsonb, timestamp, boolean, integer } from "drizzle-orm/pg-core";
 import { users } from "../../users/entities/users";
 import { roles } from "../../users/entities/roles";
+import type { CustomWidgetModule } from "../custom-widget-contract";
 
 // Таблица определений виджетов
 export const widgetDefinitions = pgTable("widget_definitions", {
@@ -58,7 +59,7 @@ export const dashboardCustomWidgets = pgTable("dashboard_custom_widgets", {
   name: text("name").notNull(),
   description: text("description"),
   metricKey: text("metric_key").notNull(),
-  widgetKeyModule: text("widget_key_module").$type<"opt" | "refueling" | "warehouse" | "logistics" | "planning" | "exchange" | "abroad">().notNull(),
+  widgetKeyModule: text("widget_key_module").$type<CustomWidgetModule>().notNull(),
   visualization: text("visualization").notNull(),
   defaultConfig: jsonb("default_config").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),

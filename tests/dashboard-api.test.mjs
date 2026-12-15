@@ -48,6 +48,15 @@ test("dashboard configurations and templates remain personal and permission-filt
       "planning.view",
       "exchange-advances.view",
       "abroad.view",
+      "movement.view",
+      "exchange-deals.view",
+      "budget.view",
+      "prices.view",
+      "counterparties.view",
+      "delivery.view",
+      "lik-refueling.view",
+      "lik-movement.view",
+      "equipment.view",
     ]],
   );
   const sharedDashboardRole = await pool.query(
@@ -168,7 +177,6 @@ test("dashboard configurations and templates remain personal and permission-filt
             ($1, '2025-11-30', 40, false, NULL)`,
     [buyer.rows[0].id],
   );
-
   const available = await api("/api/dashboard/widgets/available");
   assert.equal(available.response.status, 200);
   assert.ok(available.body.some((widget) => widget.widgetKey === "opt_summary"));
@@ -605,11 +613,384 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(customPreview.body.value, 2);
   assert.equal(customPreview.body.series.length, 2);
 
+  const exchangeDeal = await pool.query(
+    `INSERT INTO exchange_deals
+       (deal_number, deal_date, seller_id, buyer_id, weight_ton, actual_weight_ton,
+        price_per_ton, is_received_at_warehouse, is_draft)
+     VALUES ($1, '2026-01-22', $2, $3, 4.25, 4.25, 500, true, false)
+     RETURNING id`,
+    [`dashboard-exchange-${testSuffix}`, supplier.rows[0].id, buyer.rows[0].id],
+  );
+  await pool.query(
+    `INSERT INTO movement
+       (movement_date, movement_type, product_type, to_warehouse_id, supplier_id,
+        quantity_tonnes, is_draft, from_exchange, exchange_id)
+     VALUES
+       ('2026-01-21', 'receipt', 'kerosene', $1, $2, 2.5, false, false, NULL),
+       ('2026-01-22', 'receipt', 'kerosene', $1, $2, 4.25, false, true, $3)`,
+    [warehouseRows.rows[0].id, supplier.rows[0].id, exchangeDeal.rows[0].id],
+  );
+  await pool.query(
+    `INSERT INTO aircraft_refueling
+       (refueling_date, product_type, supplier_id, buyer_id, warehouse_id,
+        quantity_tonnes, is_draft)
+     VALUES
+       ('2026-01-23', 'kerosene', $1, $2, $3, 1.75, false),
+       ('2026-01-24', 'kerosene', $1, $2, $4, 99, false)`,
+    [supplier.rows[0].id, buyer.rows[0].id, allowedLikWarehouse.id, restrictedLikWarehouse.id],
+  );
+  await pool.query(
+    `INSERT INTO movement
+       (movement_date, movement_type, product_type, to_warehouse_id, quantity_tonnes, is_draft)
+     VALUES
+       ('2026-01-25', 'internal', 'kerosene', $1, 1.25, false),
+       ('2026-01-26', 'internal', 'kerosene', $2, 77, false)`,
+    [allowedLikWarehouse.id, restrictedLikWarehouse.id],
+  );
+  await pool.query(
+    `INSERT INTO budget_income_expense
+       (budget_month, sales_volume_tonnes, sales_revenue, total_expenses, net_profit, created_by_id)
+     VALUES ('2026-01-01', 3.5, '900', '775', '125', $1)`,
+    [registeredUser.id],
+  );
+  await pool.query(
+    `INSERT INTO prices
+       (product_type, counterparty_id, counterparty_type, counterparty_role, basis,
+        price_values, date_from, date_to, currency, is_active)
+     VALUES ('kerosene', $1, 'supplier', 'purchase', 'Тестовый базис',
+             ARRAY['123.45']::text[], '2026-01-01', '2026-12-31', 'RUB', true)`,
+    [supplier.rows[0].id],
+  );
+  const dashboardCarrier = await pool.query(
+    "INSERT INTO logistics_carriers (name, is_active) VALUES ($1, true) RETURNING id",
+    [`dashboard-carrier-${testSuffix}`],
+  );
+  await pool.query(
+    `INSERT INTO delivery_cost
+       (carrier_id, from_entity_type, from_entity_id, from_location, to_entity_type,
+        to_entity_id, to_location, cost_per_tonne, distance, transit_days, is_active)
+     VALUES
+       ($1, 'base', $2, 'Отправление А', 'base', $3, 'Назначение Б', 100, 50, 1, true),
+       ($1, 'base', $2, 'Отправление В', 'base', $3, 'Назначение Г', 200, 100, 2, true)`,
+    [dashboardCarrier.rows[0].id, bases.rows[0].id, bases.rows[1].id],
+  );
+  const foreignCards = await pool.query(
+    `INSERT INTO storage_cards (name, currency, current_balance, is_active)
+     VALUES ($1, 'USD', 500, true), ($2, 'EUR', 700, true)
+     RETURNING id, name, currency`,
+    [`dashboard-card-usd-${testSuffix}`, `dashboard-card-eur-${testSuffix}`],
+  );
+  await pool.query(
+    `INSERT INTO storage_card_transactions
+       (storage_card_id, transaction_type, quantity, currency, balance_after, transaction_date)
+     VALUES ($1, 'income', 500, 'USD', 500, '2026-01-10'),
+            ($2, 'income', 700, 'EUR', 700, '2026-01-11')`,
+    [foreignCards.rows[0].id, foreignCards.rows[1].id],
+  );
+  const dashboardEquipment = await pool.query(
+    `INSERT INTO equipments
+       (name, current_balance_tonnes, pvkj_balance_tonnes, is_active)
+     VALUES ($1, 3, 1.25, 'true') RETURNING id`,
+    [`dashboard-equipment-${testSuffix}`],
+  );
+  await pool.query(
+    `INSERT INTO warehouses_equipment (warehouse_id, equipment_id)
+     VALUES ($1, $2)`,
+    [warehouseRows.rows[0].id, dashboardEquipment.rows[0].id],
+  );
+  await pool.query(
+    `INSERT INTO equipment_transactions
+       (equipment_id, transaction_type, product_type, quantity_tonnes, sum, transaction_date)
+     VALUES ($1, 'receipt', 'kerosene', 1.25, 125, '2026-01-15')`,
+    [dashboardEquipment.rows[0].id],
+  );
+  const exchangeStations = await pool.query(
+    "INSERT INTO railway_stations (name) VALUES ($1), ($2) RETURNING id, name",
+    [`dashboard-station-from-${testSuffix}`, `dashboard-station-to-${testSuffix}`],
+  );
+  const exchangeTariff = await pool.query(
+    `INSERT INTO railway_tariffs (from_station_id, to_station_id, price_per_ton, zone_name, is_active)
+     VALUES ($1, $2, 321.50, 'Тестовая зона', true)
+     RETURNING id`,
+    [exchangeStations.rows[0].id, exchangeStations.rows[1].id],
+  );
   const recordsCatalog = await api("/api/dashboard/widgets/custom/catalog");
   assert.ok(recordsCatalog.body.some((item) => item.key === "records.opt"));
   assert.ok(recordsCatalog.body.some((item) => item.key === "records.warehouse"));
+  for (const key of [
+    "records.movement",
+    "records.exchange_deals",
+    "records.exchange_railway",
+    "records.abroad_advances",
+    "records.budget",
+    "records.prices",
+    "records.counterparties",
+    "records.delivery",
+    "records.lik_refueling",
+    "records.lik_movement",
+    "records.equipment",
+  ]) {
+    assert.ok(recordsCatalog.body.some((item) => item.key === key), `catalog should expose ${key} to its permitted role`);
+  }
   assert.equal(recordsCatalog.body.some((item) => item.key === "records.finance"), false);
   assert.equal(recordsCatalog.body.some((item) => item.key === "records.reports"), false);
+  const newRecordSources = [
+    ["records.movement", "volume"],
+    ["records.exchange_deals", "volume"],
+    ["records.exchange_railway", "price"],
+    ["records.abroad_advances", "currency"],
+    ["records.budget", "netProfit"],
+    ["records.prices", "price"],
+    ["records.counterparties", "name"],
+    ["records.delivery", "carrier"],
+    ["records.lik_refueling", "warehouse"],
+    ["records.lik_movement", "volume"],
+    ["records.equipment", "equipment"],
+  ];
+  for (const [metricKey, field] of newRecordSources) {
+    const preview = await api("/api/dashboard/widgets/custom/preview", {
+      method: "POST",
+      body: JSON.stringify({
+        metricKey,
+        visualization: "table",
+        config: { range: "custom", from: "2999-01-01", to: "2999-01-31", rowLimit: 5, visibleFields: [field] },
+      }),
+    });
+    assert.equal(preview.response.status, 200, `${metricKey} should be queryable by a permitted user`);
+    assert.deepEqual(preview.body.columns, [{ key: field, label: recordsCatalog.body.find((item) => item.key === metricKey).fields.find((item) => item.key === field).label }]);
+    assert.ok(Array.isArray(preview.body.records));
+    assert.ok(preview.body.records.length <= 5);
+    assert.ok(preview.body.records.every((record) => Object.keys(record).join(",") === field));
+    if (!["records.counterparties", "records.delivery", "records.exchange_railway"].includes(metricKey)) {
+      assert.equal(preview.body.records.length, 0, `${metricKey} should return an empty result for a period without data`);
+    }
+  }
+  const exchangeRailwayRecords = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.exchange_railway",
+      visualization: "table",
+      config: { rowLimit: 10, visibleFields: ["from", "to", "zone", "price"] },
+    }),
+  });
+  assert.ok(exchangeRailwayRecords.body.records.some((record) =>
+    record.from === exchangeStations.rows[0].name
+      && record.to === exchangeStations.rows[1].name
+      && record.price === "321.50"));
+  await pool.query("UPDATE railway_tariffs SET is_active = false WHERE id = $1", [exchangeTariff.rows[0].id]);
+  const emptyExchangeRailwayRecords = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.exchange_railway",
+      visualization: "table",
+      config: { rowLimit: 10, visibleFields: ["from"] },
+    }),
+  });
+  assert.deepEqual(emptyExchangeRailwayRecords.body.records, []);
+
+  const normalMovementRecords = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.movement",
+      visualization: "table",
+      config: { range: "custom", from: "2026-01-01", to: "2026-01-31", rowLimit: 50, visibleFields: ["volume"] },
+    }),
+  });
+  assert.ok(normalMovementRecords.body.records.some((record) => Number(record.volume) === 2.5));
+  assert.equal(normalMovementRecords.body.records.some((record) => Number(record.volume) === 4.25), false,
+    "the movement created by an exchange deal must not be counted as a second movement");
+  const exchangeDealRecords = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.exchange_deals",
+      visualization: "table",
+      config: { range: "custom", from: "2026-01-01", to: "2026-01-31", rowLimit: 50, visibleFields: ["number", "volume"] },
+    }),
+  });
+  assert.ok(exchangeDealRecords.body.records.some((record) => record.number === `dashboard-exchange-${testSuffix}`));
+
+  const likRefuelingRecords = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.lik_refueling",
+      visualization: "table",
+      config: { range: "custom", from: "2026-01-01", to: "2026-01-31", rowLimit: 50, visibleFields: ["warehouse", "volume"] },
+    }),
+  });
+  assert.ok(likRefuelingRecords.body.records.some((record) => record.warehouse === allowedLikWarehouse.name));
+  assert.equal(likRefuelingRecords.body.records.some((record) => record.volume === "99"), false,
+    "LIK refueling records must exclude restricted warehouses");
+  const likMovementRecords = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.lik_movement",
+      visualization: "table",
+      config: { range: "custom", from: "2026-01-01", to: "2026-01-31", rowLimit: 50, visibleFields: ["volume"] },
+    }),
+  });
+  assert.ok(likMovementRecords.body.records.some((record) => Number(record.volume) === 1.25));
+  assert.equal(likMovementRecords.body.records.some((record) => Number(record.volume) === 77), false,
+    "LIK movements must exclude inaccessible warehouses");
+  const budgetRecords = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.budget",
+      visualization: "table",
+      config: { range: "custom", from: "2026-01-01", to: "2026-01-31", rowLimit: 5, visibleFields: ["netProfit"] },
+    }),
+  });
+  assert.equal(budgetRecords.body.records[0].netProfit, "125");
+  const priceRecords = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.prices",
+      visualization: "table",
+      config: { range: "custom", from: "2026-01-01", to: "2026-01-31", rowLimit: 20, visibleFields: ["price", "currency"] },
+    }),
+  });
+  assert.ok(priceRecords.body.records.some((record) => record.price === "123.45" && record.currency === "RUB"));
+  const foreignAdvanceBalances = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "abroad.advance_balance_by_card_currency", visualization: "bar", config: {} }),
+  });
+  assert.ok(foreignAdvanceBalances.body.series.some((row) => row.label === `${foreignCards.rows[0].name} · USD` && row.value === 500));
+  assert.ok(foreignAdvanceBalances.body.series.some((row) => row.label === `${foreignCards.rows[1].name} · EUR` && row.value === 700));
+
+  for (const metricKey of [
+    "movement.volume_tonnes",
+    "exchange_deals.volume_tonnes",
+    "budget.net_profit",
+    "counterparties.margin_percent",
+    "delivery.average_cost_per_tonne",
+    "abroad.advance_balance_by_card_currency",
+    "prices.active_price_count",
+    "lik_refueling.volume_tonnes",
+    "lik_movement.volume_tonnes",
+    "equipment.stock_tonnes",
+  ]) {
+    const preview = await api("/api/dashboard/widgets/custom/preview", {
+      method: "POST",
+      body: JSON.stringify({
+        metricKey,
+        visualization: "bar",
+        config: { range: "custom", from: "2026-01-01", to: "2026-01-31" },
+      }),
+    });
+    assert.equal(preview.response.status, 200, `${metricKey} should return a safe preview`);
+    assert.ok(Array.isArray(preview.body.series), `${metricKey} should return a series, including when empty`);
+  }
+  const marginByCounterparty = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "counterparties.margin_percent",
+      visualization: "bar",
+      config: { range: "custom", from: "2026-01-01", to: "2026-01-31" },
+    }),
+  });
+  const buyerMargin = marginByCounterparty.body.series.find((row) => row.label === `dashboard-buyer-${testSuffix}`);
+  assert.equal(buyerMargin?.numerator, 120);
+  assert.equal(buyerMargin?.denominator, 600);
+  assert.equal(buyerMargin?.value, 20, "margin must divide summed profit by summed sales across both sources");
+  const movementVolume = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "movement.volume_tonnes", visualization: "bar", config: { range: "custom", from: "2026-01-01", to: "2026-01-31" } }),
+  });
+  assert.equal(movementVolume.body.value, 2.5, "exchange-linked movement must be excluded from ordinary movement totals");
+  const exchangeVolume = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "exchange_deals.volume_tonnes", visualization: "bar", config: { range: "custom", from: "2026-01-01", to: "2026-01-31" } }),
+  });
+  assert.equal(exchangeVolume.body.value, 4.25);
+  const likMovementVolume = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "lik_movement.volume_tonnes", visualization: "bar", config: { range: "custom", from: "2026-01-01", to: "2026-01-31" } }),
+  });
+  assert.equal(likMovementVolume.body.value, 1.25, "LIK totals must exclude inaccessible warehouse activity");
+  const likRefuelingVolume = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "lik_refueling.volume_tonnes", visualization: "bar", config: { range: "custom", from: "2026-01-01", to: "2026-01-31" } }),
+  });
+  assert.equal(likRefuelingVolume.body.value, 1.75);
+  const equipmentStock = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "equipment.stock_tonnes", visualization: "kpi", config: {} }),
+  });
+  assert.equal(equipmentStock.body.value, 4.25);
+  const deliveryAverage = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "delivery.average_cost_per_tonne", visualization: "kpi", config: {} }),
+  });
+  assert.equal(deliveryAverage.body.value, 150);
+  const budgetProfit = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "budget.net_profit", visualization: "bar", config: { range: "custom", from: "2026-01-01", to: "2026-01-31" } }),
+  });
+  assert.equal(budgetProfit.body.value, 125);
+  await pool.query("UPDATE customers SET is_active = false WHERE id = $1", [buyer.rows[0].id]);
+  await pool.query("UPDATE suppliers SET is_active = false WHERE id = $1", [supplier.rows[0].id]);
+  const emptyCounterparties = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "records.counterparties", visualization: "table", config: { rowLimit: 10, visibleFields: ["name"] } }),
+  });
+  assert.deepEqual(emptyCounterparties.body.records, []);
+  await pool.query("UPDATE delivery_cost SET is_active = false WHERE carrier_id = $1", [dashboardCarrier.rows[0].id]);
+  await pool.query("UPDATE logistics_carriers SET is_active = false WHERE id = $1", [dashboardCarrier.rows[0].id]);
+  const emptyDeliveryAverage = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "delivery.average_cost_per_tonne", visualization: "kpi", config: {} }),
+  });
+  assert.deepEqual(emptyDeliveryAverage.body.series, []);
+  const emptyDeliveryRecords = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "records.delivery", visualization: "table", config: { rowLimit: 5, visibleFields: ["carrier"] } }),
+  });
+  assert.deepEqual(emptyDeliveryRecords.body.records, []);
+  await pool.query("UPDATE storage_cards SET is_active = false WHERE id = ANY($1::uuid[])", [
+    foreignCards.rows.map((card) => card.id),
+  ]);
+  const emptyForeignAdvances = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "abroad.advance_balance_by_card_currency", visualization: "bar", config: {} }),
+  });
+  assert.deepEqual(emptyForeignAdvances.body.series, []);
+  await pool.query("UPDATE prices SET is_active = false WHERE counterparty_id = $1", [supplier.rows[0].id]);
+  const emptyPrices = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "records.prices", visualization: "table", config: { rowLimit: 5, visibleFields: ["price"] } }),
+  });
+  assert.deepEqual(emptyPrices.body.records, []);
+  const emptyActivePriceCount = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "prices.active_price_count", visualization: "kpi", config: {} }),
+  });
+  assert.equal(emptyActivePriceCount.body.value, 0);
+  await pool.query("DELETE FROM warehouses_equipment WHERE equipment_id = $1", [dashboardEquipment.rows[0].id]);
+  const emptyEquipmentStock = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "equipment.stock_tonnes", visualization: "kpi", config: {} }),
+  });
+  assert.deepEqual(emptyEquipmentStock.body.series, []);
+  const emptyEquipmentRecords = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "records.equipment", visualization: "table", config: { rowLimit: 5, visibleFields: ["equipment"] } }),
+  });
+  assert.deepEqual(emptyEquipmentRecords.body.records, []);
+
+  const movementOnlyRole = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`dashboard-movement-only-${randomUUID()}`, ["movement.view"]],
+  );
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [movementOnlyRole.rows[0].id, registeredUser.id]);
+  const movementOnlyCatalog = await api("/api/dashboard/widgets/custom/catalog");
+  assert.ok(movementOnlyCatalog.body.some((item) => item.key === "records.movement"));
+  assert.equal(movementOnlyCatalog.body.some((item) => item.key === "records.exchange_deals"), false);
+  assert.equal(movementOnlyCatalog.body.some((item) => item.key === "records.lik_movement"), false);
+  const deniedExchangePreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({ metricKey: "records.exchange_deals", visualization: "table", config: { rowLimit: 5, visibleFields: ["number"] } }),
+  });
+  assert.equal(deniedExchangePreview.response.status, 403);
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [customMetricRole.rows[0].id, registeredUser.id]);
   const recordsPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({

@@ -77,6 +77,16 @@ const MODULE_LABELS: Record<string, string> = {
   logistics: "Перевозка и логистика",
   exchange: "Биржа",
   abroad: "Зарубеж",
+  movement: "Перемещения",
+  "exchange-deals": "Сделки Биржи",
+  "abroad-advances": "Авансы Зарубеж",
+  budget: "БДР",
+  prices: "Цены",
+  delivery: "Доставка",
+  "lik-refueling": "Заправки ЛИК",
+  "lik-movement": "Перемещения ЛИК",
+  equipment: "Средства заправки",
+  counterparties: "Контрагенты",
 };
 
 const BUILDER_STEPS = [

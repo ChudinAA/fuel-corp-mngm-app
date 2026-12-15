@@ -125,8 +125,40 @@ test("recent-record widgets expose only curated fields and bounded row counts", 
     "records.exchange",
     "records.abroad",
     "records.logistics",
+    "records.movement",
+    "records.exchange_deals",
+    "records.exchange_railway",
+    "records.abroad_advances",
+    "records.budget",
+    "records.prices",
+    "records.delivery",
+    "records.lik_refueling",
+    "records.lik_movement",
+    "records.equipment",
   ];
   assert.deepEqual(sourceKeys.map((key) => getCustomWidgetRecordSource(key)?.key), sourceKeys);
+  for (const [key, permission] of [
+    ["records.movement", "movement.view"],
+    ["records.exchange_deals", "exchange-deals.view"],
+    ["records.exchange_railway", "exchange-deals.view"],
+    ["records.abroad_advances", "abroad.view"],
+    ["records.budget", "budget.view"],
+    ["records.prices", "prices.view"],
+    ["records.delivery", "delivery.view"],
+    ["records.lik_refueling", "lik-refueling.view"],
+    ["records.lik_movement", "lik-movement.view"],
+    ["records.equipment", "equipment.view"],
+  ]) {
+    const source = getCustomWidgetRecordSource(key)!;
+    assert.ok(source.fields.length > 0, `${key} must expose curated fields`);
+    assert.ok(source.requiredPermissions.includes(permission), `${key} must require ${permission}`);
+    assert.equal(hasWidgetPermissions([...source.requiredPermissions], []), false,
+      `${key} must not be available without its permissions`);
+    assert.equal(hasWidgetPermissions([...source.requiredPermissions], [...source.requiredPermissions]), true);
+  }
+  assert.equal(getCustomWidgetMetric("counterparties.margin_percent")?.requiredPermissions.includes("opt.view"), true);
+  assert.equal(getCustomWidgetMetric("counterparties.margin_percent")?.requiredPermissions.includes("refueling.view"), true);
+  assert.equal(getCustomWidgetMetric("counterparties.margin_percent")?.requiredPermissions.includes("counterparties.view"), true);
   assert.equal(getCustomWidgetMetric("records.finance"), undefined);
   assert.equal(getCustomWidgetMetric("records.reports"), undefined);
 });
