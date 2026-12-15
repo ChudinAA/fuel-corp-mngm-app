@@ -250,6 +250,12 @@ export function CustomWidgetBuilderDialog({
   }, [open, widget]);
 
   useEffect(() => {
+    if (open && widget && selectedMetric && selectedModule !== selectedMetric.module) {
+      setSelectedModule(selectedMetric.module);
+    }
+  }, [open, selectedMetric, selectedModule, widget]);
+
+  useEffect(() => {
     if (open && !widget && !selectedModule && catalogQuery.data?.length) {
       const firstModule = catalogQuery.data[0].module;
       const firstMetric = catalogQuery.data.find((metric) => metric.module === firstModule);

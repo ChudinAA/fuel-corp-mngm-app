@@ -117,10 +117,17 @@ test("recent-record widgets expose only curated fields and bounded row counts", 
   assert.equal(customWidgetConfigSchema.safeParse({ rowLimit: 51, visibleFields: ["date"] }).success, false);
   assert.equal(customWidgetConfigSchema.safeParse({ rowLimit: "10", visibleFields: "date,buyer" }).success, true);
 
-  const sourceKeys = [
+  const builderSourceKeys = [
     "builder.opt",
     "builder.refueling",
     "builder.warehouse",
+    "builder.exchange_deals",
+    "builder.abroad",
+    "builder.movement",
+    "builder.logistics",
+    "builder.exchange_advances",
+  ];
+  const recordSourceKeys = [
     "records.opt",
     "records.refueling",
     "records.warehouse",
@@ -139,15 +146,14 @@ test("recent-record widgets expose only curated fields and bounded row counts", 
     "records.lik_movement",
     "records.equipment",
   ];
-  assert.deepEqual(
-    sourceKeys.slice(0, 3).map((key) => getCustomWidgetMetric(key)?.key),
-    sourceKeys.slice(0, 3),
-  );
-  assert.deepEqual(
-    sourceKeys.slice(3).map((key) => getCustomWidgetRecordSource(key)?.key),
-    sourceKeys.slice(3),
-  );
+  assert.deepEqual(builderSourceKeys.map((key) => getCustomWidgetMetric(key)?.key), builderSourceKeys);
+  assert.deepEqual(recordSourceKeys.map((key) => getCustomWidgetRecordSource(key)?.key), recordSourceKeys);
   for (const [key, permission] of [
+    ["builder.exchange_deals", "exchange-deals.view"],
+    ["builder.abroad", "abroad.view"],
+    ["builder.movement", "movement.view"],
+    ["builder.logistics", "transportation.view"],
+    ["builder.exchange_advances", "exchange-advances.view"],
     ["records.movement", "movement.view"],
     ["records.exchange_deals", "exchange-deals.view"],
     ["records.exchange_railway", "exchange-deals.view"],
@@ -159,8 +165,10 @@ test("recent-record widgets expose only curated fields and bounded row counts", 
     ["records.lik_movement", "lik-movement.view"],
     ["records.equipment", "equipment.view"],
   ]) {
-    const source = getCustomWidgetRecordSource(key)!;
-    assert.ok(source.fields.length > 0, `${key} must expose curated fields`);
+    const source = key.startsWith("builder.")
+      ? getCustomWidgetMetric(key)!
+      : getCustomWidgetRecordSource(key)!;
+    assert.ok("fields" in source && source.fields.length > 0, `${key} must expose curated fields`);
     assert.ok(source.requiredPermissions.includes(permission), `${key} must require ${permission}`);
     assert.equal(hasWidgetPermissions([...source.requiredPermissions], []), false,
       `${key} must not be available without its permissions`);

@@ -79,8 +79,10 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
     .toISOString().slice(0, 10);
   const groupBy = config.groupBy ?? "day";
   let expressions: Record<string, SQLWrapper>;
-  let sourceKind: "opt" | "refueling" | "warehouse";
+  let sourceKind: "opt" | "refueling" | "warehouse" | "exchange_deals" | "abroad" | "movement" | "logistics" | "exchange_advances";
   let conditions: Array<SQLWrapper | undefined>;
+  const movementFromWarehouse = alias(warehouses, "dashboard_builder_movement_from");
+  const movementToWarehouse = alias(warehouses, "dashboard_builder_movement_to");
 
   if (metricKey === "builder.opt") {
     expressions = {
@@ -120,7 +122,7 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
       eq(aircraftRefueling.isDraft, false),
       or(isNull(aircraftRefueling.warehouseId), sql`${warehouses.equipmentType} <> 'lik'`),
     ];
-  } else {
+  } else if (metricKey === "builder.warehouse") {
     expressions = {
       date: sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})`,
       warehouse: warehouses.name,
@@ -148,10 +150,105 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
       eq(warehouses.isActive, true),
       warehouseScope,
     ];
+  } else if (metricKey === "builder.exchange_deals") {
+    expressions = {
+      date: exchangeDeals.dealDate,
+      number: exchangeDeals.dealNumber,
+      seller: suppliers.name,
+      buyer: customers.name,
+      received: sql<string>`CASE WHEN ${exchangeDeals.isReceivedAtWarehouse} THEN 'Да' ELSE 'Нет' END`,
+      volume: sql`COALESCE(NULLIF(${exchangeDeals.actualWeightTon}, 0), ${exchangeDeals.weightTon}, 0)`,
+      price: exchangeDeals.pricePerTon,
+    };
+    sourceKind = "exchange_deals";
+    conditions = [
+      gte(exchangeDeals.dealDate, startDate),
+      lt(exchangeDeals.dealDate, endExclusive),
+      isNull(exchangeDeals.deletedAt),
+      eq(exchangeDeals.isDraft, false),
+    ];
+  } else if (metricKey === "builder.abroad") {
+    expressions = {
+      date: refuelingAbroad.refuelingDate,
+      airport: refuelingAbroad.airport,
+      country: refuelingAbroad.country,
+      aircraft: refuelingAbroad.aircraftNumber,
+      flight: refuelingAbroad.flightNumber,
+      product: refuelingAbroad.productType,
+      volume: refuelingAbroad.quantityTonnes,
+      amount: refuelingAbroad.saleAmountRub,
+    };
+    sourceKind = "abroad";
+    conditions = [
+      gte(refuelingAbroad.refuelingDate, startDate),
+      lt(refuelingAbroad.refuelingDate, endExclusive),
+      isNull(refuelingAbroad.deletedAt),
+      eq(refuelingAbroad.isDraft, false),
+    ];
+  } else if (metricKey === "builder.movement") {
+    expressions = {
+      date: movement.movementDate,
+      type: movement.movementType,
+      product: movement.productType,
+      from: movementFromWarehouse.name,
+      to: movementToWarehouse.name,
+      supplier: suppliers.name,
+      basis: movement.basis,
+      volume: movement.quantityTonnes,
+    };
+    sourceKind = "movement";
+    conditions = [
+      gte(movement.movementDate, startDate),
+      lt(movement.movementDate, endExclusive),
+      isNull(movement.deletedAt),
+      eq(movement.isDraft, false),
+      eq(movement.fromExchange, false),
+      sql`${movement.exchangeId} IS NULL`,
+      sql`COALESCE(${movementFromWarehouse.equipmentType}, '') <> 'lik'`,
+      sql`COALESCE(${movementToWarehouse.equipmentType}, '') <> 'lik'`,
+    ];
+  } else if (metricKey === "builder.logistics") {
+    expressions = {
+      date: logisticsPlanRoutes.dateStart,
+      from: logisticsPlanRoutes.fromEntityName,
+      to: logisticsPlanRoutes.toEntityName,
+      status: sql<string>`CASE WHEN ${logisticsPlanRoutes.status} = 'auto' THEN 'Автоматический' ELSE 'Ручной' END`,
+      volume: logisticsPlanRoutes.cargoVolumeTonnes,
+    };
+    sourceKind = "logistics";
+    conditions = [
+      gte(logisticsPlanRoutes.dateStart, startDate),
+      lt(logisticsPlanRoutes.dateStart, endExclusive),
+      eq(logisticsPlanRoutes.type, "route"),
+      isNull(logisticsPlanRoutes.deletedAt),
+    ];
+  } else if (metricKey === "builder.exchange_advances") {
+    expressions = {
+      date: sql`COALESCE(${exchangeAdvanceTransactions.transactionDate}, ${exchangeAdvanceTransactions.createdAt})`,
+      seller: suppliers.name,
+      type: exchangeAdvanceTransactions.transactionType,
+      description: exchangeAdvanceTransactions.description,
+      amount: exchangeAdvanceTransactions.amount,
+      balance: exchangeAdvanceTransactions.balanceAfter,
+    };
+    sourceKind = "exchange_advances";
+    const transactionDate = sql`COALESCE(${exchangeAdvanceTransactions.transactionDate}, ${exchangeAdvanceTransactions.createdAt})`;
+    conditions = [
+      sql`${transactionDate} >= ${startDate}::date`,
+      sql`${transactionDate} < ${endExclusive}::date`,
+      isNull(exchangeAdvanceTransactions.deletedAt),
+      isNull(exchangeAdvanceCards.deletedAt),
+      eq(exchangeAdvanceCards.isActive, true),
+      isNull(suppliers.deletedAt),
+    ];
+  } else {
+    return null;
   }
 
-  const dimensionField = source.fields.find((field) => field.key === builder.dimension)!;
+  const dimensionField = source.fields.find((field) => field.key === builder.dimension);
+  if (!dimensionField || dimensionField.kind === "measure") return null;
   const dimensionExpression = expressions[builder.dimension];
+  if (!dimensionExpression) return null;
   const groupedDate = dimensionField.kind === "date"
     ? groupBy === "week"
       ? sql`date_trunc('week', ${dimensionExpression}::timestamp)`
@@ -162,7 +259,12 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
   const labelExpression = dimensionField.kind === "date"
     ? sql<string>`to_char(${groupedDate}, 'YYYY-MM-DD')`
     : sql<string>`COALESCE(${dimensionExpression}::text, 'Не указано')`;
+  const measureField = builder.measure && source.fields.find((field) => field.key === builder.measure);
+  if (builder.aggregation !== "count" && (!measureField || measureField.kind !== "measure")) return null;
   const measureExpression = builder.measure ? expressions[builder.measure] : undefined;
+  if (builder.measure && !measureExpression) return null;
+  if (builder.filters.some(({ field }) => !source.fields.some((definition) => definition.key === field)
+    || !expressions[field])) return null;
   const aggregateExpression = builder.aggregation === "count"
     ? sql`COUNT(*)`
     : builder.aggregation === "average"
@@ -184,30 +286,70 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
     label: labelExpression,
     value: sql<string>`${aggregateExpression}::text`,
   };
-  const rows: Array<{ label: string | null; value: string | null }> = sourceKind === "opt"
-    ? await db.select(selection).from(opt)
+  let rows: Array<{ label: string | null; value: string | null }>;
+  if (sourceKind === "opt") {
+    rows = await db.select(selection).from(opt)
       .leftJoin(suppliers, eq(opt.supplierId, suppliers.id))
       .leftJoin(customers, eq(opt.buyerId, customers.id))
       .leftJoin(bases, eq(opt.basisId, bases.id))
       .where(and(...conditions, ...filterConditions))
       .groupBy(groupedDate)
       .orderBy(groupedDate)
-      .limit(100)
-    : sourceKind === "refueling"
-      ? await db.select(selection).from(aircraftRefueling)
-        .leftJoin(warehouses, eq(aircraftRefueling.warehouseId, warehouses.id))
-        .leftJoin(customers, eq(aircraftRefueling.buyerId, customers.id))
-        .leftJoin(bases, eq(aircraftRefueling.basisId, bases.id))
-        .where(and(...conditions, ...filterConditions))
-        .groupBy(groupedDate)
-        .orderBy(groupedDate)
-        .limit(100)
-      : await db.select(selection).from(warehouseTransactions)
-        .innerJoin(warehouses, eq(warehouseTransactions.warehouseId, warehouses.id))
-        .where(and(...conditions, ...filterConditions))
-        .groupBy(groupedDate)
-        .orderBy(groupedDate)
-        .limit(100);
+      .limit(100);
+  } else if (sourceKind === "refueling") {
+    rows = await db.select(selection).from(aircraftRefueling)
+      .leftJoin(warehouses, eq(aircraftRefueling.warehouseId, warehouses.id))
+      .leftJoin(customers, eq(aircraftRefueling.buyerId, customers.id))
+      .leftJoin(bases, eq(aircraftRefueling.basisId, bases.id))
+      .where(and(...conditions, ...filterConditions))
+      .groupBy(groupedDate)
+      .orderBy(groupedDate)
+      .limit(100);
+  } else if (sourceKind === "warehouse") {
+    rows = await db.select(selection).from(warehouseTransactions)
+      .innerJoin(warehouses, eq(warehouseTransactions.warehouseId, warehouses.id))
+      .where(and(...conditions, ...filterConditions))
+      .groupBy(groupedDate)
+      .orderBy(groupedDate)
+      .limit(100);
+  } else if (sourceKind === "exchange_deals") {
+    rows = await db.select(selection).from(exchangeDeals)
+      .leftJoin(suppliers, eq(exchangeDeals.sellerId, suppliers.id))
+      .leftJoin(customers, eq(exchangeDeals.buyerId, customers.id))
+      .where(and(...conditions, ...filterConditions))
+      .groupBy(groupedDate)
+      .orderBy(groupedDate)
+      .limit(100);
+  } else if (sourceKind === "abroad") {
+    rows = await db.select(selection).from(refuelingAbroad)
+      .where(and(...conditions, ...filterConditions))
+      .groupBy(groupedDate)
+      .orderBy(groupedDate)
+      .limit(100);
+  } else if (sourceKind === "movement") {
+    rows = await db.select(selection).from(movement)
+      .leftJoin(movementFromWarehouse, eq(movement.fromWarehouseId, movementFromWarehouse.id))
+      .innerJoin(movementToWarehouse, eq(movement.toWarehouseId, movementToWarehouse.id))
+      .leftJoin(suppliers, eq(movement.supplierId, suppliers.id))
+      .where(and(...conditions, ...filterConditions))
+      .groupBy(groupedDate)
+      .orderBy(groupedDate)
+      .limit(100);
+  } else if (sourceKind === "logistics") {
+    rows = await db.select(selection).from(logisticsPlanRoutes)
+      .where(and(...conditions, ...filterConditions))
+      .groupBy(groupedDate)
+      .orderBy(groupedDate)
+      .limit(100);
+  } else {
+    rows = await db.select(selection).from(exchangeAdvanceTransactions)
+      .innerJoin(exchangeAdvanceCards, eq(exchangeAdvanceTransactions.cardId, exchangeAdvanceCards.id))
+      .innerJoin(suppliers, eq(exchangeAdvanceCards.sellerId, suppliers.id))
+      .where(and(...conditions, ...filterConditions))
+      .groupBy(groupedDate)
+      .orderBy(groupedDate)
+      .limit(100);
+  }
   const measure = source.fields.find((field) => field.key === builder.measure) as { unit?: string } | undefined;
   const unit = builder.aggregation === "count" ? "шт." : measure?.unit ?? source.unit;
   return {

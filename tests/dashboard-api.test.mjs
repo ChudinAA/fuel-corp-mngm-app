@@ -44,13 +44,13 @@ test("dashboard configurations and templates remain personal and permission-filt
       "opt.view",
       "refueling.view",
       "warehouses.view",
+      "exchange-deals.view",
+      "exchange-advances.view",
       "transportation.view",
       "planning.view",
       "planning-monthly.view",
-      "exchange-advances.view",
       "abroad.view",
       "movement.view",
-      "exchange-deals.view",
       "budget.view",
       "prices.view",
       "counterparties.view",
@@ -750,6 +750,24 @@ test("dashboard configurations and templates remain personal and permission-filt
     [`dashboard-exchange-${testSuffix}`, supplier.rows[0].id, buyer.rows[0].id],
   );
   await pool.query(
+    `INSERT INTO refueling_abroad
+       (refueling_date, product_type, quantity_tonnes, sale_amount_rub, airport, country,
+        aircraft_number, flight_number, is_draft)
+     VALUES ('2026-01-16', 'kerosene', 1.5, 250, $1, 'Тестовая страна', 'AB-123', 'AB-456', false)`,
+    [`dashboard-abroad-airport-${testSuffix}`],
+  );
+  const advanceCard = await pool.query(
+    `INSERT INTO exchange_advance_cards (seller_id, current_balance, is_active)
+     VALUES ($1, 300, true) RETURNING id`,
+    [supplier.rows[0].id],
+  );
+  await pool.query(
+    `INSERT INTO exchange_advance_transactions
+       (card_id, transaction_type, amount, balance_after, description, transaction_date)
+     VALUES ($1, 'income', 75, 300, 'Тестовый аванс', '2026-01-17')`,
+    [advanceCard.rows[0].id],
+  );
+  await pool.query(
     `INSERT INTO movement
        (movement_date, movement_type, product_type, to_warehouse_id, supplier_id,
         quantity_tonnes, is_draft, from_exchange, exchange_id)
@@ -870,6 +888,58 @@ test("dashboard configurations and templates remain personal and permission-filt
        ($1, 'base', $2, 'Отправление В', 'base', $3, 'Назначение Г', 200, 100, 2, true)`,
     [dashboardCarrier.rows[0].id, bases.rows[0].id, bases.rows[1].id],
   );
+  const previewBuilderSource = async (metricKey, builder) => api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey,
+      visualization: "bar",
+      config: {
+        range: "custom",
+        from: "2026-01-01",
+        to: "2026-01-31",
+        builder,
+      },
+    }),
+  });
+  const exchangeDealsBuilderPreview = await previewBuilderSource("builder.exchange_deals", {
+    dimension: "seller",
+    measure: "volume",
+    aggregation: "sum",
+    filters: [{ field: "received", operator: "eq", value: "Да" }],
+  });
+  assert.equal(exchangeDealsBuilderPreview.response.status, 200);
+  assert.equal(exchangeDealsBuilderPreview.body.value, 4.25);
+  const abroadBuilderPreview = await previewBuilderSource("builder.abroad", {
+    dimension: "country",
+    measure: "volume",
+    aggregation: "sum",
+    filters: [{ field: "product", operator: "eq", value: "kerosene" }],
+  });
+  assert.equal(abroadBuilderPreview.response.status, 200);
+  assert.equal(abroadBuilderPreview.body.value, 1.5);
+  const movementBuilderPreview = await previewBuilderSource("builder.movement", {
+    dimension: "type",
+    measure: "volume",
+    aggregation: "sum",
+    filters: [],
+  });
+  assert.equal(movementBuilderPreview.response.status, 200);
+  assert.equal(movementBuilderPreview.body.value, 2.5);
+  const logisticsBuilderPreview = await previewBuilderSource("builder.logistics", {
+    dimension: "status",
+    aggregation: "count",
+    filters: [],
+  });
+  assert.equal(logisticsBuilderPreview.response.status, 200);
+  assert.equal(logisticsBuilderPreview.body.value, 2);
+  const advancesBuilderPreview = await previewBuilderSource("builder.exchange_advances", {
+    dimension: "seller",
+    measure: "amount",
+    aggregation: "sum",
+    filters: [{ field: "description", operator: "contains", value: "Тестовый" }],
+  });
+  assert.equal(advancesBuilderPreview.response.status, 200);
+  assert.equal(advancesBuilderPreview.body.value, 75);
   const foreignCards = await pool.query(
     `INSERT INTO storage_cards (name, currency, current_balance, is_active)
      VALUES ($1, 'USD', 500, true), ($2, 'EUR', 700, true)
@@ -1179,6 +1249,8 @@ test("dashboard configurations and templates remain personal and permission-filt
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [movementOnlyRole.rows[0].id, registeredUser.id]);
   const movementOnlyCatalog = await api("/api/dashboard/widgets/custom/catalog");
   assert.ok(movementOnlyCatalog.body.some((item) => item.key === "records.movement"));
+  assert.ok(movementOnlyCatalog.body.some((item) => item.key === "builder.movement"));
+  assert.equal(movementOnlyCatalog.body.some((item) => item.key === "builder.exchange_deals"), false);
   assert.equal(movementOnlyCatalog.body.some((item) => item.key === "records.exchange_deals"), false);
   assert.equal(movementOnlyCatalog.body.some((item) => item.key === "records.lik_movement"), false);
   const deniedExchangePreview = await api("/api/dashboard/widgets/custom/preview", {
@@ -1302,6 +1374,31 @@ test("dashboard configurations and templates remain personal and permission-filt
   );
   assert.equal(savedBuilderData.response.status, 200);
   assert.equal(savedBuilderData.body.value, 400, "saved grouping and filters should drive the widget data");
+  const exchangeDealsBuilderWidget = await api("/api/dashboard/widgets/custom", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Объём полученных сделок Биржи",
+      metricKey: "builder.exchange_deals",
+      visualization: "bar",
+      defaultConfig: {
+        range: "custom",
+        from: "2026-01-01",
+        to: "2026-01-31",
+        builder: {
+          dimension: "seller",
+          measure: "volume",
+          aggregation: "sum",
+          filters: [{ field: "received", operator: "eq", value: "Да" }],
+        },
+      },
+    }),
+  });
+  assert.equal(exchangeDealsBuilderWidget.response.status, 201);
+  const savedExchangeDealsData = await api(
+    `/api/dashboard/widget/${exchangeDealsBuilderWidget.body.widgetKey}?range=custom&from=2026-01-01&to=2026-01-31`,
+  );
+  assert.equal(savedExchangeDealsData.response.status, 200);
+  assert.equal(savedExchangeDealsData.body.value, 4.25);
   const recordsPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({
@@ -1666,6 +1763,11 @@ test("dashboard configurations and templates remain personal and permission-filt
   const deniedRecentRecordsData = await api(`/api/dashboard/widget/${recentRecordsWidget.body.widgetKey}`);
   assert.equal(deniedRecentRecordsData.response.status, 403,
     "recent-record data must disappear when the viewer loses source permission");
+  const deniedExchangeDealsBuilderData = await api(
+    `/api/dashboard/widget/${exchangeDealsBuilderWidget.body.widgetKey}`,
+  );
+  assert.equal(deniedExchangeDealsBuilderData.response.status, 403,
+    "custom builder data must be denied when the viewer loses source permission");
   const deletedRecentRecordsWidget = await api(`/api/dashboard/widgets/custom/${recentRecordsWidget.body.id}`, {
     method: "DELETE",
   });
