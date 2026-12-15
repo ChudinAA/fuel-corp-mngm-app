@@ -30,6 +30,13 @@ interface CustomWidgetWarehouseOption {
   equipmentType: string;
 }
 
+interface CustomWidgetBasisOption {
+  id: string;
+  name: string;
+}
+
+const EXPENSE_EXECUTION_METRIC = "planning.expense_execution_by_basis";
+
 interface CustomWidgetPreview {
   title: string;
   metricLabel: string;
@@ -38,7 +45,13 @@ interface CustomWidgetPreview {
   value: number;
   startDate: string;
   endDate: string;
-  series: Array<{ label: string; value: number }>;
+  series: Array<{
+    label: string;
+    value: number;
+    plannedExpenseTonnes?: number;
+    actualExpenseTonnes?: number;
+    completionPercent?: number | null;
+  }>;
 }
 
 interface CustomWidgetBuilderDialogProps {
@@ -86,6 +99,7 @@ export function CustomWidgetBuilderDialog({
   const [breakdownBy, setBreakdownBy] = useState<"" | "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty">("");
   const [customDates, setCustomDates] = useState(defaultCustomRange);
   const [warehouseIds, setWarehouseIds] = useState<string[]>([]);
+  const [basisIds, setBasisIds] = useState<string[]>([]);
   const [preview, setPreview] = useState<CustomWidgetPreview | null>(null);
   const { showError, ErrorModalComponent } = useErrorModal();
 
@@ -103,7 +117,19 @@ export function CustomWidgetBuilderDialog({
       "/api/dashboard/widgets/custom/warehouses",
       { credentials: "include" },
     )),
-    enabled: open && (metricKey.startsWith("warehouse.") || metricKey.startsWith("planning.")),
+    enabled: open && (
+      metricKey.startsWith("warehouse.")
+      || (metricKey.startsWith("planning.") && metricKey !== EXPENSE_EXECUTION_METRIC)
+    ),
+  });
+
+  const basesQuery = useQuery<CustomWidgetBasisOption[]>({
+    queryKey: ["/api/dashboard/widgets/custom/bases"],
+    queryFn: async () => readResponse(await fetch(
+      "/api/dashboard/widgets/custom/bases",
+      { credentials: "include" },
+    )),
+    enabled: open && metricKey === EXPENSE_EXECUTION_METRIC,
   });
 
   useEffect(() => {
@@ -124,9 +150,13 @@ export function CustomWidgetBuilderDialog({
       setWarehouseIds(Array.isArray(config.warehouseIds)
         ? config.warehouseIds.filter((id): id is string => typeof id === "string")
         : []);
+      setBasisIds(Array.isArray(config.basisIds)
+        ? config.basisIds.filter((id): id is string => typeof id === "string")
+        : []);
       setPreview(null);
     } else {
       setWarehouseIds([]);
+      setBasisIds([]);
       setBreakdownBy("");
     }
   }, [open, widget]);
@@ -142,6 +172,7 @@ export function CustomWidgetBuilderDialog({
       ? { breakdownBy: breakdownBy || selectedMetric?.breakdowns[0] }
       : {}),
     ...(warehouseIds.length ? { warehouseIds } : {}),
+    ...(selectedMetric?.key === EXPENSE_EXECUTION_METRIC ? { basisIds } : {}),
     ...(selectedMetric?.periodType === "snapshot"
       ? {}
       : {
@@ -237,6 +268,8 @@ export function CustomWidgetBuilderDialog({
                 <Select value={metricKey} onValueChange={(value) => {
                   setMetricKey(value);
                   setBreakdownBy("");
+                  setBasisIds([]);
+                  if (value === EXPENSE_EXECUTION_METRIC) setVisualization("table");
                   setPreview(null);
                 }}>
                   <SelectTrigger aria-label="Показатель виджета">
@@ -372,7 +405,7 @@ export function CustomWidgetBuilderDialog({
                 </Select>
               </div>
             ) : null}
-            {selectedMetric?.module === "planning" && (
+            {selectedMetric?.module === "planning" && selectedMetric.key !== EXPENSE_EXECUTION_METRIC && (
               <div className="grid gap-2">
                 <Label>Склады</Label>
                 <p className="text-xs text-muted-foreground">Можно выбрать до 8 складов. Если ничего не выбрано, учитываются все доступные склады.</p>
@@ -398,6 +431,36 @@ export function CustomWidgetBuilderDialog({
                 </div>
               </div>
             )}
+            {selectedMetric?.key === EXPENSE_EXECUTION_METRIC && (
+              <div className="grid gap-2">
+                <Label>Аэропорты / базы</Label>
+                <p className="text-xs text-muted-foreground">
+                  Выберите до 8 баз. При просмотре блока можно менять выбор и период без изменения сохранённых настроек.
+                </p>
+                <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+                  {basesQuery.isLoading && <p className="text-sm text-muted-foreground">Загрузка доступных аэропортов…</p>}
+                  {basesQuery.isError && <p role="alert" className="text-sm text-destructive">Не удалось загрузить аэропорты.</p>}
+                  {(basesQuery.data ?? []).map((basis) => (
+                    <label key={basis.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={basisIds.includes(basis.id)}
+                        disabled={!basisIds.includes(basis.id) && basisIds.length >= 8}
+                        onCheckedChange={(checked) => {
+                          setBasisIds((current) => checked
+                            ? [...current, basis.id]
+                            : current.filter((id) => id !== basis.id));
+                          setPreview(null);
+                        }}
+                      />
+                      <span>{basis.name}</span>
+                    </label>
+                  ))}
+                  {!basesQuery.isLoading && !basesQuery.isError && !basesQuery.data?.length && (
+                    <p className="text-sm text-muted-foreground">Нет доступных аэропортов с активными складами.</p>
+                  )}
+                </div>
+              </div>
+            )}
             {selectedMetric?.periodType !== "snapshot" && range === "custom" && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-2 text-sm">
@@ -417,7 +480,36 @@ export function CustomWidgetBuilderDialog({
                 <div className="text-2xl font-semibold">
                   {new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(preview.value)} {preview.unit}
                 </div>
-                {visualization === "line" && preview.series.length > 0 ? (
+                {selectedMetric?.key === EXPENSE_EXECUTION_METRIC ? (
+                  preview.series.length ? (
+                    <div className="mt-3 max-h-48 overflow-auto">
+                      <table className="w-full text-sm">
+                        <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+                          <tr>
+                            <th className="py-2 pr-3 font-medium">Аэропорт</th>
+                            <th className="px-2 py-2 text-right font-medium">План, т</th>
+                            <th className="px-2 py-2 text-right font-medium">Факт, т</th>
+                            <th className="pl-2 py-2 text-right font-medium">Исполнение</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.series.map((point) => (
+                            <tr key={point.label} className="border-t">
+                              <td className="py-2 pr-3">{point.label}</td>
+                              <td className="px-2 py-2 text-right tabular-nums">{new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(point.plannedExpenseTonnes ?? 0)}</td>
+                              <td className="px-2 py-2 text-right tabular-nums">{new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(point.actualExpenseTonnes ?? 0)}</td>
+                              <td className="pl-2 py-2 text-right tabular-nums">
+                                {point.completionPercent === null || point.completionPercent === undefined
+                                  ? "—"
+                                  : `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(point.completionPercent)}%`}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : <p className="mt-3 text-sm text-muted-foreground">Выберите аэропорты, чтобы увидеть исполнение плана.</p>
+                ) : visualization === "line" && preview.series.length > 0 ? (
                   <Suspense fallback={<div className="mt-3 h-32 animate-pulse rounded bg-muted" />}>
                     <CustomWidgetPreviewChart visualization="line" series={preview.series} unit={preview.unit} />
                   </Suspense>

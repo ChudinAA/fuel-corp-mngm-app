@@ -39,3 +39,4 @@
 - [Activity timestamp handling](activity-timestamps.md) — activity columns are timezone-naive UTC values; normalize them as UTC before filtering or showing local report dates.
 - [Shared dashboard widgets](shared-dashboard-widgets.md) — keep widget identity stable and publication separate; revoking access must not rewrite personal dashboard configurations.
 - [Planning scenario compatibility](planning-scenario-compatibility.md) — never infer legacy ownership; main-scenario warehouse tags remain shared annotations, not monthly quantities.
+- [Planning execution by airport](planning-execution-by-basis.md) — plans use each row's basis; warehouse actuals map through warehouse-to-base links and may repeat for shared warehouses.

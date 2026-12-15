@@ -16,12 +16,15 @@ import {
 import { optMassTonnesSql } from "../opt/opt-mass-sql";
 import { getCustomWidgetMetric } from "./custom-widget-contract";
 import { planEntries } from "../planning/entities/planning";
+import { PlanningStorage } from "../planning/storage/planning-storage";
 import {
   logisticsPlanRoutes,
   logisticsTransportUnits,
   logisticsVehicleAvailability,
 } from "../logistics-plan/entities/logistics-plan";
 import { logisticsCarriers, logisticsVehicles } from "../logistics/entities/logistics";
+
+const planningStorage = new PlanningStorage();
 
 type CustomWidgetConfig = {
   range?: "week" | "month" | "quarter" | "custom";
@@ -33,6 +36,7 @@ type CustomWidgetConfig = {
   groupBy?: "day" | "week" | "month";
   breakdownBy?: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty";
   warehouseIds?: string[];
+  basisIds?: string[];
 };
 
 function resolvePeriod(config: CustomWidgetConfig) {
@@ -258,6 +262,40 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       : accessRows.length
         ? or(sql`${warehouses.equipmentType} <> 'lik'`, inArray(warehouses.id, allowedLikIds))
         : undefined;
+    if (metric.key === "planning.expense_execution_by_basis") {
+      if (!config.basisIds?.length) {
+        return { metric, startDate, endDate, series: [] };
+      }
+      const accessibleWarehouses = await db.select({ id: warehouses.id })
+        .from(warehouses)
+        .where(and(
+          eq(warehouses.isActive, true),
+          isNull(warehouses.deletedAt),
+          ...(warehouseScope ? [warehouseScope] : []),
+        ));
+      const rows = await planningStorage.getExpenseExecutionByBases(
+        config.basisIds,
+        startDate,
+        endDate,
+        accessibleWarehouses.map((warehouse) => warehouse.id),
+      );
+      return {
+        metric,
+        startDate,
+        endDate,
+        series: rows.map((row) => {
+          const planned = Number(row.plannedExpenseTonnes);
+          const actual = Number(row.actualExpenseTonnes);
+          return {
+            label: row.basisName,
+            value: planned,
+            plannedExpenseTonnes: planned,
+            actualExpenseTonnes: actual,
+            completionPercent: planned === 0 ? null : actual / planned * 100,
+          };
+        }),
+      };
+    }
     const isActual = metric.key.includes("_actual_");
     const type = metric.key.includes(".expense_") ? "expense" : "income";
     if (isActual) {

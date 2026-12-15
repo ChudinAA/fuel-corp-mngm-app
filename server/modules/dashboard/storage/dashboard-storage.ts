@@ -459,6 +459,7 @@ export class DashboardStorage implements IDashboardStorage {
       compareFrom?: string;
       compareTo?: string;
       basisId?: string;
+      basisIds?: string[];
       groupBy?: "day" | "week" | "month";
       breakdownBy?: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty";
       warehouseIds?: string[];
@@ -496,6 +497,7 @@ export class DashboardStorage implements IDashboardStorage {
       description: widget.description,
       visualization: widget.visualization,
       metricLabel: result.metric.label,
+      metricKey: result.metric.key,
       unit: result.metric.unit,
       startDate: result.startDate,
       endDate: result.endDate,

@@ -13,22 +13,35 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BarChart3 } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import type { WidgetProps } from "../../types";
+
+const EXPENSE_EXECUTION_METRIC = "planning.expense_execution_by_basis";
 
 interface CustomWidgetData {
   title: string;
   description?: string | null;
   visualization: "kpi" | "line" | "bar" | "pie" | "table";
   metricLabel: string;
+  metricKey: string;
   unit: string;
   startDate: string;
   endDate: string;
   value: number;
-  series: Array<{ label: string; value: number }>;
+  series: Array<{
+    label: string;
+    value: number;
+    plannedExpenseTonnes?: number;
+    actualExpenseTonnes?: number;
+    completionPercent?: number | null;
+  }>;
   previousPeriod?: {
     startDate: string;
     endDate: string;
@@ -40,6 +53,24 @@ interface CustomWidgetData {
       absolute: number;
       percentage: number | null;
     };
+  };
+}
+
+interface CustomWidgetBasisOption {
+  id: string;
+  name: string;
+}
+
+function currentMonthDates() {
+  const now = new Date();
+  const dateString = (date: Date) => {
+    const local = new Date(date);
+    local.setMinutes(local.getMinutes() - local.getTimezoneOffset());
+    return local.toISOString().slice(0, 10);
+  };
+  return {
+    from: dateString(new Date(now.getFullYear(), now.getMonth(), 1)),
+    to: dateString(now),
   };
 }
 
@@ -64,12 +95,25 @@ function formatChangePercentage(value: number) {
 }
 
 export default function CustomDashboardWidget({ widgetKey, config, dashboardPeriod, isEditMode, onRemove }: WidgetProps) {
+  const [isExpenseExecution, setIsExpenseExecution] = useState(Array.isArray(config?.basisIds));
+  const [executionBasisIds, setExecutionBasisIds] = useState<string[]>(
+    Array.isArray(config?.basisIds) ? config.basisIds.filter((id: unknown): id is string => typeof id === "string") : [],
+  );
+  const [executionDates, setExecutionDates] = useState(() => ({
+    from: typeof config?.from === "string" ? config.from : currentMonthDates().from,
+    to: typeof config?.to === "string" ? config.to : currentMonthDates().to,
+  }));
   const params = new URLSearchParams();
   for (const key of ["range", "from", "to", "basisId", "groupBy"] as const) {
     const value = config?.[key];
-    if (typeof value === "string" && value) params.set(key, value);
+    if (!isExpenseExecution && typeof value === "string" && value) params.set(key, value);
   }
-  if (dashboardPeriod) {
+  if (isExpenseExecution) {
+    params.set("range", "custom");
+    params.set("from", executionDates.from);
+    params.set("to", executionDates.to);
+    params.set("basisIds", executionBasisIds.join(","));
+  } else if (dashboardPeriod) {
     params.set("range", "custom");
     params.set("from", dashboardPeriod.from);
     params.set("to", dashboardPeriod.to);
@@ -95,6 +139,22 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
     refetchOnWindowFocus: "always",
   });
 
+  useEffect(() => {
+    if (query.data?.metricKey === EXPENSE_EXECUTION_METRIC) setIsExpenseExecution(true);
+  }, [query.data?.metricKey]);
+
+  const basisOptionsQuery = useQuery<CustomWidgetBasisOption[]>({
+    queryKey: ["/api/dashboard/widgets/custom/bases"],
+    queryFn: async () => {
+      const response = await fetch("/api/dashboard/widgets/custom/bases", { credentials: "include" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(body?.message || "Не удалось загрузить аэропорты.");
+      return body as CustomWidgetBasisOption[];
+    },
+    enabled: isExpenseExecution,
+  });
+  const basisOptions = basisOptionsQuery.data ?? [];
+
   const data = query.data;
   return (
     <BaseWidget
@@ -114,7 +174,76 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
         <p className="text-sm text-muted-foreground">Нет данных для выбранной настройки.</p>
       ) : (
         <div className="space-y-3">
-          {data.visualization === "kpi" ? (
+          {isExpenseExecution ? (
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="grid gap-1 text-xs text-muted-foreground">
+                  <span>Период с</span>
+                  <Input type="date" value={executionDates.from} max={executionDates.to}
+                    onChange={(event) => setExecutionDates((current) => ({ ...current, from: event.target.value }))} />
+                </label>
+                <label className="grid gap-1 text-xs text-muted-foreground">
+                  <span>Период по</span>
+                  <Input type="date" value={executionDates.to} min={executionDates.from}
+                    onChange={(event) => setExecutionDates((current) => ({ ...current, to: event.target.value }))} />
+                </label>
+              </div>
+              <div className="grid gap-2">
+                <Label className="text-xs">Аэропорты / базы · до 8</Label>
+                <div className="max-h-28 space-y-2 overflow-y-auto rounded-md border p-2">
+                  {basisOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка аэропортов…</p>}
+                  {basisOptionsQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить аэропорты.</p>}
+                  {basisOptions.map((basis) => (
+                    <label key={basis.id} className="flex cursor-pointer items-center gap-2 text-xs">
+                      <Checkbox
+                        checked={executionBasisIds.includes(basis.id)}
+                        disabled={!executionBasisIds.includes(basis.id) && executionBasisIds.length >= 8}
+                        onCheckedChange={(checked) => setExecutionBasisIds((current) => checked
+                          ? [...current, basis.id]
+                          : current.filter((id) => id !== basis.id))}
+                      />
+                      <span>{basis.name}</span>
+                    </label>
+                  ))}
+                  {!basisOptionsQuery.isLoading && !basisOptionsQuery.isError && !basisOptions.length && (
+                    <p className="text-xs text-muted-foreground">Нет доступных аэропортов.</p>
+                  )}
+                </div>
+              </div>
+              <div className="text-xs text-muted-foreground">{data.startDate} — {data.endDate}</div>
+              {!executionBasisIds.length ? (
+                <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">
+                  Выберите аэропорты, чтобы увидеть исполнение плана.
+                </p>
+              ) : data.series.length ? (
+                <div className="max-h-52 overflow-auto">
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+                      <tr>
+                        <th className="p-2 font-medium">Аэропорт</th>
+                        <th className="p-2 text-right font-medium">План, т</th>
+                        <th className="p-2 text-right font-medium">Факт, т</th>
+                        <th className="p-2 text-right font-medium">Исполнение</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.series.map((point) => (
+                        <tr key={point.label} className="border-t">
+                          <td className="p-2">{point.label}</td>
+                          <td className="p-2 text-right tabular-nums">{formatValue(point.plannedExpenseTonnes ?? 0, "т")}</td>
+                          <td className="p-2 text-right tabular-nums">{formatValue(point.actualExpenseTonnes ?? 0, "т")}</td>
+                          <td className="p-2 text-right tabular-nums">
+                            {point.completionPercent == null ? "—" : `${formatValue(point.completionPercent, "")}%`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">Нет данных за выбранный период.</p>}
+              <p className="text-xs text-muted-foreground">Изменение аэропортов и периода действует только для этого просмотра, настройки виджета не меняются.</p>
+            </div>
+          ) : data.visualization === "kpi" ? (
             <div>
               <div className="text-3xl font-semibold">{formatValue(data.value, data.unit)}</div>
               <div className="mt-1 text-xs text-muted-foreground">{data.metricLabel} · {data.startDate} — {data.endDate}</div>

@@ -6,6 +6,7 @@ import {
   customWidgetSupportsBreakdown,
   getCustomWidgetMetric,
 } from "./custom-widget-contract";
+import { hasWidgetPermissions } from "./dashboard-contract";
 
 test("custom widget contract accepts pie charts and safe breakdowns", () => {
   assert.equal(customWidgetDefinitionInputSchema.safeParse({
@@ -52,4 +53,22 @@ test("custom widget comparison periods require a valid bounded range", () => {
     compareFrom: "2025-01-01",
     compareTo: "2026-02-01",
   }).success, false);
+});
+
+test("planning execution accepts up to eight unique airport filters", () => {
+  const ids = Array.from({ length: 8 }, (_, index) => `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`);
+  assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: ids }).success, true);
+  assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: [...ids, "10000000-0000-4000-8000-000000000001"] }).success, false);
+  assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: [ids[0], ids[0]] }).success, false);
+  assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: ids.join(",") }).success, true);
+  assert.equal(customWidgetSupportsBreakdown(getCustomWidgetMetric("planning.expense_execution_by_basis")!, "basis"), true);
+  assert.equal(customWidgetSupportsBreakdown(getCustomWidgetMetric("planning.expense_execution_by_basis")!, "warehouse"), false);
+  assert.equal(hasWidgetPermissions(
+    [...getCustomWidgetMetric("planning.expense_execution_by_basis")!.requiredPermissions],
+    ["planning.view", "warehouses.view"],
+  ), true);
+  assert.equal(hasWidgetPermissions(
+    [...getCustomWidgetMetric("planning.expense_execution_by_basis")!.requiredPermissions],
+    ["planning-logistics.view", "warehouses.view"],
+  ), false);
 });

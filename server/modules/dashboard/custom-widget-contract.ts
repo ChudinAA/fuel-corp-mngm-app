@@ -141,6 +141,15 @@ export const CUSTOM_WIDGET_METRICS = [
     breakdowns: ["time", "warehouse"],
   },
   {
+    key: "planning.expense_execution_by_basis",
+    label: "Планирование: исполнение расхода по аэропортам",
+    module: "planning",
+    unit: "т",
+    periodType: "period",
+    requiredPermissions: ["planning-monthly.view", "warehouses.view"],
+    breakdowns: ["basis"],
+  },
+  {
     key: "planning.income_plan_tonnes",
     label: "Планирование: плановое поступление по складам",
     module: "planning",
@@ -255,6 +264,13 @@ export const customWidgetConfigSchema = z.object({
   warehouseIds: z.array(z.string().uuid()).max(500).refine(
     (ids) => new Set(ids).size === ids.length,
     "Склады не должны повторяться",
+  ).optional(),
+  basisIds: z.preprocess(
+    (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
+    z.array(z.string().uuid()).max(8).refine(
+      (ids) => new Set(ids).size === ids.length,
+      "Аэропорты не должны повторяться",
+    ),
   ).optional(),
 }).strict().superRefine((value, context) => {
   if (Boolean(value.from) !== Boolean(value.to)) {

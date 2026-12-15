@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { roleHasPermission } from "@shared/planning-permissions";
 
 const widgetKeySchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/);
 const idSchema = z.string().min(1).max(120);
@@ -132,7 +133,7 @@ export function hasWidgetPermissions(
 ): boolean {
   if (isSuperuser) return true;
   if (!requiredPermissions?.length) return false;
-  return requiredPermissions.every((permission) => userPermissions.includes(permission));
+  return requiredPermissions.every((permission) => roleHasPermission(userPermissions, permission));
 }
 
 export function filterDashboardConfiguration<T extends {

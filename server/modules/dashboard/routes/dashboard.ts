@@ -298,6 +298,31 @@ export function registerDashboardRoutes(app: Express) {
     }
   });
 
+  app.get("/api/dashboard/widgets/custom/bases", requireAuth, async (req, res) => {
+    try {
+      const userId = req.session.userId!;
+      const access = await dashboardAccess(userId);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      if (!hasWidgetPermissions(["planning-monthly.view", "warehouses.view"], access.permissions, access.isSuperuser)) {
+        return res.status(403).json({ message: "Недостаточно прав для аэропортов планирования" });
+      }
+      const allowedLikIds = await storage.warehouses.getUserAllowedLikWarehouseIds(userId);
+      const accessibleBaseIds = new Set((await storage.warehouses.getAllWarehouses())
+        .filter((warehouse) => warehouse.isActive
+          && (warehouse.equipmentType !== "lik"
+            || allowedLikIds === null
+            || allowedLikIds.includes(warehouse.id)))
+        .flatMap((warehouse) => warehouse.baseIds ?? []));
+      const availableBases = (await storage.bases.getAllBases())
+        .filter((basis) => basis.isActive && accessibleBaseIds.has(basis.id))
+        .map(({ id, name }) => ({ id, name }));
+      res.json(availableBases);
+    } catch (error) {
+      console.error("Error loading custom widget basis options:", error);
+      res.status(500).json({ message: "Не удалось загрузить доступные аэропорты" });
+    }
+  });
+
   app.get("/api/dashboard/widgets/custom", requireAuth, async (req, res) => {
     try {
       const userId = req.session.userId!;

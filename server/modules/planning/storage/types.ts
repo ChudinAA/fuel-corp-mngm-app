@@ -175,6 +175,17 @@ export interface IPlanningStorage {
   deletePlanningComment(id: string, userId: string): Promise<boolean>;
 
   getActuals(warehouseId: string, dateFrom: string, dateTo: string): Promise<ActualsByDate[]>;
+  getExpenseExecutionByBases(
+    basisIds: string[],
+    dateFrom: string,
+    dateTo: string,
+    accessibleWarehouseIds: string[],
+  ): Promise<Array<{
+    basisId: string;
+    basisName: string;
+    plannedExpenseTonnes: string;
+    actualExpenseTonnes: string;
+  }>>;
 
   getResourcesSummary(periodFrom: string, periodTo: string, scenarioId?: string | null): Promise<ResourceSummaryRow[]>;
   getWarehousesSummary(periodFrom: string, periodTo: string, scenarioId?: string | null): Promise<WarehouseSummaryRow[]>;

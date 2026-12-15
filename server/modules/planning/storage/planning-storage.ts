@@ -1,4 +1,4 @@
-import { eq, and, gte, lte, isNull, isNotNull, asc, or, sql, inArray } from "drizzle-orm";
+import { eq, and, gte, lte, lt, isNull, isNotNull, asc, or, sql, inArray } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db } from "server/db";
 import {
@@ -11,6 +11,7 @@ import {
   planningScenarios,
   planningTopLevelVolumes,
   warehouseSupplyTags,
+  warehouseBases,
   warehouses,
   warehouseTransactions,
   suppliers,
@@ -815,6 +816,90 @@ export class PlanningStorage implements IPlanningStorage {
         expenseActualTonnes: expenseTonnes.toFixed(5),
       }),
     );
+  }
+
+  async getExpenseExecutionByBases(
+    basisIds: string[],
+    dateFrom: string,
+    dateTo: string,
+    accessibleWarehouseIds: string[],
+  ) {
+    if (!basisIds.length || !accessibleWarehouseIds.length) return [];
+    const endExclusive = new Date(Date.parse(`${dateTo}T00:00:00.000Z`) + 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const activeWarehouseConditions = [
+      inArray(warehouses.id, accessibleWarehouseIds),
+      eq(warehouses.isActive, true),
+      isNull(warehouses.deletedAt),
+    ];
+    const uniqueWarehouseBases = db.selectDistinct({
+      warehouseId: warehouseBases.warehouseId,
+      baseId: warehouseBases.baseId,
+    }).from(warehouseBases).as("unique_warehouse_bases");
+    const [basisRows, plannedRows, actualRows] = await Promise.all([
+      db.select({ id: bases.id, name: bases.name })
+        .from(bases)
+        .innerJoin(warehouseBases, eq(warehouseBases.baseId, bases.id))
+        .innerJoin(warehouses, eq(warehouses.id, warehouseBases.warehouseId))
+        .where(and(
+          inArray(bases.id, basisIds),
+          eq(bases.isActive, true),
+          isNull(bases.deletedAt),
+          ...activeWarehouseConditions,
+        ))
+        .groupBy(bases.id, bases.name)
+        .orderBy(asc(bases.name)),
+      db.select({
+        basisId: planEntries.basisId,
+        tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC))), 0)::text`,
+      })
+        .from(planEntries)
+        .innerJoin(warehouses, eq(planEntries.warehouseId, warehouses.id))
+        .where(and(
+          eq(planEntries.type, "expense"),
+          isNull(planEntries.deletedAt),
+          isNull(planEntries.scenarioId),
+          inArray(planEntries.basisId, basisIds),
+          gte(planEntries.date, dateFrom),
+          lt(planEntries.date, endExclusive),
+          ...activeWarehouseConditions,
+        ))
+        .groupBy(planEntries.basisId),
+      db.select({
+        basisId: warehouseBases.baseId,
+        tonnes: sql<string>`COALESCE(SUM(CASE
+          WHEN ${warehouseTransactions.transactionType} = 'inventory'
+            THEN CASE WHEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) < 0
+              THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC)) ELSE 0 END
+          WHEN ${warehouseTransactions.transactionType} IN ('receipt', 'transfer_in') THEN 0
+          ELSE ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+        END), 0)::text`,
+      })
+        .from(warehouseTransactions)
+        .innerJoin(warehouses, eq(warehouseTransactions.warehouseId, warehouses.id))
+        .innerJoin(uniqueWarehouseBases, eq(uniqueWarehouseBases.warehouseId, warehouses.id))
+        .where(and(
+          isNull(warehouseTransactions.deletedAt),
+          inArray(uniqueWarehouseBases.baseId, basisIds),
+          sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) >= ${dateFrom}::date`,
+          sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) <= ${dateTo}::date`,
+          ...activeWarehouseConditions,
+        ))
+        .groupBy(uniqueWarehouseBases.baseId),
+    ]);
+    const plannedByBasis = new Map<string, string>(
+      plannedRows.map((row) => [row.basisId, row.tonnes] as [string, string]),
+    );
+    const actualByBasis = new Map<string, string>(
+      actualRows.map((row) => [row.basisId, row.tonnes] as [string, string]),
+    );
+    return basisRows.map((basis) => ({
+      basisId: basis.id,
+      basisName: basis.name,
+      plannedExpenseTonnes: plannedByBasis.get(basis.id) ?? "0",
+      actualExpenseTonnes: actualByBasis.get(basis.id) ?? "0",
+    }));
   }
 
   // ============ SUMMARIES ============
