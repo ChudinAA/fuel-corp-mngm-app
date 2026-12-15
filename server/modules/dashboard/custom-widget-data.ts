@@ -12,6 +12,7 @@ import {
   userWarehouseAccess,
   warehouseTransactions,
   warehouses,
+  warehouseBases,
   refuelingAbroad,
 } from "@shared/schema";
 import { optMassTonnesSql } from "../opt/opt-mass-sql";
@@ -1108,6 +1109,185 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         }),
       };
     }
+    if (metric.key === "planning.plan_fact_by_basis") {
+      if (!config.basisIds?.length) return { metric, startDate, endDate, series: [] };
+      const accessibleWarehouses = await db.select({ id: warehouses.id })
+        .from(warehouses)
+        .where(and(
+          eq(warehouses.isActive, true),
+          isNull(warehouses.deletedAt),
+          ...(warehouseScope ? [warehouseScope] : []),
+        ));
+      const accessibleWarehouseIds = accessibleWarehouses.map(({ id }) => id);
+      if (!accessibleWarehouseIds.length) return { metric, startDate, endDate, series: [] };
+      const endExclusiveForPlan = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
+        .toISOString().slice(0, 10);
+      const uniqueWarehouseBases = db.selectDistinct({
+        warehouseId: warehouseBases.warehouseId,
+        baseId: warehouseBases.baseId,
+      }).from(warehouseBases).as("dashboard_unique_warehouse_bases");
+      const [basisRows, plannedRows, actualRows] = await Promise.all([
+        db.select({ id: bases.id, name: bases.name })
+          .from(bases)
+          .innerJoin(uniqueWarehouseBases, eq(uniqueWarehouseBases.baseId, bases.id))
+          .where(and(
+            inArray(bases.id, config.basisIds),
+            eq(bases.isActive, true),
+            isNull(bases.deletedAt),
+            inArray(uniqueWarehouseBases.warehouseId, accessibleWarehouseIds),
+          ))
+          .groupBy(bases.id, bases.name)
+          .orderBy(bases.name),
+        db.select({
+          basisId: planEntries.basisId,
+          type: planEntries.type,
+          tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC))), 0)::text`,
+        })
+          .from(planEntries)
+          .innerJoin(warehouses, eq(planEntries.warehouseId, warehouses.id))
+          .where(and(
+            isNull(planEntries.deletedAt),
+            isNull(planEntries.scenarioId),
+            inArray(planEntries.basisId, config.basisIds),
+            gte(planEntries.date, startDate),
+            lt(planEntries.date, endExclusiveForPlan),
+            eq(warehouses.isActive, true),
+            isNull(warehouses.deletedAt),
+            inArray(warehouses.id, accessibleWarehouseIds),
+          ))
+          .groupBy(planEntries.basisId, planEntries.type),
+        db.select({
+          basisId: uniqueWarehouseBases.baseId,
+          incomeTonnes: sql<string>`COALESCE(SUM(CASE
+            WHEN ${warehouseTransactions.transactionType} IN ('receipt', 'transfer_in') THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+            WHEN ${warehouseTransactions.transactionType} = 'inventory' AND CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) >= 0 THEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC)
+            ELSE 0
+          END), 0)::text`,
+          expenseTonnes: sql<string>`COALESCE(SUM(CASE
+            WHEN ${warehouseTransactions.transactionType} = 'inventory' AND CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) < 0 THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+            WHEN ${warehouseTransactions.transactionType} IN ('inventory', 'receipt', 'transfer_in') THEN 0
+            ELSE ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+          END), 0)::text`,
+        })
+          .from(warehouseTransactions)
+          .innerJoin(warehouses, eq(warehouseTransactions.warehouseId, warehouses.id))
+          .innerJoin(uniqueWarehouseBases, eq(uniqueWarehouseBases.warehouseId, warehouses.id))
+          .where(and(
+            isNull(warehouseTransactions.deletedAt),
+            inArray(uniqueWarehouseBases.baseId, config.basisIds),
+            inArray(warehouses.id, accessibleWarehouseIds),
+            eq(warehouses.isActive, true),
+            isNull(warehouses.deletedAt),
+            sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) >= ${startDate}::date`,
+            sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) <= ${endDate}::date`,
+          ))
+          .groupBy(uniqueWarehouseBases.baseId),
+      ]);
+      const planned = new Map<string, number>();
+      for (const row of plannedRows) planned.set(`${row.basisId}:${row.type}`, Number(row.tonnes ?? 0));
+      const actual = new Map(actualRows.map((row) => [row.basisId, row]));
+      return {
+        metric,
+        startDate,
+        endDate,
+        series: basisRows.map((basis) => {
+          const fact = actual.get(basis.id);
+          const plannedIncomeTonnes = planned.get(`${basis.id}:income`) ?? 0;
+          const plannedExpenseTonnes = planned.get(`${basis.id}:expense`) ?? 0;
+          const actualIncomeTonnes = Number(fact?.incomeTonnes ?? 0);
+          const actualExpenseTonnes = Number(fact?.expenseTonnes ?? 0);
+          return {
+            label: basis.name,
+            value: plannedExpenseTonnes,
+            plannedIncomeTonnes,
+            plannedExpenseTonnes,
+            actualIncomeTonnes,
+            actualExpenseTonnes,
+            incomeCompletionPercent: plannedIncomeTonnes === 0 ? null : actualIncomeTonnes / plannedIncomeTonnes * 100,
+            expenseCompletionPercent: plannedExpenseTonnes === 0 ? null : actualExpenseTonnes / plannedExpenseTonnes * 100,
+          };
+        }),
+      };
+    }
+    if (metric.key === "planning.plan_fact_by_warehouse") {
+      if (!config.warehouseIds?.length) return { metric, startDate, endDate, series: [] };
+      const authorizedWarehouses = await db.select({ id: warehouses.id, name: warehouses.name })
+        .from(warehouses)
+        .where(and(
+          inArray(warehouses.id, config.warehouseIds),
+          eq(warehouses.isActive, true),
+          isNull(warehouses.deletedAt),
+          ...(warehouseScope ? [warehouseScope] : []),
+        ))
+        .orderBy(warehouses.name);
+      if (!authorizedWarehouses.length) return { metric, startDate, endDate, series: [] };
+      const warehouseIds = authorizedWarehouses.map(({ id }) => id);
+      const endExclusiveForPlan = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
+        .toISOString().slice(0, 10);
+      const [plannedRows, actualRows] = await Promise.all([
+        db.select({
+          warehouseId: planEntries.warehouseId,
+          type: planEntries.type,
+          tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC))), 0)::text`,
+        })
+          .from(planEntries)
+          .where(and(
+            isNull(planEntries.deletedAt),
+            isNull(planEntries.scenarioId),
+            inArray(planEntries.warehouseId, warehouseIds),
+            gte(planEntries.date, startDate),
+            lt(planEntries.date, endExclusiveForPlan),
+          ))
+          .groupBy(planEntries.warehouseId, planEntries.type),
+        db.select({
+          warehouseId: warehouseTransactions.warehouseId,
+          incomeTonnes: sql<string>`COALESCE(SUM(CASE
+            WHEN ${warehouseTransactions.transactionType} IN ('receipt', 'transfer_in') THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+            WHEN ${warehouseTransactions.transactionType} = 'inventory' AND CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) >= 0 THEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC)
+            ELSE 0
+          END), 0)::text`,
+          expenseTonnes: sql<string>`COALESCE(SUM(CASE
+            WHEN ${warehouseTransactions.transactionType} = 'inventory' AND CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) < 0 THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+            WHEN ${warehouseTransactions.transactionType} IN ('inventory', 'receipt', 'transfer_in') THEN 0
+            ELSE ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+          END), 0)::text`,
+        })
+          .from(warehouseTransactions)
+          .where(and(
+            isNull(warehouseTransactions.deletedAt),
+            inArray(warehouseTransactions.warehouseId, warehouseIds),
+            sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) >= ${startDate}::date`,
+            sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) <= ${endDate}::date`,
+          ))
+          .groupBy(warehouseTransactions.warehouseId),
+      ]);
+      const planned = new Map<string, number>();
+      for (const row of plannedRows) planned.set(`${row.warehouseId}:${row.type}`, Number(row.tonnes ?? 0));
+      const actual = new Map(actualRows.map((row) => [row.warehouseId, row]));
+      return {
+        metric,
+        startDate,
+        endDate,
+        planningScope: "warehouse" as const,
+        series: authorizedWarehouses.map((warehouse) => {
+          const fact = actual.get(warehouse.id);
+          const plannedIncomeTonnes = planned.get(`${warehouse.id}:income`) ?? 0;
+          const plannedExpenseTonnes = planned.get(`${warehouse.id}:expense`) ?? 0;
+          const actualIncomeTonnes = Number(fact?.incomeTonnes ?? 0);
+          const actualExpenseTonnes = Number(fact?.expenseTonnes ?? 0);
+          return {
+            label: warehouse.name,
+            value: plannedExpenseTonnes,
+            plannedIncomeTonnes,
+            plannedExpenseTonnes,
+            actualIncomeTonnes,
+            actualExpenseTonnes,
+            incomeCompletionPercent: plannedIncomeTonnes === 0 ? null : actualIncomeTonnes / plannedIncomeTonnes * 100,
+            expenseCompletionPercent: plannedExpenseTonnes === 0 ? null : actualExpenseTonnes / plannedExpenseTonnes * 100,
+          };
+        }),
+      };
+    }
     const isActual = metric.key.includes("_actual_");
     const type = metric.key.includes(".expense_") ? "expense" : "income";
     if (isActual) {
@@ -1488,7 +1668,8 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
     };
   }
 
-  if (metric.module === "logistics" && metric.key === "logistics.fleet_status") {
+  if (metric.module === "logistics"
+    && (metric.key === "logistics.fleet_status" || metric.key === "logistics.fleet_load_by_carrier")) {
     const vehicles = await db.select({
       id: logisticsVehicles.id,
       carrierName: logisticsCarriers.name,
@@ -1501,13 +1682,8 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
     if (!vehicleIds.length) {
       return { metric, startDate, endDate, series: [] };
     }
-    const now = new Date();
-    const mondayOffset = (now.getUTCDay() + 6) % 7;
-    const weekStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - mondayOffset));
-    const weekEnd = new Date(weekStart);
-    weekEnd.setUTCDate(weekEnd.getUTCDate() + 6);
-    const weekStartString = weekStart.toISOString().slice(0, 10);
-    const weekEndString = weekEnd.toISOString().slice(0, 10);
+    const periodEndExclusive = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
+      .toISOString().slice(0, 10);
     const [availability, units, routes] = await Promise.all([
       db.select({
         vehicleId: logisticsVehicleAvailability.vehicleId,
@@ -1517,8 +1693,8 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         .where(and(
           inArray(logisticsVehicleAvailability.vehicleId, vehicleIds),
           isNull(logisticsVehicleAvailability.deletedAt),
-          lte(logisticsVehicleAvailability.dateFrom, `${weekEndString}T23:59:59.999Z`),
-          gte(logisticsVehicleAvailability.dateTo, `${weekStartString}T00:00:00.000Z`),
+          sql`${logisticsVehicleAvailability.dateFrom} < ${periodEndExclusive}::date`,
+          sql`${logisticsVehicleAvailability.dateTo} >= ${startDate}::date`,
         )),
       db.select({
         id: logisticsTransportUnits.id,
@@ -1535,8 +1711,8 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         .where(and(
           eq(logisticsPlanRoutes.type, "route"),
           isNull(logisticsPlanRoutes.deletedAt),
-          sql`COALESCE(${logisticsPlanRoutes.dateStart}, ${logisticsPlanRoutes.periodFrom}) <= ${weekEndString}::date + interval '1 day'`,
-          sql`COALESCE(${logisticsPlanRoutes.dateEnd}, ${logisticsPlanRoutes.dateStart}, ${logisticsPlanRoutes.periodTo}, ${logisticsPlanRoutes.periodFrom}) >= ${weekStartString}::date`,
+          sql`COALESCE(${logisticsPlanRoutes.dateStart}, ${logisticsPlanRoutes.periodFrom}) < ${periodEndExclusive}::date`,
+          sql`COALESCE(${logisticsPlanRoutes.dateEnd}, ${logisticsPlanRoutes.dateStart}, ${logisticsPlanRoutes.periodTo}, ${logisticsPlanRoutes.periodFrom}) >= ${startDate}::date`,
         )),
     ]);
     const currentRouteUnits = new Set(routes.map((route) => route.transportUnitId).filter((id): id is string => Boolean(id)));
@@ -1549,6 +1725,47 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
     for (const row of availability) {
       if (!row.vehicleId) continue;
       availabilityByVehicle.set(row.vehicleId, [...(availabilityByVehicle.get(row.vehicleId) ?? []), row.type]);
+    }
+    if (metric.key === "logistics.fleet_load_by_carrier") {
+      const carrierCounts = new Map<string, {
+        vehicleCount: number;
+        loadedVehicleCount: number;
+        idleVehicleCount: number;
+        repairVehicleCount: number;
+        maintenanceVehicleCount: number;
+        routeCount: number;
+      }>();
+      for (const vehicle of vehicles) {
+        const carrier = vehicle.carrierName || "Без перевозчика";
+        const row = carrierCounts.get(carrier) ?? {
+          vehicleCount: 0,
+          loadedVehicleCount: 0,
+          idleVehicleCount: 0,
+          repairVehicleCount: 0,
+          maintenanceVehicleCount: 0,
+          routeCount: 0,
+        };
+        row.vehicleCount += 1;
+        const inactiveTypes = availabilityByVehicle.get(vehicle.id) ?? [];
+        const assignedUnits = unitsByVehicle.get(vehicle.id) ?? [];
+        const assignedUnitCount = assignedUnits.filter((unitId) => currentRouteUnits.has(unitId)).length;
+        row.routeCount += assignedUnitCount;
+        if (inactiveTypes.includes("repair")) row.repairVehicleCount += 1;
+        else if (inactiveTypes.some((type) => type === "maintenance" || type === "to")) row.maintenanceVehicleCount += 1;
+        else if (assignedUnitCount) row.loadedVehicleCount += 1;
+        else row.idleVehicleCount += 1;
+        carrierCounts.set(carrier, row);
+      }
+      return {
+        metric,
+        startDate,
+        endDate,
+        series: [...carrierCounts].map(([label, counts]) => ({
+          label,
+          value: counts.vehicleCount ? counts.loadedVehicleCount / counts.vehicleCount * 100 : 0,
+          ...counts,
+        })),
+      };
     }
     const counts = new Map<string, number>();
     for (const vehicle of vehicles) {
@@ -1569,8 +1786,8 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
     }
     return {
       metric,
-      startDate: weekStartString,
-      endDate: weekEndString,
+      startDate,
+      endDate,
       series: [...counts].map(([label, value]) => ({ label, value })),
     };
   }
@@ -1647,7 +1864,10 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       routeFrom: logisticsPlanRoutes.fromEntityName,
       routeTo: logisticsPlanRoutes.toEntityName,
       dateStart: logisticsPlanRoutes.dateStart,
+      dateEnd: logisticsPlanRoutes.dateEnd,
       periodFrom: logisticsPlanRoutes.periodFrom,
+      periodTo: logisticsPlanRoutes.periodTo,
+      isLate: logisticsPlanRoutes.isLate,
     })
       .from(logisticsPlanRoutes)
       .where(and(...conditions, eq(logisticsPlanRoutes.isUnplanned, true)))
@@ -1658,8 +1878,13 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       startDate,
       endDate,
       series: rows.map((row) => ({
-        label: `${row.dateStart?.slice(0, 10) ?? row.periodFrom?.slice(0, 10) ?? "Без даты"} · ${row.routeFrom ?? "Откуда не указано"} → ${row.routeTo ?? "Куда не указано"}`,
+        label: `${row.routeFrom ?? "Откуда не указано"} → ${row.routeTo ?? "Куда не указано"}`,
         value: 1,
+        periodStart: row.dateStart?.slice(0, 10) ?? row.periodFrom?.slice(0, 10) ?? null,
+        periodEnd: row.dateEnd?.slice(0, 10) ?? row.periodTo?.slice(0, 10) ?? row.dateStart?.slice(0, 10) ?? null,
+        isLate: Boolean(row.isLate)
+          || Boolean((row.dateEnd ?? row.periodTo ?? row.dateStart ?? row.periodFrom)
+            && (row.dateEnd ?? row.periodTo ?? row.dateStart ?? row.periodFrom)!.slice(0, 10) < snapshotDate),
       })),
     };
   }

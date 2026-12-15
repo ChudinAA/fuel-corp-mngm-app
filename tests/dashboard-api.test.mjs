@@ -46,6 +46,7 @@ test("dashboard configurations and templates remain personal and permission-filt
       "warehouses.view",
       "transportation.view",
       "planning.view",
+      "planning-monthly.view",
       "exchange-advances.view",
       "abroad.view",
       "movement.view",
@@ -130,6 +131,19 @@ test("dashboard configurations and templates remain personal and permission-filt
     ],
   );
   await pool.query(
+    `INSERT INTO warehouse_bases (warehouse_id, base_id)
+     VALUES ($1, $2), ($1, $3), ($4, $2)`,
+    [warehouseRows.rows[0].id, bases.rows[0].id, bases.rows[1].id, warehouseRows.rows[2].id],
+  );
+  const hiddenAirport = await pool.query(
+    "INSERT INTO bases (name, base_type) VALUES ($1, 'wholesale') RETURNING id, name",
+    [`dashboard-hidden-base-${testSuffix}`],
+  );
+  await pool.query(
+    "INSERT INTO warehouse_bases (warehouse_id, base_id) VALUES ($1, $2)",
+    [warehouseRows.rows[3].id, hiddenAirport.rows[0].id],
+  );
+  await pool.query(
     `INSERT INTO user_warehouse_access (user_id, warehouse_id, created_by_id)
      VALUES ($1, $2, $1), ($1, $3, $1)`,
     [
@@ -145,6 +159,23 @@ test("dashboard configurations and templates remain personal and permission-filt
      VALUES
        ($1, 'receipt', 'kerosene', 1, 100, 1, 100, '2026-01-15', 'dashboard_history_test'),
        ($1, 'receipt', 'kerosene', 2, 300, 3, 150, '2026-03-15', 'dashboard_history_test')`,
+    [warehouseRows.rows[0].id],
+  );
+  await pool.query(
+    `INSERT INTO plan_entries (warehouse_id, date, type, volume_tonnes, basis_id)
+     VALUES ($1, '2026-01-15', 'income', 5, $2),
+            ($1, '2026-01-16', 'expense', 3, $2),
+            ($1, '2026-01-17', 'income', 2, $3),
+            ($1, '2026-01-18', 'expense', 1, $3)`,
+    [warehouseRows.rows[0].id, bases.rows[0].id, bases.rows[1].id],
+  );
+  await pool.query(
+    `INSERT INTO warehouse_transactions
+       (warehouse_id, transaction_type, product_type, quantity_tonnes, sum,
+        balance_after_tonnes, average_cost_after_per_tonne, transaction_date, source_type)
+     VALUES
+       ($1, 'inventory', 'kerosene', 4, 0, 4, 100, '2026-01-20', 'dashboard_plan_fact_test'),
+       ($1, 'inventory', 'kerosene', -2, 0, 2, 100, '2026-01-21', 'dashboard_plan_fact_test')`,
     [warehouseRows.rows[0].id],
   );
   const allowedLikWarehouse = warehouseRows.rows.find(
@@ -359,8 +390,11 @@ test("dashboard configurations and templates remain personal and permission-filt
   for (const metricKey of [
     "planning.expense_plan_tonnes",
     "planning.expense_actual_tonnes",
+    "planning.plan_fact_by_basis",
+    "planning.plan_fact_by_warehouse",
     "exchange.advance_balance",
     "logistics.fleet_status",
+    "logistics.fleet_load_by_carrier",
     "logistics.plan_route_count",
     "logistics.unplanned_route_count",
     "opt.margin_percent",
@@ -374,8 +408,11 @@ test("dashboard configurations and templates remain personal and permission-filt
   for (const metricKey of [
     "planning.expense_plan_tonnes",
     "planning.expense_actual_tonnes",
+    "planning.plan_fact_by_basis",
+    "planning.plan_fact_by_warehouse",
     "exchange.advance_balance",
     "logistics.fleet_status",
+    "logistics.fleet_load_by_carrier",
     "logistics.plan_route_count",
     "logistics.unplanned_route_count",
     "opt.margin_percent",
@@ -414,6 +451,77 @@ test("dashboard configurations and templates remain personal and permission-filt
     false,
     "warehouse picker must omit inactive LIK warehouses even when they are assigned",
   );
+  const availableDashboardBases = await api("/api/dashboard/widgets/custom/bases");
+  assert.equal(availableDashboardBases.response.status, 200);
+  assert.ok(availableDashboardBases.body.some((basis) => basis.id === bases.rows[0].id));
+  assert.ok(availableDashboardBases.body.some((basis) => basis.id === bases.rows[1].id));
+  assert.equal(availableDashboardBases.body.some((basis) => basis.id === hiddenAirport.rows[0].id), false,
+    "airport options must omit bases reachable only through an inaccessible warehouse");
+  const basisPlanFactPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "planning.plan_fact_by_basis",
+      visualization: "table",
+      config: { ...customConfig, basisIds: [bases.rows[0].id, bases.rows[1].id] },
+    }),
+  });
+  assert.equal(basisPlanFactPreview.response.status, 200);
+  assert.equal(basisPlanFactPreview.body.startDate, "2026-01-01");
+  assert.equal(basisPlanFactPreview.body.endDate, "2026-01-31");
+  const basisAPlanFact = basisPlanFactPreview.body.series.find((row) => row.label === bases.rows[0].name);
+  const basisBPlanFact = basisPlanFactPreview.body.series.find((row) => row.label === bases.rows[1].name);
+  assert.deepEqual(
+    [basisAPlanFact.plannedIncomeTonnes, basisAPlanFact.actualIncomeTonnes, basisAPlanFact.plannedExpenseTonnes, basisAPlanFact.actualExpenseTonnes, basisAPlanFact.incomeCompletionPercent],
+    [5, 5, 3, 2, 100],
+  );
+  assert.ok(Math.abs(basisAPlanFact.expenseCompletionPercent - 200 / 3) < 1e-9);
+  assert.equal(basisBPlanFact.actualIncomeTonnes, basisAPlanFact.actualIncomeTonnes,
+    "a shared warehouse's fact is visible under each linked airport, without adding a duplicated airport grand total");
+  const warehousePlanFactPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "planning.plan_fact_by_warehouse",
+      visualization: "table",
+      config: { ...customConfig, warehouseIds: [warehouseRows.rows[0].id] },
+    }),
+  });
+  assert.equal(warehousePlanFactPreview.response.status, 200);
+  assert.equal(warehousePlanFactPreview.body.startDate, "2026-01-01");
+  assert.equal(warehousePlanFactPreview.body.endDate, "2026-01-31");
+  assert.deepEqual(
+    [warehousePlanFactPreview.body.series[0].plannedIncomeTonnes, warehousePlanFactPreview.body.series[0].actualIncomeTonnes,
+      warehousePlanFactPreview.body.series[0].plannedExpenseTonnes, warehousePlanFactPreview.body.series[0].actualExpenseTonnes],
+    [7, 5, 4, 2],
+  );
+  const restrictedWarehousePlanFactPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "planning.plan_fact_by_warehouse",
+      visualization: "table",
+      config: { ...customConfig, warehouseIds: [warehouseRows.rows[3].id] },
+    }),
+  });
+  assert.equal(restrictedWarehousePlanFactPreview.response.status, 200);
+  assert.deepEqual(restrictedWarehousePlanFactPreview.body.series, [],
+    "plan/fact must not disclose data for a warehouse outside the user's access list");
+  const tooManyPlanFactWarehouses = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "planning.plan_fact_by_warehouse",
+      visualization: "table",
+      config: { ...customConfig, warehouseIds: Array.from({ length: 9 }, () => randomUUID()) },
+    }),
+  });
+  assert.equal(tooManyPlanFactWarehouses.response.status, 400, "plan/fact selection must enforce the eight-warehouse limit in the API");
+  const tooManyPlanFactBases = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "planning.plan_fact_by_basis",
+      visualization: "table",
+      config: { ...customConfig, basisIds: Array.from({ length: 9 }, () => randomUUID()) },
+    }),
+  });
+  assert.equal(tooManyPlanFactBases.response.status, 400, "airport selection must enforce the eight-basis limit in the API");
 
   const warehousePreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
@@ -467,7 +575,7 @@ test("dashboard configurations and templates remain personal and permission-filt
   });
   assert.equal(monthlyStockComparison.response.status, 200);
   assert.equal(monthlyStockComparison.body.value, 3);
-  assert.equal(monthlyStockComparison.body.previousPeriod.value, 1);
+  assert.equal(monthlyStockComparison.body.previousPeriod.value, 2);
   const selectedWarehouseWidget = await api("/api/dashboard/widgets/custom", {
     method: "POST",
     body: JSON.stringify({
@@ -567,6 +675,8 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.ok(warehouseOnlyCatalog.body.some((item) => item.key === "warehouse.stock_kerosene_tonnes"));
   assert.ok(warehouseOnlyCatalog.body.some((item) => item.key === "warehouse.stock_pvkj_tonnes"));
   assert.equal(warehouseOnlyCatalog.body.some((item) => item.key.startsWith("logistics.")), false);
+  assert.equal(warehouseOnlyCatalog.body.some((item) => item.key === "planning.plan_fact_by_basis"), false);
+  assert.equal(warehouseOnlyCatalog.body.some((item) => item.key === "planning.plan_fact_by_warehouse"), false);
   const warehouseOnlyAvailable = await api("/api/dashboard/widgets/available");
   assert.equal(warehouseOnlyAvailable.body.some((item) => item.widgetKey === createdLogisticsWidget.body.widgetKey), false);
   const deniedLogisticsWidgetData = await api(`/api/dashboard/widget/${createdLogisticsWidget.body.widgetKey}`);
@@ -576,6 +686,24 @@ test("dashboard configurations and templates remain personal and permission-filt
     body: JSON.stringify({ metricKey: "logistics.delivery_count", visualization: "kpi", config: customConfig }),
   });
   assert.equal(deniedLogisticsPreview.response.status, 403);
+  const deniedPlanFactPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "planning.plan_fact_by_basis",
+      visualization: "table",
+      config: { ...customConfig, basisIds: [bases.rows[0].id] },
+    }),
+  });
+  assert.equal(deniedPlanFactPreview.response.status, 403);
+  const deniedWarehousePlanFactPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "planning.plan_fact_by_warehouse",
+      visualization: "table",
+      config: { ...customConfig, warehouseIds: [warehouseRows.rows[0].id] },
+    }),
+  });
+  assert.equal(deniedWarehousePlanFactPreview.response.status, 403);
 
   const transportationOnlyRole = await pool.query(
     "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
@@ -662,9 +790,77 @@ test("dashboard configurations and templates remain personal and permission-filt
     [supplier.rows[0].id],
   );
   const dashboardCarrier = await pool.query(
-    "INSERT INTO logistics_carriers (name, is_active) VALUES ($1, true) RETURNING id",
+    "INSERT INTO logistics_carriers (name, is_active) VALUES ($1, true) RETURNING id, name",
     [`dashboard-carrier-${testSuffix}`],
   );
+  const fleetVehicles = await pool.query(
+    `INSERT INTO logistics_vehicles (carrier_id, reg_number, is_active)
+     VALUES ($1, $2, true), ($1, $3, true), ($1, $4, true)
+     RETURNING id, reg_number`,
+    [dashboardCarrier.rows[0].id, `DASH-${testSuffix.slice(0, 4)}-1`, `DASH-${testSuffix.slice(0, 4)}-2`, `DASH-${testSuffix.slice(0, 4)}-3`],
+  );
+  const fleetUnits = await pool.query(
+    `INSERT INTO logistics_transport_units (carrier_id, vehicle_id, is_active)
+     VALUES ($1, $2, true), ($1, $3, true), ($1, $4, true)
+     RETURNING id, vehicle_id`,
+    [dashboardCarrier.rows[0].id, ...fleetVehicles.rows.map((vehicle) => vehicle.id)],
+  );
+  await pool.query(
+    `INSERT INTO logistics_vehicle_availability (vehicle_id, type, date_from, date_to)
+     VALUES ($1, 'repair', '2026-01-10', '2026-01-20')`,
+    [fleetVehicles.rows[1].id],
+  );
+  await pool.query(
+    `INSERT INTO logistics_plan_routes
+       (transport_unit_id, type, status, from_entity_name, to_entity_name, date_start, date_end, is_unplanned, is_late)
+     VALUES ($1, 'route', 'manual', 'Аэропорт А', 'Аэропорт Б', '2026-01-12', '2026-01-13', false, false),
+            (NULL, 'route', 'manual', 'Аэропорт В', 'Аэропорт Г', '2026-01-08', '2026-01-09', true, true)`,
+    [fleetUnits.rows[0].id],
+  );
+  const fleetLoadPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "logistics.fleet_load_by_carrier",
+      visualization: "table",
+      config: customConfig,
+    }),
+  });
+  assert.equal(fleetLoadPreview.response.status, 200);
+  assert.equal(fleetLoadPreview.body.startDate, "2026-01-01");
+  assert.equal(fleetLoadPreview.body.endDate, "2026-01-31");
+  const carrierLoad = fleetLoadPreview.body.series.find((row) => row.label === dashboardCarrier.rows[0].name);
+  assert.ok(carrierLoad, JSON.stringify(fleetLoadPreview.body.series));
+  assert.deepEqual(
+    [carrierLoad.vehicleCount, carrierLoad.loadedVehicleCount, carrierLoad.idleVehicleCount,
+      carrierLoad.repairVehicleCount],
+    [3, 1, 1, 1],
+  );
+  assert.ok(Math.abs(carrierLoad.value - 100 / 3) < 1e-9);
+  const weeklyPlanPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "logistics.plan_route_count",
+      visualization: "bar",
+      config: { ...customConfig, groupBy: "week" },
+    }),
+  });
+  assert.equal(weeklyPlanPreview.response.status, 200);
+  assert.equal(weeklyPlanPreview.body.startDate, "2026-01-01");
+  assert.equal(weeklyPlanPreview.body.endDate, "2026-01-31");
+  assert.equal(weeklyPlanPreview.body.value, 2);
+  const unplannedRoutesPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "logistics.unplanned_route_count",
+      visualization: "table",
+      config: customConfig,
+    }),
+  });
+  assert.equal(unplannedRoutesPreview.response.status, 200);
+  assert.equal(unplannedRoutesPreview.body.startDate, "2026-01-01");
+  assert.equal(unplannedRoutesPreview.body.endDate, "2026-01-31");
+  const lateUnplannedRoute = unplannedRoutesPreview.body.series.find((row) => row.label === "Аэропорт В → Аэропорт Г");
+  assert.deepEqual([lateUnplannedRoute.periodStart, lateUnplannedRoute.periodEnd, lateUnplannedRoute.isLate], ["2026-01-08", "2026-01-09", true]);
   await pool.query(
     `INSERT INTO delivery_cost
        (carrier_id, from_entity_type, from_entity_id, from_location, to_entity_type,

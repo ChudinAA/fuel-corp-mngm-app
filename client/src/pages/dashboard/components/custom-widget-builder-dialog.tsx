@@ -44,6 +44,8 @@ interface CustomWidgetBasisOption {
 }
 
 const EXPENSE_EXECUTION_METRIC = "planning.expense_execution_by_basis";
+const BASIS_PLAN_FACT_METRIC = "planning.plan_fact_by_basis";
+const WAREHOUSE_PLAN_FACT_METRIC = "planning.plan_fact_by_warehouse";
 
 interface CustomWidgetPreview {
   title: string;
@@ -171,7 +173,9 @@ export function CustomWidgetBuilderDialog({
     )),
     enabled: open && (
       metricKey.startsWith("warehouse.")
-      || (metricKey.startsWith("planning.") && metricKey !== EXPENSE_EXECUTION_METRIC)
+      || (metricKey.startsWith("planning.")
+        && metricKey !== EXPENSE_EXECUTION_METRIC
+        && metricKey !== BASIS_PLAN_FACT_METRIC)
     ),
   });
 
@@ -181,7 +185,7 @@ export function CustomWidgetBuilderDialog({
       "/api/dashboard/widgets/custom/bases",
       { credentials: "include" },
     )),
-    enabled: open && metricKey === EXPENSE_EXECUTION_METRIC,
+    enabled: open && [EXPENSE_EXECUTION_METRIC, BASIS_PLAN_FACT_METRIC].includes(metricKey),
   });
   const selectedMetric = catalogQuery.data?.find((metric) => metric.key === metricKey);
   const isBuilderSource = metricKey.startsWith("builder.");
@@ -284,7 +288,7 @@ export function CustomWidgetBuilderDialog({
       : {}),
     ...(warehouseIds.length ? { warehouseIds } : {}),
     ...(productTypes.length ? { productTypes } : {}),
-    ...(selectedMetric?.key === EXPENSE_EXECUTION_METRIC ? { basisIds } : {}),
+    ...([EXPENSE_EXECUTION_METRIC, BASIS_PLAN_FACT_METRIC].includes(selectedMetric?.key ?? "") ? { basisIds } : {}),
     ...(selectedMetric?.periodType === "period" ? { groupBy } : {}),
   });
 
@@ -436,6 +440,7 @@ export function CustomWidgetBuilderDialog({
                       const firstMetric = catalogQuery.data?.find((item) => item.module === value);
                       setSelectedModule(value);
                       setMetricKey(firstMetric?.key ?? "");
+                      if (firstMetric?.key.startsWith("logistics.plan_")) setGroupBy("week");
                       setBreakdownBy("");
                       setBasisIds([]);
                       setWarehouseIds([]);
@@ -464,6 +469,7 @@ export function CustomWidgetBuilderDialog({
                   <Label>Что показать</Label>
                   <Select value={metricKey} onValueChange={(value) => {
                     setMetricKey(value);
+                    if (value.startsWith("logistics.plan_")) setGroupBy("week");
                     setBreakdownBy("");
                     setBasisIds([]);
                     const metric = catalogQuery.data?.find((item) => item.key === value);
@@ -763,10 +769,16 @@ export function CustomWidgetBuilderDialog({
                     </Select>
                   </div>
                 ) : null}
-                {selectedMetric?.module === "planning" && selectedMetric.key !== EXPENSE_EXECUTION_METRIC && (
+                {selectedMetric?.module === "planning"
+                  && selectedMetric.key !== EXPENSE_EXECUTION_METRIC
+                  && selectedMetric.key !== BASIS_PLAN_FACT_METRIC && (
                   <div className="grid gap-2">
                     <Label>Склады</Label>
-                    <p className="text-xs text-muted-foreground">Можно выбрать до 8 складов. Если ничего не выбрано, учитываются все доступные склады.</p>
+                    <p className="text-xs text-muted-foreground">
+                      {selectedMetric.key === WAREHOUSE_PLAN_FACT_METRIC
+                        ? "Выберите до 8 складов для плана и факта."
+                        : "Можно выбрать до 8 складов. Если ничего не выбрано, учитываются все доступные склады."}
+                    </p>
                     <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
                       {(warehousesQuery.data ?? []).map((warehouse) => (
                         <label key={warehouse.id} className="flex cursor-pointer items-center gap-2 text-sm">
@@ -789,11 +801,11 @@ export function CustomWidgetBuilderDialog({
                     </div>
                   </div>
                 )}
-                {selectedMetric?.key === EXPENSE_EXECUTION_METRIC && (
+                {[EXPENSE_EXECUTION_METRIC, BASIS_PLAN_FACT_METRIC].includes(selectedMetric?.key ?? "") && (
                   <div className="grid gap-2">
                     <Label>Аэропорты / базы</Label>
                     <p className="text-xs text-muted-foreground">
-                      Выберите до 8 баз. Период обновляется вместе с периодом дашборда.
+                      Выберите до 8 баз. Фактические операции склада относятся ко всем связанным аэропортам; общие склады не следует суммировать между аэропортами.
                     </p>
                     <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
                       {basesQuery.isLoading && <p className="text-sm text-muted-foreground">Загрузка доступных аэропортов…</p>}

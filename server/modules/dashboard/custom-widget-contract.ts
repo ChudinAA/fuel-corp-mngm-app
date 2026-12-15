@@ -536,6 +536,24 @@ export const CUSTOM_WIDGET_METRICS = [
     breakdowns: ["basis"],
   },
   {
+    key: "planning.plan_fact_by_basis",
+    label: "Планирование: поступления и расходы — план/факт по аэропортам",
+    module: "planning",
+    unit: "т",
+    periodType: "period",
+    requiredPermissions: ["planning-monthly.view", "warehouses.view"],
+    breakdowns: ["basis"],
+  },
+  {
+    key: "planning.plan_fact_by_warehouse",
+    label: "Планирование: поступления и расходы — план/факт по складам",
+    module: "planning",
+    unit: "т",
+    periodType: "period",
+    requiredPermissions: ["planning.view", "warehouses.view"],
+    breakdowns: ["warehouse"],
+  },
+  {
     key: "planning.income_plan_tonnes",
     label: "Планирование: плановое поступление по складам",
     module: "planning",
@@ -630,9 +648,18 @@ export const CUSTOM_WIDGET_METRICS = [
     label: "Логистика: состояние автопарка",
     module: "logistics",
     unit: "машин",
-    periodType: "snapshot",
+    periodType: "period",
     requiredPermissions: ["transportation.view"],
     breakdowns: ["status", "carrier"],
+  },
+  {
+    key: "logistics.fleet_load_by_carrier",
+    label: "Логистика: загрузка машин по перевозчикам",
+    module: "logistics",
+    unit: "%",
+    periodType: "period",
+    requiredPermissions: ["transportation.view"],
+    breakdowns: ["carrier"],
   },
   {
     key: "movement.volume_tonnes",
@@ -859,6 +886,7 @@ export function customWidgetSupportsConfig(
   visualization: CustomWidgetVisualization,
   config: z.infer<typeof customWidgetConfigSchema>,
 ) {
+  if (metric.key === "planning.plan_fact_by_warehouse" && (config.warehouseIds?.length ?? 0) > 8) return false;
   const builderSource = CUSTOM_WIDGET_BUILDER_SOURCES.find((source) => source.key === metric.key);
   if (builderSource) {
     const query = config.builder;

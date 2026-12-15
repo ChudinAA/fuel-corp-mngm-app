@@ -24,6 +24,10 @@ import type { WidgetProps } from "../../types";
 import { dashboardCustomWidgetRefreshInterval } from "../../dashboard-realtime";
 
 const EXPENSE_EXECUTION_METRIC = "planning.expense_execution_by_basis";
+const BASIS_PLAN_FACT_METRIC = "planning.plan_fact_by_basis";
+const WAREHOUSE_PLAN_FACT_METRIC = "planning.plan_fact_by_warehouse";
+const FLEET_LOAD_METRIC = "logistics.fleet_load_by_carrier";
+const UNPLANNED_ROUTES_METRIC = "logistics.unplanned_route_count";
 
 interface CustomWidgetData {
   title: string;
@@ -54,7 +58,18 @@ interface CustomWidgetData {
     plannedExpenseTonnes?: number;
     actualIncomeTonnes?: number;
     actualExpenseTonnes?: number;
+    incomeCompletionPercent?: number | null;
+    expenseCompletionPercent?: number | null;
     completionPercent?: number | null;
+    vehicleCount?: number;
+    loadedVehicleCount?: number;
+    idleVehicleCount?: number;
+    repairVehicleCount?: number;
+    maintenanceVehicleCount?: number;
+    routeCount?: number;
+    periodStart?: string | null;
+    periodEnd?: string | null;
+    isLate?: boolean;
   }>;
   columns?: Array<{ key: string; label: string }>;
   records?: Array<Record<string, unknown>>;
@@ -112,6 +127,11 @@ function getProductLabels(productTypes: CustomWidgetData["stockProductTypes"]) {
 export default function CustomDashboardWidget({ widgetKey, config, dashboardPeriod, isEditMode, onEdit, onRemove }: WidgetProps) {
   const [isMonthlyEconomics, setIsMonthlyEconomics] = useState(config?.metricKey === "warehouse.monthly_stock_economics");
   const [isExpenseExecution, setIsExpenseExecution] = useState(Array.isArray(config?.basisIds));
+  const [isBasisPlanFact, setIsBasisPlanFact] = useState(config?.metricKey === BASIS_PLAN_FACT_METRIC);
+  const [isWarehousePlanFact, setIsWarehousePlanFact] = useState(config?.metricKey === WAREHOUSE_PLAN_FACT_METRIC);
+  const [selectedWarehouseIds, setSelectedWarehouseIds] = useState<string[]>(
+    Array.isArray(config?.warehouseIds) ? config.warehouseIds.filter((id: unknown): id is string => typeof id === "string") : [],
+  );
   const [executionBasisIds, setExecutionBasisIds] = useState<string[]>(
     Array.isArray(config?.basisIds) ? config.basisIds.filter((id: unknown): id is string => typeof id === "string") : [],
   );
@@ -128,10 +148,13 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
       if (typeof field === "string") params.append("visibleFields", field);
     }
   }
-  if (Array.isArray(config?.warehouseIds)) {
-    for (const id of config.warehouseIds) {
+  if (Array.isArray(config?.warehouseIds) || isWarehousePlanFact) {
+    for (const id of selectedWarehouseIds) {
       if (typeof id === "string") params.append("warehouseIds", id);
     }
+  }
+  if (isBasisPlanFact) {
+    params.set("basisIds", executionBasisIds.join(","));
   }
   if (Array.isArray(config?.productTypes)) {
     for (const productType of config.productTypes) {
@@ -187,6 +210,11 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
 
   useEffect(() => {
     setIsExpenseExecution(Array.isArray(config?.basisIds) || query.data?.metricKey === EXPENSE_EXECUTION_METRIC);
+    setIsBasisPlanFact(config?.metricKey === BASIS_PLAN_FACT_METRIC || query.data?.metricKey === BASIS_PLAN_FACT_METRIC);
+    setIsWarehousePlanFact(config?.metricKey === WAREHOUSE_PLAN_FACT_METRIC || query.data?.metricKey === WAREHOUSE_PLAN_FACT_METRIC);
+    setSelectedWarehouseIds(Array.isArray(config?.warehouseIds)
+      ? config.warehouseIds.filter((id: unknown): id is string => typeof id === "string")
+      : []);
     setIsMonthlyEconomics(
       config?.metricKey === "warehouse.monthly_stock_economics"
       || query.data?.metricKey === "warehouse.monthly_stock_economics",
@@ -201,9 +229,20 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
       if (!response.ok) throw new Error(body?.message || "Не удалось загрузить аэропорты.");
       return body as CustomWidgetBasisOption[];
     },
-    enabled: isExpenseExecution,
+    enabled: isExpenseExecution || isBasisPlanFact,
   });
   const basisOptions = basisOptionsQuery.data ?? [];
+  const warehouseOptionsQuery = useQuery<CustomWidgetBasisOption[]>({
+    queryKey: ["/api/dashboard/widgets/custom/warehouses"],
+    queryFn: async () => {
+      const response = await fetch("/api/dashboard/widgets/custom/warehouses", { credentials: "include" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(body?.message || "Не удалось загрузить склады.");
+      return body as CustomWidgetBasisOption[];
+    },
+    enabled: isWarehousePlanFact,
+  });
+  const warehouseOptions = warehouseOptionsQuery.data ?? [];
 
   const data = query.data;
   const warehouseProductSeries = data?.warehouseProductSeries ?? [];
@@ -259,6 +298,91 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                 Записей пока нет.
               </p>
             )
+          ) : isBasisPlanFact || isWarehousePlanFact ? (
+            <div className="space-y-3">
+              <div className="grid gap-2">
+                <Label className="text-xs">{isBasisPlanFact ? "Аэропорты / базы · до 8" : "Склады · до 8"}</Label>
+                <div className="max-h-28 space-y-2 overflow-y-auto rounded-md border p-2">
+                  {isBasisPlanFact && basisOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка аэропортов…</p>}
+                  {isBasisPlanFact && basisOptionsQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить аэропорты.</p>}
+                  {isWarehousePlanFact && warehouseOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка складов…</p>}
+                  {isWarehousePlanFact && warehouseOptionsQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить склады.</p>}
+                  {(isBasisPlanFact ? basisOptions : warehouseOptions).map((option) => {
+                    const selectedIds = isBasisPlanFact ? executionBasisIds : selectedWarehouseIds;
+                    return (
+                      <label key={option.id} className="flex cursor-pointer items-center gap-2 text-xs">
+                        <Checkbox
+                          checked={selectedIds.includes(option.id)}
+                          disabled={!selectedIds.includes(option.id) && selectedIds.length >= 8}
+                          onCheckedChange={(checked) => {
+                            if (isBasisPlanFact) {
+                              setExecutionBasisIds((current) => checked
+                                ? [...current, option.id]
+                                : current.filter((id) => id !== option.id));
+                            } else {
+                              setSelectedWarehouseIds((current) => checked
+                                ? [...current, option.id]
+                                : current.filter((id) => id !== option.id));
+                            }
+                          }}
+                        />
+                        <span>{option.name}</span>
+                      </label>
+                    );
+                  })}
+                  {isBasisPlanFact && !basisOptionsQuery.isLoading && !basisOptionsQuery.isError && !basisOptions.length && (
+                    <p className="text-xs text-muted-foreground">Нет доступных аэропортов.</p>
+                  )}
+                  {isWarehousePlanFact && !warehouseOptionsQuery.isLoading && !warehouseOptionsQuery.isError && !warehouseOptions.length && (
+                    <p className="text-xs text-muted-foreground">Нет доступных складов.</p>
+                  )}
+                </div>
+              </div>
+              <div className="text-xs text-muted-foreground">Период дашборда: {data.startDate} — {data.endDate}</div>
+              {!(isBasisPlanFact ? executionBasisIds.length : selectedWarehouseIds.length) ? (
+                <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">
+                  Выберите объекты, чтобы увидеть план и факт.
+                </p>
+              ) : data.series.length ? (
+                <div className="max-h-56 overflow-auto">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+                      <tr>
+                        <th className="p-2 font-medium">{isBasisPlanFact ? "Аэропорт" : "Склад"}</th>
+                        <th className="p-2 text-right font-medium">Поступление, план / факт</th>
+                        <th className="p-2 text-right font-medium">Исполнение</th>
+                        <th className="p-2 text-right font-medium">Расход, план / факт</th>
+                        <th className="p-2 text-right font-medium">Исполнение</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.series.map((point) => (
+                        <tr key={point.label} className="border-t">
+                          <td className="p-2">{point.label}</td>
+                          <td className="p-2 text-right tabular-nums">
+                            {formatValue(point.plannedIncomeTonnes ?? 0, "т")} / {formatValue(point.actualIncomeTonnes ?? 0, "т")}
+                          </td>
+                          <td className="p-2 text-right tabular-nums">
+                            {point.incomeCompletionPercent == null ? "—" : `${formatValue(point.incomeCompletionPercent, "")}%`}
+                          </td>
+                          <td className="p-2 text-right tabular-nums">
+                            {formatValue(point.plannedExpenseTonnes ?? 0, "т")} / {formatValue(point.actualExpenseTonnes ?? 0, "т")}
+                          </td>
+                          <td className="p-2 text-right tabular-nums">
+                            {point.expenseCompletionPercent == null ? "—" : `${formatValue(point.expenseCompletionPercent, "")}%`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">Нет данных за выбранный период и объекты.</p>}
+              {isBasisPlanFact && (
+                <p className="text-xs text-muted-foreground">
+                  Факт общего склада может отражаться в нескольких связанных аэропортах; не суммируйте строки аэропортов как общий итог.
+                </p>
+              )}
+            </div>
           ) : isExpenseExecution ? (
             <div className="space-y-3">
               <div className="grid gap-2">
@@ -343,9 +467,69 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
               </div>
             </div>
           )}
-          {data.visualization !== "kpi" && (
+          {data.metricKey === FLEET_LOAD_METRIC ? (
+            data.series.length ? (
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground">Загрузка за период дашборда: {data.startDate} — {data.endDate}</p>
+                <div className="max-h-56 overflow-auto">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+                      <tr>
+                        <th className="p-2 font-medium">Перевозчик</th>
+                        <th className="p-2 text-right font-medium">Загрузка</th>
+                        <th className="p-2 text-right font-medium">Машины</th>
+                        <th className="p-2 text-right font-medium">На линии</th>
+                        <th className="p-2 text-right font-medium">Простой</th>
+                        <th className="p-2 text-right font-medium">Ремонт / ТО</th>
+                      </tr>
+                    </thead>
+                    <tbody>{data.series.map((point) => (
+                      <tr key={point.label} className="border-t">
+                        <td className="p-2">{point.label}</td>
+                        <td className="p-2 text-right tabular-nums">{formatValue(point.value, "%")}</td>
+                        <td className="p-2 text-right tabular-nums">{point.vehicleCount ?? 0}</td>
+                        <td className="p-2 text-right tabular-nums">{point.loadedVehicleCount ?? 0}</td>
+                        <td className="p-2 text-right tabular-nums">{point.idleVehicleCount ?? 0}</td>
+                        <td className="p-2 text-right tabular-nums">{point.repairVehicleCount ?? 0} / {point.maintenanceVehicleCount ?? 0}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              </div>
+            ) : <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">Нет активных машин за выбранный период.</p>
+          ) : data.metricKey === UNPLANNED_ROUTES_METRIC ? (
+            data.series.length ? (
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground">Маршруты без расписания · {data.startDate} — {data.endDate}</p>
+                <div className="max-h-56 overflow-auto">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+                      <tr>
+                        <th className="p-2 font-medium">Маршрут</th>
+                        <th className="p-2 font-medium">Период</th>
+                        <th className="p-2 font-medium">Состояние</th>
+                      </tr>
+                    </thead>
+                    <tbody>{data.series.map((point, index) => (
+                      <tr key={`${point.label}-${index}`} className="border-t">
+                        <td className="p-2">{point.label}</td>
+                        <td className="p-2">{point.periodStart ?? "Без даты"} — {point.periodEnd ?? "Без срока"}</td>
+                        <td className={`p-2 ${point.isLate ? "font-medium text-destructive" : "text-muted-foreground"}`}>
+                          {point.isLate ? "Просрочен" : "Не расписан"}
+                        </td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              </div>
+            ) : <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">Нерасписанных маршрутов за выбранный период нет.</p>
+          ) : data.visualization !== "kpi" && (
             data.series.length === 0 ? (
-              <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">За выбранный период данных нет.</p>
+              <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
+                {data.metricKey.startsWith("logistics.plan_")
+                  ? "Запланированных маршрутов за выбранный период нет."
+                  : "За выбранный период данных нет."}
+              </p>
             ) : isMonthlyEconomics ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Режим графика остатков">
