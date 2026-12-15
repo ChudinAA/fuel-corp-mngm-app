@@ -1464,7 +1464,10 @@ function MonthView({
   return (
     <div className="rounded-md border overflow-hidden">
       {/* header */}
-      <div className="grid bg-muted/50" style={{ gridTemplateColumns: "repeat(7, 1fr)" }}>
+      <div
+        className="grid bg-muted/50"
+        style={{ gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}
+      >
         {WEEK_DAYS_RU.map((d) => (
           <div
             key={d}
@@ -1483,7 +1486,7 @@ function MonthView({
             <div
               key={weekStart.toISOString()}
               className="grid"
-              style={{ gridTemplateColumns: "repeat(7, 1fr)" }}
+              style={{ gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}
             >
               {weekDays.map((day) => {
                 const inRange = day >= from && day <= to;
@@ -1496,7 +1499,7 @@ function MonthView({
                   <div
                     key={day.toISOString()}
                     className={cn(
-                      "border-r last:border-r-0 px-1.5 py-1.5 min-h-[90px] flex flex-col",
+                      "border-r last:border-r-0 min-w-0 px-1.5 py-1.5 min-h-[90px] flex flex-col",
                       !inRange && "bg-muted/20 opacity-40",
                       inRange && "cursor-pointer hover:bg-muted/20 transition-colors",
                       today && "bg-primary/5 dark:bg-primary/10",
@@ -1528,7 +1531,7 @@ function MonthView({
                           key={r.id}
                           route={r}
                           unit={unitById.get(r.transportUnitId)}
-                          compact
+                          fullRouteLabel
                         />
                       ))}
                       {dayRoutes.length > maxVisible && (
