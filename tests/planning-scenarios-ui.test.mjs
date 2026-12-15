@@ -353,6 +353,23 @@ async function assertOnlyScenarioComment(supplierId, expectedComment, otherScena
 async function runSelectedScenario(periodFrom) {
   await selectCustomMonth("planning", periodFrom.slice(0, 7));
   await click('[data-testid="button-sync-logistics"]', "start logistics sync");
+  await waitFor(
+    (page) => page.path === "/logistics-plan" || page.text.includes("Запустить план без записей с контрагентами?"),
+    "logistics launch or missing-counterparty warning",
+  );
+  const warningVisible = await cdp.evaluate(
+    `document.querySelector('[role="alertdialog"]')?.innerText.includes("Запустить план без записей с контрагентами?") || false`,
+  );
+  if (warningVisible) {
+    const confirmedMissingCounterparties = await cdp.evaluate(`(() => {
+      const action = [...document.querySelectorAll('[role="alertdialog"] button')]
+        .find((button) => button.innerText.includes("Запустить без них"));
+      action?.click();
+      return !!action;
+    })()`);
+    assert.equal(confirmedMissingCounterparties, true, "the launch warning confirmation button was missing");
+    await waitForElement('[role="alertdialog"]', "launch warning close", true);
+  }
   await waitFor((page) => page.path === "/logistics-plan", "logistics page after launch", 45_000);
   await waitFor(
     (page) => page.text.includes(`Выбран: ${monthTitle(periodFrom)}`),
@@ -499,6 +516,14 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   const warehouseId = (await pool.query(
     "INSERT INTO warehouses (name, current_balance_tonnes, average_cost_per_tonne, pvkj_balance_tonnes, pvkj_average_cost_per_tonne) VALUES ($1, 0, 0, 0, 0) RETURNING id",
     [`scenario-ui-warehouse-${suffix}`],
+  )).rows[0].id;
+  const carrierId = (await pool.query(
+    "INSERT INTO logistics_carriers (name) VALUES ($1) RETURNING id",
+    [`scenario-ui-carrier-${suffix}`],
+  )).rows[0].id;
+  const transportUnitId = (await pool.query(
+    "INSERT INTO logistics_transport_units (carrier_id, is_active) VALUES ($1, true) RETURNING id",
+    [carrierId],
   )).rows[0].id;
 
   profileDir = await mkdtemp(path.join(os.tmpdir(), "planning-scenario-ui-"));
@@ -702,6 +727,71 @@ test("browser keeps monthly scenarios and comments separate and cancels the acti
   );
 
   await runSelectedScenario(monthA.from);
+  const monthASync = await cdp.evaluate(`fetch(
+    "/api/logistics-plan/sync?periodFrom=${monthA.from}&periodTo=${monthA.to}"
+  ).then((response) => response.json())`);
+  const routeDate = `${monthA.from}T00:00:00.000Z`;
+  const routeFrom = `Full origin ${suffix.slice(0, 8)}`;
+  const routeTo = `Full destination ${suffix.slice(0, 8)}`;
+  const routeCreation = await cdp.evaluate(`fetch("/api/logistics-plan/routes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: ${JSON.stringify(JSON.stringify({
+      transportUnitId,
+      scenarioId: scenarioA2,
+      syncId: monthASync.latest.id,
+      type: "route",
+      status: "manual",
+      fromEntityName: routeFrom,
+      toEntityName: routeTo,
+      dateStart: routeDate,
+      dateEnd: routeDate,
+      periodFrom: monthA.from,
+      periodTo: monthA.to,
+    }))}
+  }).then(async (response) => ({ status: response.status, route: await response.json() }))`);
+  assert.equal(routeCreation.status, 201, `could not create the calendar route fixture: ${JSON.stringify(routeCreation)}`);
+  await navigate("/planning");
+  await navigate("/logistics-plan");
+  const routeCell = `[data-testid="calendar-cell-${transportUnitId}-${monthA.from}"]`;
+  const routePill = `[data-testid="route-pill-${routeCreation.route.id}"]`;
+  await waitForElement(routePill, "full route label in the weekly calendar");
+  const renderedRoute = await cdp.evaluate(
+    `document.querySelector(${JSON.stringify(routePill)})?.innerText || ""`,
+  );
+  assert.ok(
+    renderedRoute.includes(`${routeFrom} → ${routeTo}`),
+    `the weekly calendar truncated the route label: ${renderedRoute}`,
+  );
+  await click(routeCell, "open route dialog from a transport-unit row");
+  await waitForElement('[data-testid="select-route-transport-unit"]', "route transport selector");
+  await waitFor(
+    async () => await cdp.evaluate(
+      `document.querySelector('[data-testid="select-route-transport-unit"]')?.getAttribute("data-selected-id") === ${JSON.stringify(transportUnitId)}`,
+    ),
+    "transport unit preselected from the weekly calendar row",
+  );
+  const selectedDay = await cdp.evaluate(
+    `document.querySelector('[data-testid="input-route-date-start"]')?.value || ""`,
+  );
+  assert.equal(selectedDay, monthA.from, "the selected day was not retained in the route form");
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+  await waitForElement('[role="dialog"]', "weekly route dialog close", true);
+
+  await click('[data-testid="button-view-month"]', "switch to month view");
+  const monthCell = `[data-testid="calendar-month-cell-${monthA.from}"]`;
+  await waitForElement(monthCell, "month calendar day");
+  await click(monthCell, "open route dialog from month view");
+  await waitForElement('[data-testid="select-route-transport-unit"]', "month route transport selector");
+  const monthSelectedUnit = await cdp.evaluate(
+    `document.querySelector('[data-testid="select-route-transport-unit"]')?.getAttribute("data-selected-id") || ""`,
+  );
+  assert.equal(monthSelectedUnit, "", "month view should keep the prior unassigned transport behavior");
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+  await waitForElement('[role="dialog"]', "month route dialog close", true);
+
   await selectCustomMonth("logistics", "2037-05");
 
   await navigate("/planning");

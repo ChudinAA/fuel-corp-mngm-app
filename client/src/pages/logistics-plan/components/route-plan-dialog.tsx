@@ -89,6 +89,7 @@ interface RoutePlanDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   day: Date;
+  selectedTransportUnitId?: string | null;
   periodFrom: string;
   periodTo: string;
   scenarioId: string | null;
@@ -297,6 +298,7 @@ export function RoutePlanDialog({
   open,
   onOpenChange,
   day,
+  selectedTransportUnitId = null,
   periodFrom,
   periodTo,
   scenarioId,
@@ -367,7 +369,7 @@ export function RoutePlanDialog({
   const form = useForm<FormData>({
     resolver: zodResolver(formSchema),
     defaultValues: {
-      transportUnitId: null,
+      transportUnitId: selectedTransportUnitId,
       type: "route",
       fromEntityType: null,
       fromEntityId: null,
@@ -387,7 +389,7 @@ export function RoutePlanDialog({
   useEffect(() => {
     if (open) {
       form.reset({
-        transportUnitId: null,
+        transportUnitId: selectedTransportUnitId,
         type: "route",
         fromEntityType: null,
         fromEntityId: null,
@@ -402,7 +404,7 @@ export function RoutePlanDialog({
         selectedDeliveryCostId: null,
       });
     }
-  }, [open, day]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, day, selectedTransportUnitId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const watchFromEntityType = form.watch("fromEntityType");
   const watchFromEntityId = form.watch("fromEntityId");
@@ -452,7 +454,7 @@ export function RoutePlanDialog({
       qc.invalidateQueries({ queryKey: ["/api/logistics-plan/calendar"] });
       toast({ title: "Маршрут добавлен" });
       form.reset({
-        transportUnitId: null,
+        transportUnitId: selectedTransportUnitId,
         type: "route",
         fromEntityType: null,
         fromEntityId: null,
@@ -700,7 +702,10 @@ export function RoutePlanDialog({
                           onValueChange={(v) => field.onChange(v === NONE_VALUE ? null : v)}
                         >
                           <FormControl>
-                            <SelectTrigger>
+                            <SelectTrigger
+                              data-testid="select-route-transport-unit"
+                              data-selected-id={field.value || ""}
+                            >
                               <SelectValue placeholder="Выберите ТС" />
                             </SelectTrigger>
                           </FormControl>
@@ -810,7 +815,7 @@ export function RoutePlanDialog({
                       <FormItem>
                         <FormLabel>Дата начала</FormLabel>
                         <FormControl>
-                          <Input type="date" {...field} />
+                          <Input type="date" data-testid="input-route-date-start" {...field} />
                         </FormControl>
                         <FormMessage />
                       </FormItem>

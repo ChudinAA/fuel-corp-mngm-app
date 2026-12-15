@@ -144,6 +144,11 @@ function routeShortLabel(route: any) {
   return `${from}→${to}`;
 }
 
+function routeFullLabel(route: any) {
+  if (route.type === "unavailable") return "Ремонт/ТО";
+  return `${route.fromEntityName || "—"} → ${route.toEntityName || "—"}`;
+}
+
 function RouteTooltipContent({ route, unit }: { route: any; unit?: any }) {
   const meta = getRouteStatusMeta(route);
   return (
@@ -204,10 +209,12 @@ function RoutePill({
   route,
   unit,
   compact = false,
+  fullRouteLabel = false,
 }: {
   route: any;
   unit?: any;
   compact?: boolean;
+  fullRouteLabel?: boolean;
 }) {
   const meta = getRouteStatusMeta(route);
   return (
@@ -215,17 +222,33 @@ function RoutePill({
       <TooltipTrigger asChild>
         <div
           className={cn(
-            "flex items-center gap-1 rounded border leading-none cursor-default select-none",
-            compact ? "px-1 py-0.5 text-[10px]" : "px-1.5 py-1 text-xs",
+            "flex items-center gap-1 rounded border cursor-default select-none",
+            fullRouteLabel
+              ? "w-full min-w-0 items-start px-1.5 py-1.5 text-sm leading-snug"
+              : compact
+                ? "px-1 py-0.5 text-[10px] leading-none"
+                : "px-1.5 py-1 text-xs leading-none",
             meta.bg,
             meta.border,
           )}
+          data-testid={`route-pill-${route.id}`}
         >
           <RouteTypeIcon
             type={route.type}
-            className={cn("shrink-0 opacity-70", compact ? "h-2.5 w-2.5" : "h-3 w-3")}
+            className={cn(
+              "shrink-0 opacity-70",
+              fullRouteLabel ? "mt-0.5 h-3.5 w-3.5" : compact ? "h-2.5 w-2.5" : "h-3 w-3",
+            )}
           />
-          <span className="truncate max-w-[80px]">{routeShortLabel(route)}</span>
+          <span
+            className={
+              fullRouteLabel
+                ? "min-w-0 flex-1 whitespace-normal break-words font-medium leading-snug"
+                : "truncate max-w-[80px]"
+            }
+          >
+            {fullRouteLabel ? routeFullLabel(route) : routeShortLabel(route)}
+          </span>
           {route.isLate && (
             <AlertTriangle className="h-2.5 w-2.5 text-red-600 shrink-0" />
           )}
@@ -1059,7 +1082,7 @@ function WeekView({
   routes: any[];
   units: any[];
   unassignedDemands: any[];
-  onOpenDay: (day: Date) => void;
+  onOpenDay: (day: Date, transportUnitId?: string | null) => void;
 }) {
   const from = new Date(periodFrom);
   const to = new Date(periodTo);
@@ -1207,11 +1230,11 @@ function WeekView({
       </div>
 
       {/* grid */}
-      <div className="rounded-md border overflow-hidden">
+      <div className="rounded-md border overflow-x-auto">
         {/* header */}
         <div
-          className="grid bg-muted/50"
-          style={{ gridTemplateColumns: "180px repeat(7, 1fr)" }}
+          className="grid min-w-[980px] bg-muted/50"
+          style={{ gridTemplateColumns: "180px repeat(7, minmax(0, 1fr))" }}
         >
           <div className="px-3 py-2 text-xs font-medium text-muted-foreground border-r">
             ТС / Водитель
@@ -1261,8 +1284,8 @@ function WeekView({
             {units.map((unit: any) => (
               <div
                 key={unit.id}
-                className="grid hover:bg-muted/20 transition-colors"
-                style={{ gridTemplateColumns: "180px repeat(7, 1fr)" }}
+                className="grid min-w-[980px] hover:bg-muted/20 transition-colors"
+                style={{ gridTemplateColumns: "180px repeat(7, minmax(0, 1fr))" }}
               >
                 {/* unit label */}
                 <div className="px-3 py-2 border-r bg-background flex flex-col justify-center gap-0.5">
@@ -1330,7 +1353,21 @@ function WeekView({
                         !active && "bg-muted/20 opacity-50",
                         active && "cursor-pointer",
                       )}
-                      onClick={() => active && onOpenDay(day)}
+                      role={active ? "button" : undefined}
+                      tabIndex={active ? 0 : undefined}
+                      aria-label={
+                        active
+                          ? `${unit.vehicle?.regNumber || unit.carrier?.name || "Транспортная единица"}, ${format(day, "d MMMM", { locale: ru })}`
+                          : undefined
+                      }
+                      data-testid={`calendar-cell-${unit.id}-${format(day, "yyyy-MM-dd")}`}
+                      onClick={() => active && onOpenDay(day, unit.id)}
+                      onKeyDown={(event) => {
+                        if (active && (event.key === "Enter" || event.key === " ")) {
+                          event.preventDefault();
+                          onOpenDay(day, unit.id);
+                        }
+                      }}
                     >
                       {vehicleOut && (
                         <div className="flex items-center gap-0.5 text-[10px] text-gray-500 bg-gray-100 dark:bg-gray-800 rounded px-1 py-0.5">
@@ -1352,7 +1389,12 @@ function WeekView({
                         )
                       )}
                       {dayRoutes.map((r: any) => (
-                        <RoutePill key={r.id} route={r} unit={unit} compact />
+                        <RoutePill
+                          key={r.id}
+                          route={r}
+                          unit={unit}
+                          fullRouteLabel
+                        />
                       ))}
                     </div>
                   );
@@ -1459,6 +1501,7 @@ function MonthView({
                       inRange && "cursor-pointer hover:bg-muted/20 transition-colors",
                       today && "bg-primary/5 dark:bg-primary/10",
                     )}
+                    data-testid={`calendar-month-cell-${format(day, "yyyy-MM-dd")}`}
                     onClick={() => inRange && onOpenDay(day)}
                   >
                     {/* day number + unassigned badge */}
@@ -1518,6 +1561,7 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
     isViewMode,
   );
   const [selectedDay, setSelectedDay] = useState<Date | null>(null);
+  const [selectedTransportUnitId, setSelectedTransportUnitId] = useState<string | null>(null);
   const [routePlanOpen, setRoutePlanOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [densityValue, setDensityValue] = useState("0.8");
@@ -1608,8 +1652,9 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
 
   const hasSyncedPlan = syncData?.latest != null;
 
-  const openDayPlan = (day: Date) => {
+  const openDayPlan = (day: Date, transportUnitId: string | null = null) => {
     setSelectedDay(day);
+    setSelectedTransportUnitId(transportUnitId);
     setRoutePlanOpen(true);
   };
 
@@ -1772,6 +1817,7 @@ export function PlanningTab({ periodFrom, periodTo }: PlanningTabProps) {
             open={routePlanOpen}
             onOpenChange={setRoutePlanOpen}
             day={selectedDay}
+            selectedTransportUnitId={selectedTransportUnitId}
             periodFrom={periodFrom}
             periodTo={periodTo}
             scenarioId={syncData?.latest?.scenarioId || null}
