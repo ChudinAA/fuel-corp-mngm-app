@@ -1425,6 +1425,7 @@ function MonthView({
   unassignedDemands: any[];
   onOpenDay: (day: Date) => void;
 }) {
+  const [expandedDays, setExpandedDays] = useState<Set<string>>(() => new Set());
   const from = new Date(periodFrom);
   const to = new Date(periodTo);
 
@@ -1495,6 +1496,8 @@ function MonthView({
                 const dayRoutes = inRange ? getRoutesForDay(day) : [];
                 const dayUnassigned = inRange ? unassignedForDay(day) : [];
                 const maxVisible = 3;
+                const dayKey = format(day, "yyyy-MM-dd");
+                const isExpanded = expandedDays.has(dayKey);
 
                 return (
                   <div
@@ -1527,7 +1530,7 @@ function MonthView({
 
                     {/* route pills */}
                     <div className="flex min-w-0 flex-col gap-0.5 flex-1">
-                      {dayRoutes.slice(0, maxVisible).map((r: any) => (
+                      {(isExpanded ? dayRoutes : dayRoutes.slice(0, maxVisible)).map((r: any) => (
                         <RoutePill
                           key={r.id}
                           route={r}
@@ -1536,9 +1539,30 @@ function MonthView({
                         />
                       ))}
                       {dayRoutes.length > maxVisible && (
-                        <span className="text-[10px] text-muted-foreground pl-1">
-                          +{dayRoutes.length - maxVisible} ещё
-                        </span>
+                        <button
+                          type="button"
+                          className="self-start rounded px-1 text-[10px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          aria-expanded={isExpanded}
+                          aria-label={
+                            isExpanded
+                              ? `Свернуть список маршрутов за ${format(day, "d MMMM", { locale: ru })}`
+                              : `Показать ещё ${dayRoutes.length - maxVisible} маршрутов за ${format(day, "d MMMM", { locale: ru })}`
+                          }
+                          data-testid={`calendar-month-expand-routes-${dayKey}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setExpandedDays((current) => {
+                              const next = new Set(current);
+                              if (next.has(dayKey)) next.delete(dayKey);
+                              else next.add(dayKey);
+                              return next;
+                            });
+                          }}
+                        >
+                          {isExpanded
+                            ? "Свернуть список"
+                            : `+${dayRoutes.length - maxVisible} ещё`}
+                        </button>
                       )}
                     </div>
                   </div>
