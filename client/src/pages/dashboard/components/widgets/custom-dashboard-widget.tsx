@@ -22,6 +22,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { WidgetProps } from "../../types";
+import { dashboardCustomWidgetRefreshInterval } from "../../dashboard-realtime";
 
 const EXPENSE_EXECUTION_METRIC = "planning.expense_execution_by_basis";
 
@@ -204,7 +205,8 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
       if (!response.ok) throw new Error(body?.message || "Не удалось загрузить данные виджета.");
       return body as CustomWidgetData;
     },
-    refetchInterval: (currentQuery) => currentQuery.state.data?.metricKey.startsWith("records.") ? 10_000 : 30_000,
+    // Keep polling as a fallback if a live dashboard event is missed.
+    refetchInterval: (currentQuery) => dashboardCustomWidgetRefreshInterval(currentQuery.state.data?.metricKey),
     refetchIntervalInBackground: false,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",

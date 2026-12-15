@@ -55,3 +55,7 @@ export function dashboardWidgetFilterQueryKeysForEntity(entity: string): string[
     ["/api/dashboard/widget/refueling_summary/filters"],
   ];
 }
+
+export function dashboardCustomWidgetRefreshInterval(metricKey?: string): number {
+  return metricKey?.startsWith("records.") ? 10_000 : 30_000;
+}

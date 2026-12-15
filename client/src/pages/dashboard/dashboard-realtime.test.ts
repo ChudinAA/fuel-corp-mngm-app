@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  dashboardCustomWidgetRefreshInterval,
   dashboardWidgetFilterQueryKeysForEntity,
   dashboardWidgetQueryKeysForEntity,
 } from "./dashboard-realtime";
@@ -36,6 +37,9 @@ test("dashboard widget data is invalidated for every relevant entity event", () 
   assert.deepEqual(dashboardWidgetQueryKeysForEntity("plan-entries"), [
     ["/api/dashboard/custom-widget-data", "planning"],
   ]);
+  assert.deepEqual(dashboardWidgetQueryKeysForEntity("logistics-plan"), [
+    ["/api/dashboard/custom-widget-data", "logistics"],
+  ]);
   assert.deepEqual(dashboardWidgetQueryKeysForEntity("exchange-advances"), [
     ["/api/dashboard/custom-widget-data", "exchange"],
   ]);
@@ -52,4 +56,10 @@ test("dashboard widget data is invalidated for every relevant entity event", () 
     ["/api/dashboard/widget/opt_summary/filters"],
     ["/api/dashboard/widget/refueling_summary/filters"],
   ]);
+});
+
+test("custom records widgets keep a 10-second polling fallback", () => {
+  assert.equal(dashboardCustomWidgetRefreshInterval("records.logistics"), 10_000);
+  assert.equal(dashboardCustomWidgetRefreshInterval(undefined), 30_000);
+  assert.equal(dashboardCustomWidgetRefreshInterval("planning.expense_execution_by_basis"), 30_000);
 });

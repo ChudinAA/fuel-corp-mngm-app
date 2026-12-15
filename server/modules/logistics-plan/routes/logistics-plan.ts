@@ -25,6 +25,11 @@ import { db } from "server/db";
 import { and, isNull, gte, lte, eq, sql, or } from "drizzle-orm";
 import { runAutoAssignment } from "../engine/auto-assign";
 import { validatePlanningScope } from "../../planning/scope";
+import { SSEService } from "../../../services/sse-service";
+
+function notifyLogisticsPlanChanged() {
+  SSEService.notifyEntityChanged("logistics-plan");
+}
 
 // The logistics API keeps its existing action permissions, while page reads
 // require access to the logistics planning page.
@@ -444,6 +449,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
           createdById: req.session.userId,
         });
         const route = await storage.logisticsPlan.createPlanRoute(data);
+        notifyLogisticsPlanChanged();
         res.status(201).json(route);
       } catch (error: any) {
         if (error instanceof z.ZodError) {
@@ -471,6 +477,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
           updatedById: req.session.userId,
         });
         if (!route) return res.status(404).json({ message: "Маршрут не найден" });
+        notifyLogisticsPlanChanged();
         res.json(route);
       } catch (error) {
         res.status(500).json({ message: "Ошибка обновления маршрута" });
@@ -490,6 +497,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
     async (req, res) => {
       try {
         await storage.logisticsPlan.deletePlanRoute(req.params.id, req.session.userId);
+        notifyLogisticsPlanChanged();
         res.json({ message: "Маршрут удалён" });
       } catch (error) {
         res.status(500).json({ message: "Ошибка удаления маршрута" });
@@ -769,6 +777,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
         }
         await logRouteAudit(req, retiredRoutes, AUDIT_OPERATIONS.DELETE);
         await logRouteAudit(req, stats.createdRoutes, AUDIT_OPERATIONS.CREATE);
+        notifyLogisticsPlanChanged();
         const { createdRoutes: _createdRoutes, ...responseStats } = stats;
 
         // Create summary notification
@@ -904,6 +913,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
         } catch (error) {
           console.warn("Density confirmation notification failed:", error);
         }
+        notifyLogisticsPlanChanged();
         return res.json({ ...updatedSync, stats: responseStats });
       } catch (error) {
         console.error("Density confirmation error:", error);
@@ -960,6 +970,7 @@ export function registerLogisticsPlanRoutes(app: Express) {
           return routes;
         });
         await logRouteAudit(req, retiredRoutes, AUDIT_OPERATIONS.DELETE);
+        notifyLogisticsPlanChanged();
         res.json({ ok: true });
       } catch (error) {
         console.error("Sync cancellation error:", error);

@@ -126,6 +126,9 @@ const ENTITY_QUERY_KEYS: Record<string, string[][]> = {
     ["/api/logistics/trailers"],
     ["/api/logistics/delivery-locations"],
   ],
+  "logistics-plan": [
+    ...dashboardWidgetQueryKeysForEntity("logistics-plan"),
+  ],
   directories: [
     ["/api/contracts"],
     ["/api/nomenclature"],
