@@ -97,7 +97,11 @@ test("monthly warehouse economics keeps the viewing period out of the saved widg
     historyTo: "2026-12-31",
     warehouseIds: ["00000000-0000-4000-8000-000000000001"],
     productTypes: ["kerosene", "pvkj"],
+    stockSeriesMode: "warehouse_product",
   }).success, true);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    stockSeriesMode: "by-warehouse",
+  }).success, false);
   assert.equal(customWidgetConfigSchema.safeParse({
     historyFrom: "2010-01-01",
     historyTo: "2026-12-31",

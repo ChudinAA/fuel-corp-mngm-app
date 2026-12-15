@@ -423,6 +423,7 @@ export const customWidgetConfigSchema = z.object({
       "Продукты не должны повторяться",
     ),
   ).optional(),
+  stockSeriesMode: z.enum(["total", "warehouse_product"]).optional(),
   basisIds: z.preprocess(
     (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
     z.array(z.string().uuid()).max(8).refine(

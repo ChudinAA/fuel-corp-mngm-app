@@ -37,6 +37,12 @@ interface CustomWidgetData {
   value: number;
   stockProductTypes?: Array<"kerosene" | "pvkj">;
   planningScope?: "warehouse";
+  warehouseProductSeries?: Array<{
+    month: string;
+    key: string;
+    label: string;
+    value: number;
+  }>;
   series: Array<{
     label: string;
     value: number;
@@ -146,6 +152,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
     to: typeof config?.to === "string" ? config.to : currentMonthDates().to,
   }));
   const [monthlyDates, setMonthlyDates] = useState(defaultMonthlyHistoryRange);
+  const [stockSeriesMode, setStockSeriesMode] = useState<"total" | "warehouse_product">("total");
   const params = new URLSearchParams();
   for (const key of ["range", "from", "to", "historyFrom", "historyTo", "basisId", "groupBy"] as const) {
     const value = config?.[key];
@@ -170,6 +177,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
   if (isMonthlyEconomics) {
     params.set("historyFrom", monthInputStart(monthlyDates.from));
     params.set("historyTo", monthInputEnd(monthlyDates.to));
+    if (stockSeriesMode === "warehouse_product") params.set("stockSeriesMode", stockSeriesMode);
   }
   if (isExpenseExecution) {
     params.set("range", "custom");
@@ -222,6 +230,17 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
   const basisOptions = basisOptionsQuery.data ?? [];
 
   const data = query.data;
+  const warehouseProductSeries = data?.warehouseProductSeries ?? [];
+  const comparisonValuesByMonth = new Map<string, Record<string, number>>();
+  for (const item of warehouseProductSeries) {
+    const monthValues = comparisonValuesByMonth.get(item.month) ?? {};
+    monthValues[item.key] = item.value;
+    comparisonValuesByMonth.set(item.month, monthValues);
+  }
+  const monthlyComparisonChartData = data?.series.map((point) => ({
+    label: point.label,
+    ...comparisonValuesByMonth.get(point.label),
+  })) ?? [];
   return (
     <BaseWidget
       title={data?.title ?? "Пользовательский виджет"}
@@ -385,25 +404,69 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
               <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">За выбранный период данных нет.</p>
             ) : isMonthlyEconomics ? (
               <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Режим графика остатков">
+                  <span className="text-xs text-muted-foreground">График:</span>
+                  {([
+                    ["total", "Общая сумма"],
+                    ["warehouse_product", "По складам и продуктам"],
+                  ] as const).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={stockSeriesMode === mode}
+                      onClick={() => setStockSeriesMode(mode)}
+                      className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
+                        stockSeriesMode === mode
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-input bg-background hover:bg-accent"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 <div
                   className="h-48 w-full"
                   role="img"
-                  aria-label={`Остатки на конец месяца: ${getProductLabels(data.stockProductTypes)}`}
+                  aria-label={stockSeriesMode === "total"
+                    ? `Общие остатки на конец месяца: ${getProductLabels(data.stockProductTypes)}`
+                    : "Остатки на конец месяца по каждому складу и продукту"}
                 >
                   <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={data.series} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
+                    <LineChart
+                      data={stockSeriesMode === "total" ? data.series : monthlyComparisonChartData}
+                      margin={{ top: 8, right: 10, bottom: 4, left: 0 }}
+                    >
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
                       <YAxis width={55} tick={{ fontSize: 10 }} />
                       <Tooltip formatter={(value) => formatValue(Number(value), "т")} />
-                      <Line
-                        type="monotone"
-                        dataKey="stockTonnes"
-                        name={`Остаток: ${getProductLabels(data.stockProductTypes)}`}
-                        stroke="hsl(var(--primary))"
-                        strokeWidth={2}
-                        dot
-                      />
+                      {stockSeriesMode === "total" ? (
+                        <Line
+                          type="monotone"
+                          dataKey="stockTonnes"
+                          name={`Остаток: ${getProductLabels(data.stockProductTypes)}`}
+                          stroke="hsl(var(--primary))"
+                          strokeWidth={2}
+                          dot
+                        />
+                      ) : (
+                        <>
+                          <Legend wrapperStyle={{ fontSize: 10 }} />
+                          {warehouseProductSeries.map((item, index) => (
+                            <Line
+                              key={item.key}
+                              type="monotone"
+                              dataKey={item.key}
+                              name={item.label}
+                              stroke={`hsl(${(index * 67 + 18) % 360} 65% 48%)`}
+                              strokeWidth={2}
+                              dot={false}
+                              connectNulls
+                            />
+                          ))}
+                        </>
+                      )}
                     </LineChart>
                   </ResponsiveContainer>
                 </div>

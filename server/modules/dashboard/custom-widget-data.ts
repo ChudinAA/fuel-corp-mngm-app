@@ -43,6 +43,7 @@ type CustomWidgetConfig = {
   warehouseIds?: string[];
   productTypes?: Array<"kerosene" | "pvkj">;
   basisIds?: string[];
+  stockSeriesMode?: "total" | "warehouse_product";
 };
 
 async function queryRecentRecords(
@@ -479,6 +480,57 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       if (snapshots.some((row) => Number(row.missing_authoritative_values) > 0)) {
         throw new Error("Для исторического остатка отсутствует сохранённая тоннажная себестоимость.");
       }
+      const warehouseProductSeries = config.stockSeriesMode === "warehouse_product"
+        ? await db.execute(sql`
+          WITH month_series AS (
+            SELECT generate_series(
+              date_trunc('month', ${startDate}::date),
+              date_trunc('month', ${endDate}::date),
+              interval '1 month'
+            )::date AS month_start
+          ),
+          product_series(product_type) AS (VALUES ${productValues})
+          SELECT
+            to_char(month_series.month_start, 'YYYY-MM') AS month,
+            selected_warehouses.id::text AS warehouse_id,
+            selected_warehouses.name AS warehouse_name,
+            product_series.product_type,
+            COALESCE(latest.balance_after_tonnes::numeric, 0)::text AS balance_tonnes
+          FROM month_series
+          CROSS JOIN (
+            SELECT id, name
+            FROM warehouses
+            WHERE id IN (${warehouseValues})
+          ) selected_warehouses
+          CROSS JOIN product_series
+          LEFT JOIN LATERAL (
+            SELECT wt.balance_after_tonnes
+            FROM warehouse_transactions wt
+            WHERE wt.warehouse_id = selected_warehouses.id
+              AND wt.product_type = product_series.product_type
+              AND wt.deleted_at IS NULL
+              AND COALESCE(wt.transaction_date, wt.created_at)
+                < LEAST(
+                  month_series.month_start + interval '1 month',
+                  ${endDate}::date + interval '1 day',
+                  CURRENT_DATE + interval '1 day'
+                )
+            ORDER BY
+              COALESCE(wt.transaction_date, wt.created_at) DESC,
+              wt.created_at DESC,
+              wt.id DESC
+            LIMIT 1
+          ) latest ON TRUE
+          ORDER BY month_series.month_start, selected_warehouses.name, product_series.product_type
+        `)
+        : undefined;
+      const warehouseProductRows = (warehouseProductSeries?.rows ?? []) as Array<{
+        month: string;
+        warehouse_id: string;
+        warehouse_name: string;
+        product_type: "kerosene" | "pvkj";
+        balance_tonnes: string;
+      }>;
       const monthlyPlanning = await planningStorage.getMonthlyWarehouseEconomics(
         startDate,
         endDate,
@@ -490,6 +542,14 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         startDate,
         endDate,
         stockProductTypes: productTypes,
+        ...(config.stockSeriesMode === "warehouse_product" ? {
+          warehouseProductSeries: warehouseProductRows.map((row) => ({
+            month: row.month,
+            key: `warehouse_${row.warehouse_id}_${row.product_type}`,
+            label: `${row.warehouse_name} · ${row.product_type === "kerosene" ? "Керосин" : "ПВКЖ"}`,
+            value: Number(row.balance_tonnes ?? 0),
+          })),
+        } : {}),
         planningScope: "warehouse" as const,
         series: snapshots.map((row) => {
           const planning = planningByMonth.get(row.month);
