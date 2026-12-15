@@ -4,7 +4,9 @@ import {
   customWidgetConfigSchema,
   customWidgetDefinitionInputSchema,
   customWidgetSupportsBreakdown,
+  customWidgetSupportsConfig,
   getCustomWidgetMetric,
+  getCustomWidgetRecordSource,
 } from "./custom-widget-contract";
 import { hasWidgetPermissions } from "./dashboard-contract";
 
@@ -100,4 +102,27 @@ test("monthly warehouse economics keeps the viewing period out of the saved widg
     historyFrom: "2010-01-01",
     historyTo: "2026-12-31",
   }).success, false);
+});
+
+test("recent-record widgets expose only curated fields and bounded row counts", () => {
+  const metric = getCustomWidgetMetric("records.opt")!;
+  const validConfig = { rowLimit: 20, visibleFields: ["date", "buyer"] };
+  assert.equal(customWidgetSupportsConfig(metric, "table", validConfig), true);
+  assert.equal(customWidgetSupportsConfig(metric, "line", validConfig), false);
+  assert.equal(customWidgetSupportsConfig(metric, "table", { ...validConfig, visibleFields: ["password"] }), false);
+  assert.equal(customWidgetConfigSchema.safeParse({ rowLimit: 51, visibleFields: ["date"] }).success, false);
+  assert.equal(customWidgetConfigSchema.safeParse({ rowLimit: "10", visibleFields: "date,buyer" }).success, true);
+
+  const sourceKeys = [
+    "records.opt",
+    "records.refueling",
+    "records.warehouse",
+    "records.planning",
+    "records.exchange",
+    "records.abroad",
+    "records.logistics",
+  ];
+  assert.deepEqual(sourceKeys.map((key) => getCustomWidgetRecordSource(key)?.key), sourceKeys);
+  assert.equal(getCustomWidgetMetric("records.finance"), undefined);
+  assert.equal(getCustomWidgetMetric("records.reports"), undefined);
 });

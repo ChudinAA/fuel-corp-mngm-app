@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, lt, lte, or, sql, type SQLWrapper } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, lte, or, sql, type SQLWrapper } from "drizzle-orm";
 import { db } from "server/db";
 import {
   aircraftRefueling,
@@ -14,7 +14,7 @@ import {
   refuelingAbroad,
 } from "@shared/schema";
 import { optMassTonnesSql } from "../opt/opt-mass-sql";
-import { getCustomWidgetMetric } from "./custom-widget-contract";
+import { getCustomWidgetMetric, getCustomWidgetRecordSource } from "./custom-widget-contract";
 import { planEntries } from "../planning/entities/planning";
 import { PlanningStorage } from "../planning/storage/planning-storage";
 import {
@@ -23,10 +23,13 @@ import {
   logisticsVehicleAvailability,
 } from "../logistics-plan/entities/logistics-plan";
 import { logisticsCarriers, logisticsVehicles } from "../logistics/entities/logistics";
+import { exchangeAdvanceTransactions } from "../exchange-advances/entities/exchange-advances";
 
 const planningStorage = new PlanningStorage();
 
 type CustomWidgetConfig = {
+  rowLimit?: number;
+  visibleFields?: string[];
   range?: "week" | "month" | "quarter" | "custom";
   from?: string;
   to?: string;
@@ -41,6 +44,184 @@ type CustomWidgetConfig = {
   productTypes?: Array<"kerosene" | "pvkj">;
   basisIds?: string[];
 };
+
+async function queryRecentRecords(
+  metricKey: string,
+  config: CustomWidgetConfig,
+  userId?: string,
+) {
+  const source = getCustomWidgetRecordSource(metricKey);
+  if (!source) return null;
+  const rowLimit = config.rowLimit ?? 10;
+  const visibleFields = (config.visibleFields?.length
+    ? config.visibleFields
+    : source.fields.map((field) => field.key))
+    .filter((field) => source.fields.some((definition) => definition.key === field));
+  const columns = source.fields.filter((field) => visibleFields.includes(field.key));
+  const date = new Date().toISOString().slice(0, 10);
+  const pick = (values: Record<string, unknown>) => Object.fromEntries(
+    visibleFields.map((field) => [field, values[field] ?? "—"]),
+  );
+  let records: Array<Record<string, unknown>> = [];
+
+  if (metricKey === "records.opt") {
+    const rows = await db.select({
+      date: opt.dealDate,
+      supplier: suppliers.name,
+      buyer: customers.name,
+      basis: bases.name,
+      product: opt.productType,
+      volume: opt.quantityTonnes,
+      amount: opt.saleAmount,
+    })
+      .from(opt)
+      .leftJoin(suppliers, eq(opt.supplierId, suppliers.id))
+      .leftJoin(customers, eq(opt.buyerId, customers.id))
+      .leftJoin(bases, eq(opt.basisId, bases.id))
+      .where(and(isNull(opt.deletedAt), eq(opt.isDraft, false)))
+      .orderBy(desc(opt.dealDate), desc(opt.createdAt))
+      .limit(rowLimit);
+    records = rows.map((row) => pick(row));
+  } else if (metricKey === "records.refueling") {
+    const rows = await db.select({
+      date: aircraftRefueling.refuelingDate,
+      aircraft: aircraftRefueling.aircraftNumber,
+      flight: aircraftRefueling.flightNumber,
+      buyer: customers.name,
+      basis: bases.name,
+      product: aircraftRefueling.productType,
+      volume: aircraftRefueling.quantityTonnes,
+      amount: aircraftRefueling.saleAmount,
+    })
+      .from(aircraftRefueling)
+      .leftJoin(customers, eq(aircraftRefueling.buyerId, customers.id))
+      .leftJoin(bases, eq(aircraftRefueling.basisId, bases.id))
+      .where(and(isNull(aircraftRefueling.deletedAt), eq(aircraftRefueling.isDraft, false)))
+      .orderBy(desc(aircraftRefueling.refuelingDate), desc(aircraftRefueling.createdAt))
+      .limit(rowLimit);
+    records = rows.map((row) => pick(row));
+  } else if (metricKey === "records.warehouse" || metricKey === "records.planning") {
+    const accessRows = userId
+      ? await db.select({ warehouseId: userWarehouseAccess.warehouseId })
+        .from(userWarehouseAccess)
+        .where(eq(userWarehouseAccess.userId, userId))
+      : [];
+    const allowedLikIds = accessRows.map((row) => row.warehouseId);
+    const warehouseScope = !userId
+      ? sql`${warehouses.equipmentType} <> 'lik'`
+      : allowedLikIds.length
+        ? or(sql`${warehouses.equipmentType} <> 'lik'`, inArray(warehouses.id, allowedLikIds))
+        : sql`${warehouses.equipmentType} <> 'lik'`;
+    if (metricKey === "records.warehouse") {
+      const rows = await db.select({
+        date: sql<string>`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})`,
+        warehouse: warehouses.name,
+        type: warehouseTransactions.transactionType,
+        product: warehouseTransactions.productType,
+        quantity: warehouseTransactions.quantityTonnes,
+        amount: warehouseTransactions.sum,
+        balance: warehouseTransactions.balanceAfterTonnes,
+      })
+        .from(warehouseTransactions)
+        .innerJoin(warehouses, eq(warehouseTransactions.warehouseId, warehouses.id))
+        .where(and(
+          isNull(warehouseTransactions.deletedAt),
+          isNull(warehouses.deletedAt),
+          eq(warehouses.isActive, true),
+          warehouseScope,
+        ))
+        .orderBy(desc(sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})`))
+        .limit(rowLimit);
+      records = rows.map((row) => pick(row));
+    } else {
+      const rows = await db.select({
+        date: planEntries.date,
+        warehouse: warehouses.name,
+        type: planEntries.type,
+        volume: planEntries.volumeTonnes,
+        basis: bases.name,
+        notes: planEntries.notes,
+      })
+        .from(planEntries)
+        .innerJoin(warehouses, eq(planEntries.warehouseId, warehouses.id))
+        .leftJoin(bases, eq(planEntries.basisId, bases.id))
+        .where(and(
+          isNull(planEntries.deletedAt),
+          isNull(warehouses.deletedAt),
+          eq(warehouses.isActive, true),
+          warehouseScope,
+        ))
+        .orderBy(desc(planEntries.date), desc(planEntries.createdAt))
+        .limit(rowLimit);
+      records = rows.map((row) => pick(row));
+    }
+  } else if (metricKey === "records.exchange") {
+    const rows = await db.select({
+      date: sql<string>`COALESCE(${exchangeAdvanceTransactions.transactionDate}, ${exchangeAdvanceTransactions.createdAt})`,
+      seller: suppliers.name,
+      type: exchangeAdvanceTransactions.transactionType,
+      amount: exchangeAdvanceTransactions.amount,
+      balance: exchangeAdvanceTransactions.balanceAfter,
+      description: exchangeAdvanceTransactions.description,
+    })
+      .from(exchangeAdvanceTransactions)
+      .innerJoin(exchangeAdvanceCards, eq(exchangeAdvanceTransactions.cardId, exchangeAdvanceCards.id))
+      .innerJoin(suppliers, eq(exchangeAdvanceCards.sellerId, suppliers.id))
+      .where(and(
+        isNull(exchangeAdvanceTransactions.deletedAt),
+        isNull(exchangeAdvanceCards.deletedAt),
+        eq(exchangeAdvanceCards.isActive, true),
+        isNull(suppliers.deletedAt),
+      ))
+      .orderBy(desc(sql`COALESCE(${exchangeAdvanceTransactions.transactionDate}, ${exchangeAdvanceTransactions.createdAt})`))
+      .limit(rowLimit);
+    records = rows.map((row) => pick(row));
+  } else if (metricKey === "records.abroad") {
+    const rows = await db.select({
+      date: refuelingAbroad.refuelingDate,
+      airport: refuelingAbroad.airport,
+      country: refuelingAbroad.country,
+      aircraft: refuelingAbroad.aircraftNumber,
+      flight: refuelingAbroad.flightNumber,
+      product: refuelingAbroad.productType,
+      volume: refuelingAbroad.quantityTonnes,
+      amount: refuelingAbroad.saleAmountRub,
+    })
+      .from(refuelingAbroad)
+      .where(and(
+        isNull(refuelingAbroad.deletedAt),
+        eq(refuelingAbroad.isDraft, false),
+      ))
+      .orderBy(desc(refuelingAbroad.refuelingDate), desc(refuelingAbroad.createdAt))
+      .limit(rowLimit);
+    records = rows.map((row) => pick(row));
+  } else if (metricKey === "records.logistics") {
+    const rows = await db.select({
+      date: logisticsPlanRoutes.dateStart,
+      from: logisticsPlanRoutes.fromEntityName,
+      to: logisticsPlanRoutes.toEntityName,
+      volume: logisticsPlanRoutes.cargoVolumeTonnes,
+      status: logisticsPlanRoutes.status,
+      notes: logisticsPlanRoutes.notes,
+    })
+      .from(logisticsPlanRoutes)
+      .where(and(
+        eq(logisticsPlanRoutes.type, "route"),
+        isNull(logisticsPlanRoutes.deletedAt),
+      ))
+      .orderBy(desc(logisticsPlanRoutes.dateStart), desc(logisticsPlanRoutes.createdAt))
+      .limit(rowLimit);
+    records = rows.map((row) => pick(row));
+  }
+  return {
+    metric: source,
+    startDate: date,
+    endDate: date,
+    series: [],
+    columns,
+    records,
+  };
+}
 
 function resolvePeriod(config: CustomWidgetConfig) {
   if (config.from && config.to) return { startDate: config.from, endDate: config.to };
@@ -73,6 +254,8 @@ function getPreviousPeriod(startDate: string, endDate: string) {
 export async function queryCustomWidgetMetric(metricKey: string, config: CustomWidgetConfig, userId?: string) {
   const metric = getCustomWidgetMetric(metricKey);
   if (!metric) throw new Error("Unsupported custom dashboard metric");
+  const recentRecords = await queryRecentRecords(metricKey, config, userId);
+  if (recentRecords) return recentRecords;
 
   const snapshotDate = new Date().toISOString().slice(0, 10);
   const monthlyEnd = new Date();

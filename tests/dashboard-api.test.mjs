@@ -535,6 +535,58 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(customPreview.body.value, 2);
   assert.equal(customPreview.body.series.length, 2);
 
+  const recordsCatalog = await api("/api/dashboard/widgets/custom/catalog");
+  assert.ok(recordsCatalog.body.some((item) => item.key === "records.opt"));
+  assert.ok(recordsCatalog.body.some((item) => item.key === "records.warehouse"));
+  assert.equal(recordsCatalog.body.some((item) => item.key === "records.finance"), false);
+  assert.equal(recordsCatalog.body.some((item) => item.key === "records.reports"), false);
+  const recordsPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.opt",
+      visualization: "table",
+      config: { rowLimit: 1, visibleFields: ["buyer"] },
+    }),
+  });
+  assert.equal(recordsPreview.response.status, 200);
+  assert.equal(recordsPreview.body.records.length, 1);
+  assert.deepEqual(recordsPreview.body.columns, [{ key: "buyer", label: "Покупатель" }]);
+  assert.deepEqual(Object.keys(recordsPreview.body.records[0]), ["buyer"]);
+  const invalidRecordField = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.opt",
+      visualization: "table",
+      config: { rowLimit: 1000, visibleFields: ["supplier_id"] },
+    }),
+  });
+  assert.equal(invalidRecordField.response.status, 400);
+  const invalidRecordVisualization = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "records.opt",
+      visualization: "line",
+      config: { rowLimit: 5, visibleFields: ["buyer"] },
+    }),
+  });
+  assert.equal(invalidRecordVisualization.response.status, 400);
+  const recentRecordsWidget = await api("/api/dashboard/widgets/custom", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Последние сделки",
+      metricKey: "records.opt",
+      visualization: "table",
+      defaultConfig: { rowLimit: 1, visibleFields: ["buyer"] },
+    }),
+  });
+  assert.equal(recentRecordsWidget.response.status, 201);
+  const recentRecordsData = await api(
+    `/api/dashboard/widget/${recentRecordsWidget.body.widgetKey}?rowLimit=1&visibleFields=buyer`,
+  );
+  assert.equal(recentRecordsData.response.status, 200);
+  assert.equal(recentRecordsData.body.records.length, 1);
+  assert.deepEqual(Object.keys(recentRecordsData.body.records[0]), ["buyer"]);
+
   const createdCustomWidget = await api("/api/dashboard/widgets/custom", {
     method: "POST",
     body: JSON.stringify({
@@ -800,6 +852,13 @@ test("dashboard configurations and templates remain personal and permission-filt
     [`dashboard-restricted-${randomUUID()}`, ["refueling.view"]],
   );
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [restrictedRole.rows[0].id, registeredUser.id]);
+  const deniedRecentRecordsData = await api(`/api/dashboard/widget/${recentRecordsWidget.body.widgetKey}`);
+  assert.equal(deniedRecentRecordsData.response.status, 403,
+    "recent-record data must disappear when the viewer loses source permission");
+  const deletedRecentRecordsWidget = await api(`/api/dashboard/widgets/custom/${recentRecordsWidget.body.id}`, {
+    method: "DELETE",
+  });
+  assert.equal(deletedRecentRecordsWidget.response.status, 200);
 
   const restrictedWidgets = await api("/api/dashboard/widgets/available");
   assert.equal(restrictedWidgets.response.status, 200);

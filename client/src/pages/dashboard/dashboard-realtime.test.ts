@@ -22,6 +22,7 @@ test("dashboard widget data is invalidated for every relevant entity event", () 
     ["/api/dashboard/widget/week_stats"],
     ["/api/dashboard/widget/opt_summary"],
     ["/api/dashboard/custom-widget-data", "opt"],
+    ["/api/dashboard/custom-widget-data", "warehouse"],
   ]);
   assert.deepEqual(dashboardWidgetQueryKeysForEntity("warehouses-crud"), [
     ["/api/dashboard/widget/warehouse_balances"],
@@ -37,6 +38,15 @@ test("dashboard widget data is invalidated for every relevant entity event", () 
   ]);
   assert.deepEqual(dashboardWidgetQueryKeysForEntity("exchange-advances"), [
     ["/api/dashboard/custom-widget-data", "exchange"],
+  ]);
+  assert.deepEqual(dashboardWidgetQueryKeysForEntity("refueling"), [
+    ["/api/dashboard/widget/refueling_stats"],
+    ["/api/dashboard/widget/profit_month"],
+    ["/api/dashboard/widget/recent_operations"],
+    ["/api/dashboard/widget/week_stats"],
+    ["/api/dashboard/widget/refueling_summary"],
+    ["/api/dashboard/custom-widget-data", "refueling"],
+    ["/api/dashboard/custom-widget-data", "warehouse"],
   ]);
   assert.deepEqual(dashboardWidgetFilterQueryKeysForEntity("bases"), [
     ["/api/dashboard/widget/opt_summary/filters"],

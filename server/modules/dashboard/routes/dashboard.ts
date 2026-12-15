@@ -14,6 +14,7 @@ import {
   customWidgetDefinitionInputSchema,
   customWidgetPreviewInputSchema,
   customWidgetSupportsBreakdown,
+  customWidgetSupportsConfig,
   getCustomWidgetId,
   getCustomWidgetKey,
   getCustomWidgetMetric,
@@ -268,7 +269,10 @@ export function registerDashboardRoutes(app: Express) {
           access.permissions,
           access.isSuperuser,
         ))
-        .map(({ key, label, module, unit, periodType, breakdowns }) => ({ key, label, module, unit, periodType, breakdowns })));
+        .map(({ key, label, module, unit, periodType, breakdowns, ...rest }) => ({
+          key, label, module, unit, periodType, breakdowns,
+          ...("fields" in rest ? { fields: rest.fields } : {}),
+        })));
     } catch (error) {
       console.error("Error loading custom widget catalog:", error);
       res.status(500).json({ message: "Не удалось загрузить каталог показателей" });
@@ -371,6 +375,9 @@ export function registerDashboardRoutes(app: Express) {
       if (!customWidgetSupportsBreakdown(metric, parsed.data.config.breakdownBy)) {
         return res.status(400).json({ message: "Для этого показателя недоступна выбранная группировка" });
       }
+      if (!customWidgetSupportsConfig(metric, parsed.data.visualization, parsed.data.config)) {
+        return res.status(400).json({ message: "Для таблицы выберите допустимые поля и отображение" });
+      }
       if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
         return res.status(403).json({ message: "Недостаточно прав для этого показателя" });
       }
@@ -398,6 +405,9 @@ export function registerDashboardRoutes(app: Express) {
       if (!metric) return res.status(400).json({ message: "Выбранный показатель не поддерживается" });
       if (!customWidgetSupportsBreakdown(metric, parsed.data.defaultConfig.breakdownBy)) {
         return res.status(400).json({ message: "Для этого показателя недоступна выбранная группировка" });
+      }
+      if (!customWidgetSupportsConfig(metric, parsed.data.visualization, parsed.data.defaultConfig)) {
+        return res.status(400).json({ message: "Для таблицы выберите допустимые поля и отображение" });
       }
       if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
         return res.status(403).json({ message: "Недостаточно прав для этого показателя" });
@@ -437,6 +447,9 @@ export function registerDashboardRoutes(app: Express) {
       if (!metric) return res.status(400).json({ message: "Выбранный показатель не поддерживается" });
       if (!customWidgetSupportsBreakdown(metric, parsed.data.defaultConfig.breakdownBy)) {
         return res.status(400).json({ message: "Для этого показателя недоступна выбранная группировка" });
+      }
+      if (!customWidgetSupportsConfig(metric, parsed.data.visualization, parsed.data.defaultConfig)) {
+        return res.status(400).json({ message: "Для таблицы выберите допустимые поля и отображение" });
       }
       if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
         return res.status(403).json({ message: "Недостаточно прав для этого показателя" });
@@ -623,6 +636,13 @@ export function registerDashboardRoutes(app: Express) {
         }
         if (!customWidgetSupportsBreakdown(metric, parsedConfig.data.breakdownBy)) {
           return res.status(400).json({ message: "Для этого показателя недоступна выбранная группировка" });
+        }
+        if (!customWidgetSupportsConfig(
+          metric,
+          customWidget.visualization as "kpi" | "line" | "bar" | "pie" | "table",
+          parsedConfig.data,
+        )) {
+          return res.status(400).json({ message: "В настройках таблицы указаны недопустимые поля" });
         }
         const data = await storage.dashboard.getCustomWidgetData(customWidget, parsedConfig.data, userId);
         return res.json(data);

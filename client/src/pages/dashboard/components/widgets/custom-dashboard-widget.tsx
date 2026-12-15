@@ -48,6 +48,8 @@ interface CustomWidgetData {
     actualExpenseTonnes?: number;
     completionPercent?: number | null;
   }>;
+  columns?: Array<{ key: string; label: string }>;
+  records?: Array<Record<string, unknown>>;
   previousPeriod?: {
     startDate: string;
     endDate: string;
@@ -135,6 +137,12 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
     const value = config?.[key];
     if (!isExpenseExecution && !isMonthlyEconomics && typeof value === "string" && value) params.set(key, value);
   }
+  if (typeof config?.rowLimit === "number") params.set("rowLimit", String(config.rowLimit));
+  if (Array.isArray(config?.visibleFields)) {
+    for (const field of config.visibleFields) {
+      if (typeof field === "string") params.append("visibleFields", field);
+    }
+  }
   if (Array.isArray(config?.warehouseIds)) {
     for (const id of config.warehouseIds) {
       if (typeof id === "string") params.append("warehouseIds", id);
@@ -174,7 +182,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
       if (!response.ok) throw new Error(body?.message || "Не удалось загрузить данные виджета.");
       return body as CustomWidgetData;
     },
-    refetchInterval: 30_000,
+    refetchInterval: (currentQuery) => currentQuery.state.data?.metricKey.startsWith("records.") ? 10_000 : 30_000,
     refetchIntervalInBackground: false,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
@@ -218,7 +226,30 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
         <p className="text-sm text-muted-foreground">Нет данных для выбранной настройки.</p>
       ) : (
         <div className="space-y-3">
-          {isExpenseExecution ? (
+          {data.metricKey.startsWith("records.") ? (
+            data.records?.length ? (
+              <div className="max-h-64 overflow-auto">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+                    <tr>{(data.columns ?? []).map((column) => (
+                      <th key={column.key} className="p-2 font-medium">{column.label}</th>
+                    ))}</tr>
+                  </thead>
+                  <tbody>{data.records.map((record, index) => (
+                    <tr key={index} className="border-t">
+                      {(data.columns ?? []).map((column) => (
+                        <td key={column.key} className="p-2 align-top">{String(record[column.key] ?? "—")}</td>
+                      ))}
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
+                Записей пока нет.
+              </p>
+            )
+          ) : isExpenseExecution ? (
             <div className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1 text-xs text-muted-foreground">

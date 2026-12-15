@@ -20,8 +20,9 @@ interface CustomMetricOption {
   label: string;
   module: string;
   unit: string;
-  periodType: "snapshot" | "period" | "monthly_snapshot";
+  periodType: "snapshot" | "period" | "monthly_snapshot" | "records";
   breakdowns: Array<"time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty">;
+  fields?: Array<{ key: string; label: string }>;
 }
 
 interface CustomWidgetWarehouseOption {
@@ -52,6 +53,8 @@ interface CustomWidgetPreview {
     actualExpenseTonnes?: number;
     completionPercent?: number | null;
   }>;
+  columns?: Array<{ key: string; label: string }>;
+  records?: Array<Record<string, unknown>>;
 }
 
 interface CustomWidgetBuilderDialogProps {
@@ -101,9 +104,10 @@ export function CustomWidgetBuilderDialog({
   const [warehouseIds, setWarehouseIds] = useState<string[]>([]);
   const [productTypes, setProductTypes] = useState<Array<"kerosene" | "pvkj">>([]);
   const [basisIds, setBasisIds] = useState<string[]>([]);
+  const [rowLimit, setRowLimit] = useState(10);
+  const [visibleFields, setVisibleFields] = useState<string[]>([]);
   const [preview, setPreview] = useState<CustomWidgetPreview | null>(null);
   const { showError, ErrorModalComponent } = useErrorModal();
-
   const catalogQuery = useQuery<CustomMetricOption[]>({
     queryKey: ["/api/dashboard/widgets/custom/catalog"],
     queryFn: async () => readResponse(await fetch("/api/dashboard/widgets/custom/catalog", { credentials: "include" })),
@@ -132,6 +136,7 @@ export function CustomWidgetBuilderDialog({
     )),
     enabled: open && metricKey === EXPENSE_EXECUTION_METRIC,
   });
+  const selectedMetric = catalogQuery.data?.find((metric) => metric.key === metricKey);
 
   useEffect(() => {
     if (!open) return;
@@ -157,12 +162,18 @@ export function CustomWidgetBuilderDialog({
       setBasisIds(Array.isArray(config.basisIds)
         ? config.basisIds.filter((id): id is string => typeof id === "string")
         : []);
+      setRowLimit(typeof config.rowLimit === "number" ? config.rowLimit : 10);
+      setVisibleFields(Array.isArray(config.visibleFields)
+        ? config.visibleFields.filter((field): field is string => typeof field === "string")
+        : []);
       setPreview(null);
     } else {
       setWarehouseIds([]);
       setProductTypes([]);
       setBasisIds([]);
       setBreakdownBy("");
+      setRowLimit(10);
+      setVisibleFields([]);
     }
   }, [open, widget]);
 
@@ -172,14 +183,25 @@ export function CustomWidgetBuilderDialog({
     }
   }, [catalogQuery.data, metricKey, open, widget]);
 
+  useEffect(() => {
+    if (selectedMetric?.periodType === "records" && visibleFields.length === 0) {
+      setVisibleFields(selectedMetric.fields?.map((field) => field.key) ?? []);
+    }
+  }, [selectedMetric, visibleFields.length]);
+
   const buildConfig = () => ({
+    ...(selectedMetric?.periodType === "records"
+      ? { rowLimit, visibleFields }
+      : {}),
     ...(breakdownBy || selectedMetric?.breakdowns[0]
       ? { breakdownBy: breakdownBy || selectedMetric?.breakdowns[0] }
       : {}),
     ...(warehouseIds.length ? { warehouseIds } : {}),
     ...(productTypes.length ? { productTypes } : {}),
     ...(selectedMetric?.key === EXPENSE_EXECUTION_METRIC ? { basisIds } : {}),
-    ...(selectedMetric?.periodType === "snapshot" || selectedMetric?.periodType === "monthly_snapshot"
+    ...(selectedMetric?.periodType === "snapshot"
+      || selectedMetric?.periodType === "monthly_snapshot"
+      || selectedMetric?.periodType === "records"
       ? {}
       : {
       range,
@@ -228,12 +250,12 @@ export function CustomWidgetBuilderDialog({
     onError: (error) => showError(error instanceof Error ? error.message : "Не удалось сохранить виджет."),
   });
 
-  const selectedMetric = catalogQuery.data?.find((metric) => metric.key === metricKey);
   const canPreview = Boolean(metricKey) && (
     selectedMetric?.periodType === "snapshot"
+    || selectedMetric?.periodType === "records"
     || range !== "custom"
     || Boolean(customDates.from && customDates.to)
-  );
+  ) && (selectedMetric?.periodType !== "records" || visibleFields.length > 0);
 
   return (
     <>
@@ -275,7 +297,11 @@ export function CustomWidgetBuilderDialog({
                   setMetricKey(value);
                   setBreakdownBy("");
                   setBasisIds([]);
-                  if (value === EXPENSE_EXECUTION_METRIC) setVisualization("table");
+                  const metric = catalogQuery.data?.find((item) => item.key === value);
+                  setVisibleFields(metric?.periodType === "records"
+                    ? metric.fields?.map((field) => field.key) ?? []
+                    : []);
+                  if (metric?.periodType === "records" || value === EXPENSE_EXECUTION_METRIC) setVisualization("table");
                   if (value === "warehouse.monthly_stock_economics") setVisualization("line");
                   setPreview(null);
                 }}>
@@ -300,16 +326,48 @@ export function CustomWidgetBuilderDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="kpi" disabled={selectedMetric?.periodType === "monthly_snapshot"}>Числовой показатель</SelectItem>
-                    <SelectItem value="line">Линейный график</SelectItem>
-                    <SelectItem value="bar">Столбчатый график</SelectItem>
-                    <SelectItem value="pie" disabled={selectedMetric?.periodType === "monthly_snapshot"}>Круговая диаграмма</SelectItem>
+                    <SelectItem value="kpi" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records"}>Числовой показатель</SelectItem>
+                    <SelectItem value="line" disabled={selectedMetric?.periodType === "records"}>Линейный график</SelectItem>
+                    <SelectItem value="bar" disabled={selectedMetric?.periodType === "records"}>Столбчатый график</SelectItem>
+                    <SelectItem value="pie" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records"}>Круговая диаграмма</SelectItem>
                     <SelectItem value="table">Таблица по периодам</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
-            {selectedMetric?.periodType === "snapshot" || selectedMetric?.periodType === "monthly_snapshot" ? (
+            {selectedMetric?.periodType === "records" ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-2">
+                  <Label>Число последних строк</Label>
+                  <Select value={String(rowLimit)} onValueChange={(value) => { setRowLimit(Number(value)); setPreview(null); }}>
+                    <SelectTrigger aria-label="Число строк"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {[5, 10, 20, 50].map((count) => <SelectItem key={count} value={String(count)}>{count} строк</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="grid gap-2">
+                  <Label>Видимые поля</Label>
+                  <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+                    {(selectedMetric.fields ?? []).map((field) => (
+                      <label key={field.key} className="flex cursor-pointer items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={visibleFields.includes(field.key)}
+                          onCheckedChange={(checked) => {
+                            setVisibleFields((current) => checked
+                              ? [...current, field.key]
+                              : current.filter((key) => key !== field.key));
+                            setPreview(null);
+                          }}
+                        />
+                        <span>{field.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {!visibleFields.length && <p role="alert" className="text-xs text-destructive">Выберите хотя бы одно поле.</p>}
+                </div>
+              </div>
+            ) : selectedMetric?.periodType === "snapshot" || selectedMetric?.periodType === "monthly_snapshot" ? (
               <div className="space-y-3">
                 <p className="text-sm text-muted-foreground">
                   {selectedMetric.periodType === "monthly_snapshot"
@@ -497,7 +555,7 @@ export function CustomWidgetBuilderDialog({
                 </div>
               </div>
             )}
-            {selectedMetric?.periodType !== "snapshot" && range === "custom" && (
+            {selectedMetric?.periodType === "period" && range === "custom" && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-2 text-sm">
                   <span>С</span>
@@ -513,10 +571,29 @@ export function CustomWidgetBuilderDialog({
             {preview && (
               <div className="rounded-lg border bg-muted/20 p-4" aria-live="polite">
                 <div className="mb-2 text-sm font-medium">Предпросмотр · {preview.startDate} — {preview.endDate}</div>
-                <div className="text-2xl font-semibold">
-                  {new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(preview.value)} {preview.unit}
-                </div>
-                {selectedMetric?.key === EXPENSE_EXECUTION_METRIC ? (
+                {selectedMetric?.periodType === "records"
+                  ? <div className="text-sm text-muted-foreground">{preview.records?.length ?? 0} строк · последние записи</div>
+                  : <div className="text-2xl font-semibold">
+                    {new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(preview.value)} {preview.unit}
+                  </div>}
+                {selectedMetric?.periodType === "records" ? (
+                  preview.records?.length ? (
+                    <div className="mt-3 max-h-48 overflow-auto">
+                      <table className="w-full text-xs">
+                        <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+                          <tr>{(preview.columns ?? []).map((column) => <th key={column.key} className="py-2 pr-3 font-medium">{column.label}</th>)}</tr>
+                        </thead>
+                        <tbody>{preview.records.map((record, index) => (
+                          <tr key={index} className="border-t">
+                            {(preview.columns ?? []).map((column) => (
+                              <td key={column.key} className="py-2 pr-3">{String(record[column.key] ?? "—")}</td>
+                            ))}
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  ) : <p className="mt-3 text-sm text-muted-foreground">Записей пока нет.</p>
+                ) : selectedMetric?.key === EXPENSE_EXECUTION_METRIC ? (
                   preview.series.length ? (
                     <div className="mt-3 max-h-48 overflow-auto">
                       <table className="w-full text-sm">

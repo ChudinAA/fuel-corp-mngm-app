@@ -454,6 +454,8 @@ export class DashboardStorage implements IDashboardStorage {
     widget: { name: string; description?: string | null; metricKey: string; visualization: string },
     config: {
       range?: "week" | "month" | "quarter" | "custom";
+      rowLimit?: number;
+      visibleFields?: string[];
       from?: string;
       to?: string;
       historyFrom?: string;
@@ -480,7 +482,9 @@ export class DashboardStorage implements IDashboardStorage {
     };
     const value = aggregate(result.series);
     let previousPeriod = "previousPeriod" in result ? result.previousPeriod : undefined;
-    if (config.compareFrom && config.compareTo && result.metric.periodType !== "snapshot") {
+    if (config.compareFrom && config.compareTo
+      && result.metric.periodType !== "snapshot"
+      && result.metric.periodType !== "records") {
       const comparison = await queryCustomWidgetMetric(widget.metricKey, {
         ...config,
         from: config.compareFrom,
@@ -506,6 +510,7 @@ export class DashboardStorage implements IDashboardStorage {
       endDate: result.endDate,
       value,
       series: result.series,
+      ...("columns" in result ? { columns: result.columns, records: result.records } : {}),
       ...(previousPeriod ? {
         previousPeriod,
         changes: {

@@ -4,6 +4,134 @@ const customWidgetRangeSchema = z.enum(["week", "month", "quarter", "custom"]);
 export const CUSTOM_WIDGET_VISUALIZATIONS = ["kpi", "line", "bar", "pie", "table"] as const;
 export type CustomWidgetVisualization = typeof CUSTOM_WIDGET_VISUALIZATIONS[number];
 
+export const CUSTOM_WIDGET_RECORD_SOURCES = [
+  {
+    key: "records.opt",
+    label: "Последние записи: ОПТ",
+    module: "opt",
+    unit: "записей",
+    periodType: "records",
+    requiredPermissions: ["opt.view"],
+    breakdowns: [],
+    fields: [
+      { key: "date", label: "Дата" },
+      { key: "supplier", label: "Поставщик" },
+      { key: "buyer", label: "Покупатель" },
+      { key: "basis", label: "База" },
+      { key: "product", label: "Продукт" },
+      { key: "volume", label: "Объём, т" },
+      { key: "amount", label: "Сумма, ₽" },
+    ],
+  },
+  {
+    key: "records.refueling",
+    label: "Последние записи: Заправки",
+    module: "refueling",
+    unit: "записей",
+    periodType: "records",
+    requiredPermissions: ["refueling.view"],
+    breakdowns: [],
+    fields: [
+      { key: "date", label: "Дата" },
+      { key: "aircraft", label: "Борт" },
+      { key: "flight", label: "Рейс" },
+      { key: "buyer", label: "Покупатель" },
+      { key: "basis", label: "База" },
+      { key: "product", label: "Продукт" },
+      { key: "volume", label: "Объём, т" },
+      { key: "amount", label: "Сумма, ₽" },
+    ],
+  },
+  {
+    key: "records.warehouse",
+    label: "Последние записи: Склады",
+    module: "warehouse",
+    unit: "записей",
+    periodType: "records",
+    requiredPermissions: ["warehouses.view"],
+    breakdowns: [],
+    fields: [
+      { key: "date", label: "Дата" },
+      { key: "warehouse", label: "Склад" },
+      { key: "type", label: "Тип операции" },
+      { key: "product", label: "Продукт" },
+      { key: "quantity", label: "Объём, т" },
+      { key: "amount", label: "Сумма, ₽" },
+      { key: "balance", label: "Остаток, т" },
+    ],
+  },
+  {
+    key: "records.planning",
+    label: "Последние записи: Планирование",
+    module: "planning",
+    unit: "записей",
+    periodType: "records",
+    requiredPermissions: ["planning.view", "warehouses.view"],
+    breakdowns: [],
+    fields: [
+      { key: "date", label: "Дата" },
+      { key: "warehouse", label: "Склад" },
+      { key: "type", label: "Тип" },
+      { key: "volume", label: "Объём, т" },
+      { key: "basis", label: "База" },
+      { key: "notes", label: "Комментарий" },
+    ],
+  },
+  {
+    key: "records.exchange",
+    label: "Последние записи: Биржа",
+    module: "exchange",
+    unit: "записей",
+    periodType: "records",
+    requiredPermissions: ["exchange-advances.view"],
+    breakdowns: [],
+    fields: [
+      { key: "date", label: "Дата" },
+      { key: "seller", label: "Продавец" },
+      { key: "type", label: "Тип операции" },
+      { key: "amount", label: "Сумма, ₽" },
+      { key: "balance", label: "Остаток, ₽" },
+      { key: "description", label: "Описание" },
+    ],
+  },
+  {
+    key: "records.abroad",
+    label: "Последние записи: Зарубеж",
+    module: "abroad",
+    unit: "записей",
+    periodType: "records",
+    requiredPermissions: ["abroad.view"],
+    breakdowns: [],
+    fields: [
+      { key: "date", label: "Дата" },
+      { key: "airport", label: "Аэропорт" },
+      { key: "country", label: "Страна" },
+      { key: "aircraft", label: "Борт" },
+      { key: "flight", label: "Рейс" },
+      { key: "product", label: "Продукт" },
+      { key: "volume", label: "Объём, т" },
+      { key: "amount", label: "Сумма" },
+    ],
+  },
+  {
+    key: "records.logistics",
+    label: "Последние записи: Перевозка",
+    module: "logistics",
+    unit: "записей",
+    periodType: "records",
+    requiredPermissions: ["transportation.view"],
+    breakdowns: [],
+    fields: [
+      { key: "date", label: "Дата" },
+      { key: "from", label: "Откуда" },
+      { key: "to", label: "Куда" },
+      { key: "volume", label: "Объём, т" },
+      { key: "status", label: "Статус" },
+      { key: "notes", label: "Комментарий" },
+    ],
+  },
+] as const;
+
 export const CUSTOM_WIDGET_METRICS = [
   {
     key: "opt.operation_count",
@@ -257,11 +385,23 @@ export const CUSTOM_WIDGET_METRICS = [
     requiredPermissions: ["transportation.view"],
     breakdowns: ["status", "carrier"],
   },
+  ...CUSTOM_WIDGET_RECORD_SOURCES,
 ] as const;
 
 export type CustomWidgetMetric = typeof CUSTOM_WIDGET_METRICS[number];
 
 export const customWidgetConfigSchema = z.object({
+  rowLimit: z.preprocess(
+    (value) => typeof value === "string" && value.trim() ? Number(value) : value,
+    z.number().int().min(1).max(50),
+  ).optional(),
+  visibleFields: z.preprocess(
+    (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
+    z.array(z.string().min(1).max(40)).min(1).max(12),
+  ).refine(
+    (fields) => new Set(fields).size === fields.length,
+    "Поля не должны повторяться",
+  ).optional(),
   range: customWidgetRangeSchema.optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -358,6 +498,23 @@ export const customWidgetPreviewInputSchema = z.object({
 
 export function getCustomWidgetMetric(metricKey: string): CustomWidgetMetric | undefined {
   return CUSTOM_WIDGET_METRICS.find((metric) => metric.key === metricKey);
+}
+
+export function getCustomWidgetRecordSource(metricKey: string) {
+  return CUSTOM_WIDGET_RECORD_SOURCES.find((source) => source.key === metricKey);
+}
+
+export function customWidgetSupportsConfig(
+  metric: CustomWidgetMetric,
+  visualization: CustomWidgetVisualization,
+  config: z.infer<typeof customWidgetConfigSchema>,
+) {
+  const source = getCustomWidgetRecordSource(metric.key);
+  if (!source) return true;
+  const allowedFields = new Set<string>(source.fields.map((field) => field.key));
+  return visualization === "table"
+    && Boolean(config.visibleFields?.length)
+    && config.visibleFields!.every((field) => allowedFields.has(field));
 }
 
 export function getCustomWidgetKey(
