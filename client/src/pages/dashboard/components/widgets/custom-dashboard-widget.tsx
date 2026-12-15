@@ -35,6 +35,8 @@ interface CustomWidgetData {
   startDate: string;
   endDate: string;
   value: number;
+  stockProductTypes?: Array<"kerosene" | "pvkj">;
+  planningScope?: "warehouse";
   series: Array<{
     label: string;
     value: number;
@@ -119,6 +121,18 @@ function formatChangePercentage(value: number) {
     maximumFractionDigits: 2,
     signDisplay: "always",
   }).format(value)}%`;
+}
+
+function getProductLabels(productTypes: CustomWidgetData["stockProductTypes"]) {
+  const labels: Record<"kerosene" | "pvkj", string> = {
+    kerosene: "Керосин",
+    pvkj: "ПВКЖ",
+  };
+  const selectedProductTypes: Array<"kerosene" | "pvkj"> =
+    productTypes?.length ? productTypes : ["kerosene", "pvkj"];
+  return selectedProductTypes
+    .map((productType) => labels[productType])
+    .join(" и ");
 }
 
 export default function CustomDashboardWidget({ widgetKey, config, dashboardPeriod, isEditMode, onRemove }: WidgetProps) {
@@ -371,14 +385,25 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
               <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">За выбранный период данных нет.</p>
             ) : isMonthlyEconomics ? (
               <div className="space-y-3">
-                <div className="h-48 w-full" role="img" aria-label="Остатки на конец месяца">
+                <div
+                  className="h-48 w-full"
+                  role="img"
+                  aria-label={`Остатки на конец месяца: ${getProductLabels(data.stockProductTypes)}`}
+                >
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={data.series} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
                       <YAxis width={55} tick={{ fontSize: 10 }} />
                       <Tooltip formatter={(value) => formatValue(Number(value), "т")} />
-                      <Line type="monotone" dataKey="stockTonnes" name="Остаток" stroke="hsl(var(--primary))" strokeWidth={2} dot />
+                      <Line
+                        type="monotone"
+                        dataKey="stockTonnes"
+                        name={`Остаток: ${getProductLabels(data.stockProductTypes)}`}
+                        stroke="hsl(var(--primary))"
+                        strokeWidth={2}
+                        dot
+                      />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
@@ -386,11 +411,19 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                   <table className="w-full text-xs">
                     <thead className="sticky top-0 bg-background text-left text-muted-foreground">
                       <tr>
-                        <th className="p-2 font-medium">Месяц</th>
-                        <th className="p-2 text-right font-medium">Остаток, т</th>
+                        <th className="p-2 font-medium" rowSpan={2}>Месяц</th>
+                        <th className="border-l p-2 text-center font-medium" colSpan={3}>
+                          {getProductLabels(data.stockProductTypes)}
+                        </th>
+                        <th className="border-l p-2 text-center font-medium" colSpan={3}>
+                          {data.planningScope === "warehouse" ? "Итоги выбранных складов" : "Общие итоги"}
+                        </th>
+                      </tr>
+                      <tr>
+                        <th className="border-l p-2 text-right font-medium">Остаток, т</th>
                         <th className="p-2 text-right font-medium">Себестоимость, ₽/т</th>
                         <th className="p-2 text-right font-medium">Стоимость остатка, ₽</th>
-                        <th className="p-2 text-right font-medium">Выделено, т</th>
+                        <th className="border-l p-2 text-right font-medium">Выделено, т</th>
                         <th className="p-2 text-right font-medium">План приход / расход, т</th>
                         <th className="p-2 text-right font-medium">Факт приход / расход, т</th>
                       </tr>
@@ -399,10 +432,10 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                       {data.series.map((point) => (
                         <tr key={point.label} className="border-t">
                           <td className="p-2">{point.label}</td>
-                          <td className="p-2 text-right tabular-nums">{formatValue(point.stockTonnes ?? point.value, "т")}</td>
+                          <td className="border-l p-2 text-right tabular-nums">{formatValue(point.stockTonnes ?? point.value, "т")}</td>
                           <td className="p-2 text-right tabular-nums">{formatValue(point.averageCostPerTonne ?? 0, "₽/т")}</td>
                           <td className="p-2 text-right tabular-nums">{formatValue(point.stockValue ?? 0, "₽")}</td>
-                          <td className="p-2 text-right tabular-nums">{formatValue(point.allocatedVolumeTonnes ?? 0, "т")}</td>
+                          <td className="border-l p-2 text-right tabular-nums">{formatValue(point.allocatedVolumeTonnes ?? 0, "т")}</td>
                           <td className="p-2 text-right tabular-nums">
                             {formatValue(point.plannedIncomeTonnes ?? 0, "т")} / {formatValue(point.plannedExpenseTonnes ?? 0, "т")}
                           </td>
@@ -415,7 +448,9 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                   </table>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  План, факт и выделенный объём показаны в разрезе склада: записи планирования не разделены по продуктам.
+                  Остаток, себестоимость и стоимость рассчитаны по продуктам: {getProductLabels(data.stockProductTypes)}.
+                  Выделение, план и факт — общие итоги выбранных складов; записи планирования не содержат продукт,
+                  поэтому эти показатели не распределяются между продуктами.
                 </p>
               </div>
             ) : data.visualization === "table" ? (

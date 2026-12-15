@@ -252,7 +252,7 @@ export const CUSTOM_WIDGET_METRICS = [
   },
   {
     key: "warehouse.monthly_stock_economics",
-    label: "Склады: остатки и экономика по месяцам",
+    label: "Склады: остатки по продуктам и план/факт склада",
     module: "warehouse",
     unit: "т",
     periodType: "monthly_snapshot",

@@ -914,6 +914,7 @@ export class PlanningStorage implements IPlanningStorage {
     actualExpenseTonnes: string;
     allocatedVolumeTonnes: string;
   }>> {
+    // These plan, actual, and allocation values are warehouse totals, not product-level values.
     if (!accessibleWarehouseIds.length) return [];
     const endExclusive = new Date(Date.parse(`${dateTo}T00:00:00.000Z`) + 86_400_000)
       .toISOString()

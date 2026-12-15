@@ -489,6 +489,8 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         metric,
         startDate,
         endDate,
+        stockProductTypes: productTypes,
+        planningScope: "warehouse" as const,
         series: snapshots.map((row) => {
           const planning = planningByMonth.get(row.month);
           return {

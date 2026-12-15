@@ -58,6 +58,7 @@ export const planEntries = pgTable(
     date: timestamp("date", { mode: "string" }).notNull(),
     type: text("type").notNull(), // 'income' | 'expense'
     counterpartyId: uuid("counterparty_id"),
+    // Plan entries are warehouse-level and intentionally have no product dimension.
     volumeTonnes: decimal("volume_tonnes", { precision: 18, scale: 5 }).notNull(),
     balanceAfterTonnes: decimal("balance_after_tonnes", { precision: 18, scale: 5 }),
     isManualBalance: boolean("is_manual_balance").default(false),
