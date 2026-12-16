@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
@@ -16,8 +16,7 @@ import {
   rectSortingStrategy,
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
-import { Loader2, Plus, RotateCcw, Save, X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Check, Loader2, Plus, RotateCcw, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -58,6 +57,7 @@ interface ShareRole {
 }
 
 type DashboardViewState = PersistedDashboardMonthState;
+type DashboardSaveStatus = "idle" | "saving" | "saved" | "error";
 
 type OwnedCustomWidget = WidgetDefinition & {
   canEdit: boolean;
@@ -153,6 +153,10 @@ export default function CustomizableDashboard() {
     setActiveTabState(activeTab);
   };
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
+  const latestWidgetsRef = useRef<DashboardWidget[]>([]);
+  const saveVersionRef = useRef(0);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const [saveStatus, setSaveStatus] = useState<DashboardSaveStatus>("idle");
   const [showWidgetSelector, setShowWidgetSelector] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -202,7 +206,7 @@ export default function CustomizableDashboard() {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  const saveMutation = useMutation({
+  const saveMutation = useMutation<DashboardConfiguration, Error, { layout: DashboardLayout[]; widgets: DashboardWidget[] }>({
     mutationFn: async (data: { layout: DashboardLayout[]; widgets: DashboardWidget[] }) => {
       const response = await fetch("/api/dashboard/configuration", {
         method: "POST",
@@ -213,18 +217,44 @@ export default function CustomizableDashboard() {
       if (!response.ok) throw new Error("Не удалось сохранить конфигурацию дашборда.");
       return await response.json() as DashboardConfiguration;
     },
-    onSuccess: (savedConfiguration) => {
-      queryClient.setQueryData(["/api/dashboard/configuration"], savedConfiguration);
-      setWidgets(orderDashboardWidgets(savedConfiguration));
-      setIsEditing(false);
-      setHasUnsavedChanges(false);
-      toast({
-        title: "Дашборд сохранён",
-        description: "Изменения применены к вашему личному дашборду.",
-      });
-    },
-    onError: () => showError("Не удалось сохранить конфигурацию дашборда."),
   });
+
+  const enqueueDashboardSave = () => {
+    const requestedVersion = saveVersionRef.current;
+    saveQueueRef.current = saveQueueRef.current.catch(() => undefined).then(async () => {
+      // Coalesce queued saves: only the newest dashboard state needs to be sent.
+      if (requestedVersion !== saveVersionRef.current) return;
+      const savingVersion = saveVersionRef.current;
+      const snapshot = latestWidgetsRef.current;
+      setSaveStatus("saving");
+      try {
+        const savedConfiguration = await saveMutation.mutateAsync(buildDashboardConfiguration(snapshot));
+        queryClient.setQueryData(["/api/dashboard/configuration"], savedConfiguration);
+        if (savingVersion === saveVersionRef.current) {
+          setHasUnsavedChanges(false);
+          setIsEditing(false);
+          setSaveStatus("saved");
+        }
+      } catch {
+        if (savingVersion === saveVersionRef.current) {
+          setHasUnsavedChanges(true);
+          setIsEditing(true);
+          setSaveStatus("error");
+        }
+      }
+    });
+    return saveQueueRef.current;
+  };
+
+  const updateDashboardWidgets = (nextWidgets: DashboardWidget[]) => {
+    latestWidgetsRef.current = nextWidgets;
+    setWidgets(nextWidgets);
+    saveVersionRef.current += 1;
+    setHasUnsavedChanges(true);
+    setIsEditing(true);
+    setSaveStatus("saving");
+    void enqueueDashboardSave();
+  };
 
   const createTemplateMutation = useMutation({
     mutationFn: async (data: {
@@ -272,11 +302,15 @@ export default function CustomizableDashboard() {
     },
     onSuccess: (roleConfiguration) => {
       queryClient.setQueryData(["/api/dashboard/configuration"], roleConfiguration);
-      setWidgets(orderDashboardWidgets(roleConfiguration));
+      const nextWidgets = orderDashboardWidgets(roleConfiguration);
+      latestWidgetsRef.current = nextWidgets;
+      setWidgets(nextWidgets);
       setShowResetDialog(false);
       setActiveTab("main");
       setIsEditing(false);
       setHasUnsavedChanges(false);
+      saveVersionRef.current += 1;
+      setSaveStatus("saved");
       toast({
         title: "Шаблон роли восстановлен",
         description: "Личный дашборд заменён шаблоном роли по вашему подтверждению.",
@@ -286,10 +320,12 @@ export default function CustomizableDashboard() {
   });
 
   useEffect(() => {
-    if (isLoadingConfig || isEditing) return;
-    setWidgets(orderDashboardWidgets(config));
+    if (isLoadingConfig || hasUnsavedChanges) return;
+    const nextWidgets = orderDashboardWidgets(config);
+    latestWidgetsRef.current = nextWidgets;
+    setWidgets(nextWidgets);
     setHasUnsavedChanges(false);
-  }, [config, isEditing, isLoadingConfig]);
+  }, [config, hasUnsavedChanges, isLoadingConfig]);
 
   const openCustomWidgetBuilder = () => {
     setEditingCustomWidget(null);
@@ -297,34 +333,32 @@ export default function CustomizableDashboard() {
     setShowInlineWidgetEditor(true);
   };
 
-  const cancelEditing = () => {
-    setWidgets(orderDashboardWidgets(config));
-    setHasUnsavedChanges(false);
-    setIsEditing(false);
-    setShowWidgetSelector(false);
-  };
-
-  const saveDashboard = () => {
-    saveMutation.mutate(buildDashboardConfiguration(widgets));
-  };
-
   const openWidgetEditor = (widget: DashboardWidget) => {
     if (widget.widgetKey.startsWith("custom-")) {
+      const openDefinition = (definition?: OwnedCustomWidget) => {
+        if (!definition) {
+          showError("Не удалось загрузить настройки виджета. Обновите список и попробуйте снова.");
+          return;
+        }
+        if (!definition.canEdit) {
+          showError("У вас нет прав на изменение настроек этого виджета.");
+          return;
+        }
+        setEditingCustomWidget({
+          ...definition,
+          defaultConfig: widget.config ?? definition.defaultConfig ?? {},
+        });
+        setEditingDashboardWidgetId(widget.id);
+        setShowInlineWidgetEditor(true);
+      };
       const definition = customWidgetsQuery.data?.find((item) => item.widgetKey === widget.widgetKey);
-      if (!definition?.canEdit) {
-        showError("У вас нет доступа к редактированию этого пользовательского виджета.");
+      if (definition) {
+        openDefinition(definition);
         return;
       }
-      if (isEditing && hasUnsavedChanges) {
-        showError("Сначала сохраните или отмените изменения расположения блоков.");
-        return;
-      }
-      setEditingCustomWidget({
-        ...definition,
-        defaultConfig: widget.config ?? definition.defaultConfig ?? {},
+      void customWidgetsQuery.refetch().then(({ data }) => {
+        openDefinition(data?.find((item) => item.widgetKey === widget.widgetKey));
       });
-      setEditingDashboardWidgetId(widget.id);
-      setShowInlineWidgetEditor(true);
       return;
     }
 
@@ -349,13 +383,10 @@ export default function CustomizableDashboard() {
   const handleInlineWidgetUpdated = (updatedWidget: WidgetDefinition) => {
     const widgetId = editingDashboardWidgetId;
     if (widgetId) {
-      const nextWidgets = widgets.map((item) => item.id === widgetId && item.widgetKey === updatedWidget.widgetKey
+      const nextWidgets = latestWidgetsRef.current.map((item) => item.id === widgetId && item.widgetKey === updatedWidget.widgetKey
         ? { ...item, config: updatedWidget.defaultConfig ?? {} }
         : item);
-      setWidgets(nextWidgets);
-      setHasUnsavedChanges(true);
-      setIsEditing(true);
-      saveMutation.mutate(buildDashboardConfiguration(nextWidgets));
+      updateDashboardWidgets(nextWidgets);
     }
     setEditingDashboardWidgetId(null);
     invalidateCustomWidgetCaches();
@@ -366,65 +397,58 @@ export default function CustomizableDashboard() {
   };
 
   const removeWidget = (widgetId: string) => {
-    setWidgets((current) => current.filter((widget) => widget.id !== widgetId));
-    setHasUnsavedChanges(true);
-    setIsEditing(true);
+    updateDashboardWidgets(latestWidgetsRef.current.filter((widget) => widget.id !== widgetId));
   };
 
   const addWidget = (widgetDefinition: WidgetDefinition) => {
+    const currentWidgets = latestWidgetsRef.current;
     const widget: DashboardWidget = {
       id: `${widgetDefinition.widgetKey}-${crypto.randomUUID()}`,
       widgetKey: widgetDefinition.widgetKey,
       x: 0,
-      y: widgets.reduce((max, item) => Math.max(max, item.y + item.h), 0),
+      y: currentWidgets.reduce((max, item) => Math.max(max, item.y + item.h), 0),
       w: widgetDefinition.defaultWidth,
       h: widgetDefinition.defaultHeight,
       ...(widgetDefinition.isCustom && widgetDefinition.defaultConfig
         ? { config: widgetDefinition.defaultConfig }
         : {}),
     };
-    const nextWidgets = [...widgets, widget];
-    setWidgets(nextWidgets);
+    const nextWidgets = [...currentWidgets, widget];
+    updateDashboardWidgets(nextWidgets);
     setShowWidgetSelector(false);
-    setHasUnsavedChanges(true);
-    setIsEditing(true);
-    saveMutation.mutate(buildDashboardConfiguration(nextWidgets));
-    toast({ title: "Блок добавлен", description: `${widgetDefinition.name} добавлен и сохранён на дашборде.` });
+    void queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widgets/custom"] });
+    toast({ title: "Блок добавлен", description: `${widgetDefinition.name} добавлен на дашборд.` });
   };
 
   const moveWidget = (widgetId: string, direction: -1 | 1) => {
-    const fromIndex = widgets.findIndex((widget) => widget.id === widgetId);
+    const currentWidgets = latestWidgetsRef.current;
+    const fromIndex = currentWidgets.findIndex((widget) => widget.id === widgetId);
     const toIndex = fromIndex + direction;
-    if (fromIndex < 0 || toIndex < 0 || toIndex >= widgets.length) return;
-    setWidgets((current) => arrayMove(current, fromIndex, toIndex));
-    setHasUnsavedChanges(true);
-    setIsEditing(true);
+    if (fromIndex < 0 || toIndex < 0 || toIndex >= currentWidgets.length) return;
+    updateDashboardWidgets(arrayMove(currentWidgets, fromIndex, toIndex));
   };
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
-    const fromIndex = widgets.findIndex((widget) => widget.id === String(active.id));
-    const toIndex = widgets.findIndex((widget) => widget.id === String(over.id));
+    const currentWidgets = latestWidgetsRef.current;
+    const fromIndex = currentWidgets.findIndex((widget) => widget.id === String(active.id));
+    const toIndex = currentWidgets.findIndex((widget) => widget.id === String(over.id));
     if (fromIndex < 0 || toIndex < 0) return;
-    setWidgets((current) => arrayMove(current, fromIndex, toIndex));
-    setHasUnsavedChanges(true);
-    setIsEditing(true);
+    updateDashboardWidgets(arrayMove(currentWidgets, fromIndex, toIndex));
   };
 
   const resizeWidget = (widgetId: string, size: DashboardWidgetSize) => {
-    setWidgets((current) => current.map((widget) =>
+    const nextWidgets = latestWidgetsRef.current.map((widget) =>
       widget.id === widgetId ? resizeDashboardWidget(widget, size) : widget,
-    ));
-    setHasUnsavedChanges(true);
-    setIsEditing(true);
+    );
+    updateDashboardWidgets(nextWidgets);
   };
 
   const updateWidgetConfig = (widgetId: string, nextConfig: Record<string, unknown>) => {
-    setWidgets((current) => current.map((widget) =>
+    const nextWidgets = latestWidgetsRef.current.map((widget) =>
       widget.id === widgetId ? { ...widget, config: nextConfig } : widget,
-    ));
-    setHasUnsavedChanges(true);
-    setIsEditing(true);
+    );
+    updateDashboardWidgets(nextWidgets);
   };
 
   const createTemplate = () => {
@@ -436,8 +460,14 @@ export default function CustomizableDashboard() {
       name: newTemplateName.trim(),
       description: newTemplateDescription,
       roleId: newTemplateRoleId === "personal" ? null : newTemplateRoleId,
-      ...buildDashboardConfiguration(orderDashboardWidgets(config)),
+      ...buildDashboardConfiguration(latestWidgetsRef.current),
     });
+  };
+
+  const retryDashboardSave = () => {
+    if (!hasUnsavedChanges || saveStatus !== "error") return;
+    setSaveStatus("saving");
+    void enqueueDashboardSave();
   };
 
   if (isLoadingConfig) {
@@ -489,21 +519,21 @@ export default function CustomizableDashboard() {
               <Save className="mr-1.5 h-4 w-4" />
               Сохранить шаблон
             </Button>
-            {hasUnsavedChanges && (
-              <>
-                <Badge variant="secondary">Есть несохранённые изменения</Badge>
-                <Button type="button" variant="outline" onClick={cancelEditing} disabled={saveMutation.isPending}>
-                  <X className="mr-2 h-4 w-4" />
-                  Отменить
-                </Button>
-                <Button type="button" onClick={saveDashboard} disabled={saveMutation.isPending}>
-                  {saveMutation.isPending
-                    ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    : <Save className="mr-2 h-4 w-4" />}
-                  Сохранить
-                </Button>
-              </>
-            )}
+            <span
+              className="flex min-h-8 min-w-[118px] items-center justify-end gap-1.5 text-xs text-muted-foreground"
+              aria-live="polite"
+            >
+              {saveStatus === "saving" && <><Loader2 className="h-3.5 w-3.5 animate-spin" />Сохраняем…</>}
+              {saveStatus === "saved" && <><Check className="h-3.5 w-3.5" />Сохранено</>}
+              {saveStatus === "error" && (
+                <>
+                  <span className="text-destructive">Не сохранено</span>
+                  <Button type="button" variant="link" size="sm" className="h-7 px-1" onClick={retryDashboardSave}>
+                    Повторить
+                  </Button>
+                </>
+              )}
+            </span>
           </div>
         )}
       </div>
@@ -551,7 +581,7 @@ export default function CustomizableDashboard() {
       >
         <TabsList>
           <TabsTrigger value="main">Мой дашборд</TabsTrigger>
-          <TabsTrigger value="templates" disabled={hasUnsavedChanges}>Шаблоны</TabsTrigger>
+          <TabsTrigger value="templates">Шаблоны</TabsTrigger>
         </TabsList>
 
         <TabsContent value="main" className="mt-6">

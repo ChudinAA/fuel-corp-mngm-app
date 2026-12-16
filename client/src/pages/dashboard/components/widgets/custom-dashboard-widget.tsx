@@ -145,6 +145,16 @@ function formatValue(value: number, unit: string) {
   return unit ? `${formatted} ${unit}` : formatted;
 }
 
+function formatMonthAxisLabel(value: string) {
+  if (!/^\d{4}-\d{2}$/.test(value)) return value;
+  const date = new Date(`${value}-01T00:00:00.000Z`);
+  return new Intl.DateTimeFormat("ru-RU", {
+    month: "short",
+    year: "2-digit",
+    timeZone: "UTC",
+  }).format(date);
+}
+
 function formatVehicleDays(hours: number | undefined) {
   return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format((hours ?? 0) / 24);
 }
@@ -212,10 +222,10 @@ export default function CustomDashboardWidget({
   onRemove,
   onConfigChange,
 }: WidgetProps) {
-  const [isMonthlyEconomics, setIsMonthlyEconomics] = useState(config?.metricKey === "warehouse.monthly_stock_economics");
-  const [isExpenseExecution, setIsExpenseExecution] = useState(Array.isArray(config?.basisIds));
-  const [isBasisPlanFact, setIsBasisPlanFact] = useState(config?.metricKey === BASIS_PLAN_FACT_METRIC);
-  const [isWarehousePlanFact, setIsWarehousePlanFact] = useState(config?.metricKey === WAREHOUSE_PLAN_FACT_METRIC);
+  const monthlyEconomicsConfig = config?.metricKey === "warehouse.monthly_stock_economics";
+  const expenseExecutionConfig = Array.isArray(config?.basisIds);
+  const basisPlanFactConfig = config?.metricKey === BASIS_PLAN_FACT_METRIC;
+  const warehousePlanFactConfig = config?.metricKey === WAREHOUSE_PLAN_FACT_METRIC;
   const [selectedWarehouseIds, setSelectedWarehouseIds] = useState<string[]>(
     Array.isArray(config?.warehouseIds) ? config.warehouseIds.filter((id: unknown): id is string => typeof id === "string") : [],
   );
@@ -238,7 +248,7 @@ export default function CustomDashboardWidget({
   const params = new URLSearchParams();
   for (const key of ["range", "from", "to", "historyFrom", "historyTo", "basisId", "groupBy"] as const) {
     const value = config?.[key];
-    if (!isExpenseExecution && !isMonthlyEconomics && typeof value === "string" && value) params.set(key, value);
+    if (!expenseExecutionConfig && !monthlyEconomicsConfig && typeof value === "string" && value) params.set(key, value);
   }
   if (typeof config?.rowLimit === "number") params.set("rowLimit", String(config.rowLimit));
   if (Array.isArray(config?.visibleFields)) {
@@ -246,12 +256,12 @@ export default function CustomDashboardWidget({
       if (typeof field === "string") params.append("visibleFields", field);
     }
   }
-  if (Array.isArray(config?.warehouseIds) || isWarehousePlanFact) {
+  if (Array.isArray(config?.warehouseIds) || warehousePlanFactConfig) {
     for (const id of selectedWarehouseIds) {
       if (typeof id === "string") params.append("warehouseIds", id);
     }
   }
-  if (isBasisPlanFact) {
+  if (basisPlanFactConfig) {
     params.set("basisIds", executionBasisIds.join(","));
   }
   if (Array.isArray(config?.productTypes)) {
@@ -259,10 +269,12 @@ export default function CustomDashboardWidget({
       if (productType === "kerosene" || productType === "pvkj") params.append("productTypes", productType);
     }
   }
-  if (isMonthlyEconomics) {
+  if (monthlyEconomicsConfig) {
     const periodFrom = dashboardPeriod?.from ?? new Date().toISOString().slice(0, 7) + "-01";
     const periodTo = dashboardPeriod?.to ?? new Date().toISOString().slice(0, 10);
-    params.set("historyFrom", `${periodFrom.slice(0, 7)}-01`);
+    const historyStart = new Date(`${periodFrom.slice(0, 7)}-01T00:00:00.000Z`);
+    historyStart.setUTCMonth(historyStart.getUTCMonth() - 11);
+    params.set("historyFrom", historyStart.toISOString().slice(0, 10));
     params.set("historyTo", periodTo);
     if (dashboardPeriod?.compareFrom && dashboardPeriod?.compareTo) {
       params.set("compareFrom", dashboardPeriod.compareFrom);
@@ -270,7 +282,7 @@ export default function CustomDashboardWidget({
     }
     if (stockSeriesMode === "warehouse_product") params.set("stockSeriesMode", stockSeriesMode);
   }
-  if (isExpenseExecution) {
+  if (expenseExecutionConfig) {
     params.set("range", "custom");
     if (dashboardPeriod?.from) params.set("from", dashboardPeriod.from);
     if (dashboardPeriod?.to) params.set("to", dashboardPeriod.to);
@@ -279,7 +291,7 @@ export default function CustomDashboardWidget({
       params.set("compareFrom", dashboardPeriod.compareFrom);
       params.set("compareTo", dashboardPeriod.compareTo);
     }
-  } else if (dashboardPeriod && !isMonthlyEconomics) {
+  } else if (dashboardPeriod && !monthlyEconomicsConfig) {
     params.set("range", "custom");
     params.set("from", dashboardPeriod.from);
     params.set("to", dashboardPeriod.to);
@@ -307,17 +319,10 @@ export default function CustomDashboardWidget({
   });
 
   useEffect(() => {
-    setIsExpenseExecution(Array.isArray(config?.basisIds) || query.data?.metricKey === EXPENSE_EXECUTION_METRIC);
-    setIsBasisPlanFact(config?.metricKey === BASIS_PLAN_FACT_METRIC || query.data?.metricKey === BASIS_PLAN_FACT_METRIC);
-    setIsWarehousePlanFact(config?.metricKey === WAREHOUSE_PLAN_FACT_METRIC || query.data?.metricKey === WAREHOUSE_PLAN_FACT_METRIC);
     setSelectedWarehouseIds(Array.isArray(config?.warehouseIds)
       ? config.warehouseIds.filter((id: unknown): id is string => typeof id === "string")
       : []);
-    setIsMonthlyEconomics(
-      config?.metricKey === "warehouse.monthly_stock_economics"
-      || query.data?.metricKey === "warehouse.monthly_stock_economics",
-    );
-  }, [config?.basisIds, config?.metricKey, query.data?.metricKey]);
+  }, [config?.warehouseIds]);
 
   useEffect(() => {
     setStockSeriesMode(getStockSeriesMode(config?.stockSeriesMode));
@@ -350,6 +355,10 @@ export default function CustomDashboardWidget({
   const warehouseOptions = warehouseOptionsQuery.data ?? [];
 
   const data = query.data;
+  const isMonthlyEconomics = monthlyEconomicsConfig || data?.metricKey === "warehouse.monthly_stock_economics";
+  const isExpenseExecution = expenseExecutionConfig || data?.metricKey === EXPENSE_EXECUTION_METRIC;
+  const isBasisPlanFact = basisPlanFactConfig || data?.metricKey === BASIS_PLAN_FACT_METRIC;
+  const isWarehousePlanFact = warehousePlanFactConfig || data?.metricKey === WAREHOUSE_PLAN_FACT_METRIC;
   const warehouseProductSeries = data?.warehouseProductSeries ?? [];
   const comparisonValuesByMonth = new Map<string, Record<string, number>>();
   for (const item of warehouseProductSeries) {
@@ -624,13 +633,23 @@ export default function CustomDashboardWidget({
             </div>
           ) : null}
           {data.previousPeriod && data.changes && (
-            <div className="rounded-md bg-muted/50 px-3 py-2 text-xs">
-              <div className="text-muted-foreground">
-                Предыдущий период ({data.previousPeriod.startDate} — {data.previousPeriod.endDate}):{" "}
-                {formatValue(data.previousPeriod.value, data.unit)}
+            <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs" aria-label="Сравнение периодов">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <div className="text-muted-foreground">Выбранный период · {data.startDate} — {data.endDate}</div>
+                  <div className="mt-0.5 font-semibold tabular-nums">{formatValue(data.value, data.unit)}</div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">
+                    Период для сравнения · {data.previousPeriod.startDate} — {data.previousPeriod.endDate}
+                  </div>
+                  <div className="mt-0.5 font-semibold tabular-nums">
+                    {formatValue(data.previousPeriod.value, data.unit)}
+                  </div>
+                </div>
               </div>
-              <div className="mt-1 font-medium">
-                Изменение: {formatChangeValue(data.changes.value.absolute, data.unit)}
+              <div className="mt-1.5 border-t pt-1.5 font-medium">
+                Разница: {formatChangeValue(data.changes.value.absolute, data.unit)}
                 {data.changes.value.percentage === null
                   ? " · процент не рассчитывается при нулевом значении"
                   : ` (${formatChangePercentage(data.changes.value.percentage)})`}
