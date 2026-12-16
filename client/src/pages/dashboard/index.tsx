@@ -16,7 +16,7 @@ import {
   rectSortingStrategy,
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
-import { Check, Loader2, Plus, RotateCcw, Save } from "lucide-react";
+import { Check, Loader2, Plus, RotateCcw, Save, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -154,9 +154,11 @@ export default function CustomizableDashboard() {
   };
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const latestWidgetsRef = useRef<DashboardWidget[]>([]);
+  const dashboardUndoHistoryRef = useRef<DashboardWidget[][]>([]);
   const saveVersionRef = useRef(0);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [saveStatus, setSaveStatus] = useState<DashboardSaveStatus>("idle");
+  const [canUndoDashboardChange, setCanUndoDashboardChange] = useState(false);
   const [showWidgetSelector, setShowWidgetSelector] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -246,7 +248,7 @@ export default function CustomizableDashboard() {
     return saveQueueRef.current;
   };
 
-  const updateDashboardWidgets = (nextWidgets: DashboardWidget[]) => {
+  const saveDashboardWidgets = (nextWidgets: DashboardWidget[]) => {
     latestWidgetsRef.current = nextWidgets;
     setWidgets(nextWidgets);
     saveVersionRef.current += 1;
@@ -254,6 +256,20 @@ export default function CustomizableDashboard() {
     setIsEditing(true);
     setSaveStatus("saving");
     void enqueueDashboardSave();
+  };
+
+  const updateDashboardWidgets = (nextWidgets: DashboardWidget[]) => {
+    dashboardUndoHistoryRef.current.push(latestWidgetsRef.current);
+    if (dashboardUndoHistoryRef.current.length > 20) dashboardUndoHistoryRef.current.shift();
+    setCanUndoDashboardChange(true);
+    saveDashboardWidgets(nextWidgets);
+  };
+
+  const undoDashboardChange = () => {
+    const previousWidgets = dashboardUndoHistoryRef.current.pop();
+    if (!previousWidgets) return;
+    setCanUndoDashboardChange(dashboardUndoHistoryRef.current.length > 0);
+    saveDashboardWidgets(previousWidgets);
   };
 
   const createTemplateMutation = useMutation({
@@ -305,6 +321,8 @@ export default function CustomizableDashboard() {
       const nextWidgets = orderDashboardWidgets(roleConfiguration);
       latestWidgetsRef.current = nextWidgets;
       setWidgets(nextWidgets);
+      dashboardUndoHistoryRef.current = [];
+      setCanUndoDashboardChange(false);
       setShowResetDialog(false);
       setActiveTab("main");
       setIsEditing(false);
@@ -504,6 +522,18 @@ export default function CustomizableDashboard() {
             <Button type="button" onClick={() => setShowWidgetSelector(true)}>
               <Plus className="mr-2 h-4 w-4" />
               Все виджеты
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Отменить последнее изменение макета"
+              data-testid="dashboard-undo"
+              disabled={!canUndoDashboardChange}
+              onClick={undoDashboardChange}
+            >
+              <Undo2 className="mr-1.5 h-4 w-4" />
+              Отменить последнее изменение
             </Button>
             <Button
               type="button"

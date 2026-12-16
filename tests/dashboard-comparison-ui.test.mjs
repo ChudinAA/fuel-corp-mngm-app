@@ -503,6 +503,8 @@ test("browser renders comparison chart and table series and blocks incompatible 
   const savedLineWidget = currentDashboard.widgets.find((item) => item.widgetKey === savedLineDefinition.widgetKey);
   const savedTableWidget = currentDashboard.widgets.find((item) => item.widgetKey === savedTableDefinition.widgetKey);
   assert.ok(savedLineWidget && savedTableWidget);
+  const originalLineWidth = currentDashboard.layout.find((item) => item.i === savedLineWidget.id)?.w;
+  assert.equal(typeof originalLineWidth, "number", "the original widget width should be available for undo checks");
   const moveWidgetDown = await cdp.evaluate(`(() => {
     const card = document.querySelector('[data-widget-id="${savedLineWidget.id}"]');
     const button = card?.querySelector('button[aria-label="Переместить блок ниже"]');
@@ -542,6 +544,43 @@ test("browser renders comparison chart and table series and blocks incompatible 
     const configuration = await response.json();
     return configuration.layout.find((item) => item.i === savedLineWidget.id)?.w === 12;
   });
+  const compactSizeTrigger = await cdp.evaluate(`(() => {
+    const card = document.querySelector('[data-widget-id="${savedLineWidget.id}"]');
+    const trigger = card?.querySelector('button[aria-label="Размер блока"]');
+    trigger?.click();
+    return Boolean(trigger);
+  })()`);
+  assert.equal(compactSizeTrigger, true);
+  await waitFor("second widget size options", async () => cdp.evaluate(`document.querySelectorAll('[role="option"]').length > 0`));
+  const selectedCompactSize = await cdp.evaluate(`(() => {
+    const option = [...document.querySelectorAll('[role="option"]')]
+      .find((item) => item.innerText.trim() === "Компактный");
+    option?.click();
+    return Boolean(option);
+  })()`);
+  assert.equal(selectedCompactSize, true);
+  await waitFor("second rapid widget size change", async () => cdp.evaluate(`document.querySelector('[data-widget-id="${savedLineWidget.id}"]')?.getAttribute("data-widget-size") === "compact"`));
+  await clickButton("Отменить последнее изменение");
+  await waitFor("undoing the most recent size change", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    return configuration.layout.find((item) => item.i === savedLineWidget.id)?.w === 12;
+  });
+  await clickButton("Отменить последнее изменение");
+  await waitFor("undoing the earlier size change", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    const lineY = configuration.layout.find((item) => item.i === savedLineWidget.id)?.y;
+    const tableY = configuration.layout.find((item) => item.i === savedTableWidget.id)?.y;
+    return configuration.layout.find((item) => item.i === savedLineWidget.id)?.w === originalLineWidth
+      && typeof lineY === "number"
+      && typeof tableY === "number"
+      && lineY > tableY;
+  });
 
   await createComparisonWidget({ name: pieName, visualization: "pie" });
   const savedPieExpression = `(() => {
@@ -578,4 +617,53 @@ test("browser renders comparison chart and table series and blocks incompatible 
       && legend.getBoundingClientRect().top >= chart.getBoundingClientRect().bottom - 1);
   })()`));
   await cdp.send("Emulation.clearDeviceMetricsOverride");
+  const savedPieWidgetResponse = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  const dashboardWithPie = await savedPieWidgetResponse.json();
+  const pieDefinitionsResponse = await fetch(new URL("/api/dashboard/widgets/custom", baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(pieDefinitionsResponse.status, 200);
+  const pieDefinitions = await pieDefinitionsResponse.json();
+  const pieDefinition = pieDefinitions.find((definition) => definition.name === pieName);
+  const savedPieWidget = dashboardWithPie.widgets.find((item) => item.widgetKey === pieDefinition?.widgetKey);
+  assert.ok(savedPieWidget, "the pie widget should be present before testing removal undo");
+  const removePieWidget = await cdp.evaluate(`(() => {
+    const card = document.querySelector('[data-widget-id="${savedPieWidget.id}"]');
+    const button = card?.querySelector('button[aria-label^="Удалить блок"]');
+    button?.click();
+    return Boolean(button);
+  })()`);
+  assert.equal(removePieWidget, true, "the widget should expose an in-card remove control");
+  await waitFor("removed widget saved automatically", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    return !configuration.widgets.some((item) => item.id === savedPieWidget.id);
+  });
+  await clickButton("Отменить последнее изменение");
+  await waitFor("removed widget restored and saved", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    return configuration.widgets.some((item) => item.id === savedPieWidget.id);
+  });
+  await cdp.send("Page.reload", { ignoreCache: true });
+  await waitFor("restored dashboard after page refresh", (page) =>
+    page.path === "/dashboard" && page.body.includes(pieName), 45_000);
+  const undoHistoryResetAfterRefresh = await cdp.evaluate(
+    `document.querySelector('[data-testid="dashboard-undo"]')?.disabled === true`,
+  );
+  assert.equal(undoHistoryResetAfterRefresh, true, "a page refresh should start a new undo history");
+  const refreshedDashboardResponse = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  const refreshedDashboard = await refreshedDashboardResponse.json();
+  assert.ok(
+    refreshedDashboard.widgets.some((item) => item.id === savedPieWidget.id),
+    "the undone widget removal should remain saved after refreshing the page",
+  );
 });
