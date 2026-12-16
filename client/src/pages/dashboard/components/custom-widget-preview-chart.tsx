@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Bar,
   BarChart,
@@ -14,6 +15,7 @@ import {
   YAxis,
 } from "recharts";
 import { formatDashboardNumber } from "../dashboard-value-formatting";
+import { CustomWidgetComparisonLegend } from "./custom-widget-comparison-legend";
 
 interface CustomWidgetPreviewChartProps {
   visualization: "line" | "bar" | "pie";
@@ -26,6 +28,7 @@ export function CustomWidgetPreviewChart({
   series,
   unit,
 }: CustomWidgetPreviewChartProps) {
+  const [hiddenComparisonLabels, setHiddenComparisonLabels] = useState<string[]>([]);
   const formatTooltipValue = (value: unknown) => {
     const formatted = typeof value === "number" || typeof value === "string"
       ? formatDashboardNumber(value)
@@ -42,6 +45,16 @@ export function CustomWidgetPreviewChart({
       return rows;
     }, new Map<string, Record<string, string | number>>()).values()]
     : series;
+  const comparisonLegendItems = comparisonLabels.map((label, index) => ({
+    key: label,
+    label,
+    color: `hsl(${(index * 67 + 18) % 360} 65% 48%)`,
+  }));
+  const toggleComparisonLabel = (label: string) => {
+    setHiddenComparisonLabels((current) => current.includes(label)
+      ? current.filter((item) => item !== label)
+      : [...current, label]);
+  };
   return (
     <div className="mt-3 h-32">
       <ResponsiveContainer width="100%" height="100%">
@@ -61,14 +74,26 @@ export function CustomWidgetPreviewChart({
             <XAxis dataKey="label" tick={{ fontSize: 9 }} minTickGap={14} />
             <YAxis width={45} tick={{ fontSize: 9 }} tickFormatter={formatDashboardNumber} />
             <Tooltip formatter={formatTooltipValue} />
+            {comparisonLabels.length > 0 && (
+              <Legend
+                content={(
+                  <CustomWidgetComparisonLegend
+                    items={comparisonLegendItems}
+                    hiddenKeys={hiddenComparisonLabels}
+                    onToggle={toggleComparisonLabel}
+                  />
+                )}
+              />
+            )}
             {comparisonLabels.length ? comparisonLabels.map((label, index) => (
               <Line
                 key={label}
                 type="monotone"
                 dataKey={comparisonKeys.get(label)!}
                 name={label}
-                stroke={`hsl(${(index * 67 + 18) % 360} 65% 48%)`}
+                stroke={comparisonLegendItems[index].color}
                 dot={false}
+                hide={hiddenComparisonLabels.includes(label)}
               />
             )) : <Line type="monotone" dataKey="value" stroke="hsl(var(--primary))" dot={false} />}
           </LineChart>
@@ -80,14 +105,23 @@ export function CustomWidgetPreviewChart({
             <Tooltip formatter={formatTooltipValue} />
             {comparisonLabels.length ? (
               <>
-                <Legend wrapperStyle={{ fontSize: 9 }} />
+                <Legend
+                  content={(
+                    <CustomWidgetComparisonLegend
+                      items={comparisonLegendItems}
+                      hiddenKeys={hiddenComparisonLabels}
+                      onToggle={toggleComparisonLabel}
+                    />
+                  )}
+                />
                 {comparisonLabels.map((label, index) => (
                   <Bar
                     key={label}
                     dataKey={comparisonKeys.get(label)!}
                     name={label}
-                    fill={`hsl(${(index * 67 + 18) % 360} 65% 48%)`}
+                    fill={comparisonLegendItems[index].color}
                     radius={[3, 3, 0, 0]}
+                    hide={hiddenComparisonLabels.includes(label)}
                   />
                 ))}
               </>

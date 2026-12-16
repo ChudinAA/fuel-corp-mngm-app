@@ -18,6 +18,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BarChart3, ChevronDown, ChevronRight } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { PlanFactChart, type PlanFactPoint } from "../plan-fact-chart";
+import { CustomWidgetComparisonLegend } from "../custom-widget-comparison-legend";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -203,6 +204,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
   );
   const [stockSeriesMode, setStockSeriesMode] = useState<"total" | "warehouse_product">("warehouse_product");
   const [hiddenWarehouseProductSeries, setHiddenWarehouseProductSeries] = useState<string[]>([]);
+  const [hiddenComparisonSeries, setHiddenComparisonSeries] = useState<string[]>([]);
   const [expandedFleetCarriers, setExpandedFleetCarriers] = useState<Set<string>>(() => new Set());
   const params = new URLSearchParams();
   for (const key of ["range", "from", "to", "historyFrom", "historyTo", "basisId", "groupBy"] as const) {
@@ -335,6 +337,16 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
       return rows;
     }, new Map<string, Record<string, string | number>>()).values()]
     : [];
+  const comparisonLegendItems = comparisonSeriesLabels.map((label, index) => ({
+    key: label,
+    label,
+    color: `hsl(${(index * 67 + 18) % 360} 65% 48%)`,
+  }));
+  const toggleComparisonSeries = (label: string) => {
+    setHiddenComparisonSeries((current) => current.includes(label)
+      ? current.filter((item) => item !== label)
+      : [...current, label]);
+  };
   return (
     <BaseWidget
       title={data?.title ?? "Пользовательский виджет"}
@@ -981,7 +993,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                 </table>
               </div>
             ) : (
-              <div className="h-48 w-full" role="img" aria-label={`${data.metricLabel} по периодам`}>
+              <div className="h-48 w-full" role="group" aria-label={`${data.metricLabel} по периодам`}>
                 <ResponsiveContainer width="100%" height="100%">
                   {data.visualization === "bar" && comparisonSeriesLabels.length ? (
                     <BarChart data={comparisonChartData} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
@@ -989,14 +1001,23 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                       <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
                       <YAxis width={55} tick={{ fontSize: 10 }} />
                       <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
-                      <Legend wrapperStyle={{ fontSize: 10 }} />
+                      <Legend
+                        content={(
+                          <CustomWidgetComparisonLegend
+                            items={comparisonLegendItems}
+                            hiddenKeys={hiddenComparisonSeries}
+                            onToggle={toggleComparisonSeries}
+                          />
+                        )}
+                      />
                       {comparisonSeriesLabels.map((label, index) => (
                         <Bar
                           key={label}
                           dataKey={comparisonSeriesKeys.get(label)!}
                           name={label}
-                          fill={`hsl(${(index * 67 + 18) % 360} 65% 48%)`}
+                          fill={comparisonLegendItems[index].color}
                           radius={[3, 3, 0, 0]}
+                          hide={hiddenComparisonSeries.includes(label)}
                         />
                       ))}
                     </BarChart>
@@ -1018,16 +1039,25 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                       <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
                       {comparisonSeriesLabels.length > 0 ? (
                         <>
-                          <Legend wrapperStyle={{ fontSize: 10 }} />
+                          <Legend
+                            content={(
+                              <CustomWidgetComparisonLegend
+                                items={comparisonLegendItems}
+                                hiddenKeys={hiddenComparisonSeries}
+                                onToggle={toggleComparisonSeries}
+                              />
+                            )}
+                          />
                           {comparisonSeriesLabels.map((label, index) => (
                             <Line
                               key={label}
                               type="monotone"
                               dataKey={comparisonSeriesKeys.get(label)!}
                               name={label}
-                              stroke={`hsl(${(index * 67 + 18) % 360} 65% 48%)`}
+                              stroke={comparisonLegendItems[index].color}
                               strokeWidth={2}
                               dot={false}
+                              hide={hiddenComparisonSeries.includes(label)}
                             />
                           ))}
                         </>
