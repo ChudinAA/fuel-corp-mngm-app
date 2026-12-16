@@ -101,6 +101,21 @@ async function clickButton(label, scope = "document") {
   assert.equal(clicked, true, `Could not click button "${label}"`);
 }
 
+async function pressCtrlZ() {
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "z",
+    code: "KeyZ",
+    modifiers: 2,
+  });
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "z",
+    code: "KeyZ",
+    modifiers: 2,
+  });
+}
+
 async function openSelect(selector, description) {
   const focused = await cdp.evaluate(`(() => {
     const trigger = document.querySelector(${JSON.stringify(selector)});
@@ -580,6 +595,123 @@ test("browser renders comparison chart and table series and blocks incompatible 
       && typeof lineY === "number"
       && typeof tableY === "number"
       && lineY > tableY;
+  });
+
+  const moveWidgetUp = await cdp.evaluate(`(() => {
+    const card = document.querySelector('[data-widget-id="${savedLineWidget.id}"]');
+    const button = card?.querySelector('button[aria-label="Переместить блок выше"]');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(moveWidgetUp, true, "the widget should expose an in-card move-up control");
+  await waitFor("automatically saved widget move before keyboard undo", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    const lineY = configuration.layout.find((item) => item.i === savedLineWidget.id)?.y;
+    const tableY = configuration.layout.find((item) => item.i === savedTableWidget.id)?.y;
+    return typeof lineY === "number" && typeof tableY === "number" && lineY < tableY;
+  });
+  await pressCtrlZ();
+  await waitFor("keyboard undo restoring the prior widget order", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    const lineY = configuration.layout.find((item) => item.i === savedLineWidget.id)?.y;
+    const tableY = configuration.layout.find((item) => item.i === savedTableWidget.id)?.y;
+    return typeof lineY === "number" && typeof tableY === "number" && lineY > tableY;
+  });
+
+  const moveWidgetUpAgain = await cdp.evaluate(`(() => {
+    const card = document.querySelector('[data-widget-id="${savedLineWidget.id}"]');
+    const button = card?.querySelector('button[aria-label="Переместить блок выше"]');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(moveWidgetUpAgain, true, "the widget should be movable again for shortcut boundary checks");
+  await waitFor("second widget move before shortcut boundary checks", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    const lineY = configuration.layout.find((item) => item.i === savedLineWidget.id)?.y;
+    const tableY = configuration.layout.find((item) => item.i === savedTableWidget.id)?.y;
+    return typeof lineY === "number" && typeof tableY === "number" && lineY < tableY;
+  });
+
+  await clickButton("Сохранить шаблон");
+  await waitFor("template name field", async () => cdp.evaluate(`Boolean(document.querySelector("#template-name"))`));
+  await cdp.evaluate(`document.querySelector("#template-name")?.focus()`);
+  await cdp.send("Input.insertText", { text: "Undo typing boundary" });
+  await pressCtrlZ();
+  const typingBoundaryState = await cdp.evaluate(`({
+    value: document.querySelector("#template-name")?.value,
+    undoEnabled: !document.querySelector('[data-testid="dashboard-undo"]')?.disabled,
+  })`);
+  assert.equal(typingBoundaryState.value, "", "Ctrl+Z should undo text instead of changing the dashboard while typing");
+  assert.equal(typingBoundaryState.undoEnabled, true, "typing Ctrl+Z should leave the dashboard undo history intact");
+  const unchangedAfterTypingShortcut = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  const typedDashboard = await unchangedAfterTypingShortcut.json();
+  assert.ok(
+    typedDashboard.layout.find((item) => item.i === savedLineWidget.id)?.y
+      < typedDashboard.layout.find((item) => item.i === savedTableWidget.id)?.y,
+    "Ctrl+Z in a text field should not change the saved dashboard",
+  );
+  await clickButton("Отмена", "dialog");
+
+  const templatesTabFocused = await cdp.evaluate(`(() => {
+    const tab = [...document.querySelectorAll('[role="tab"]')]
+      .find((item) => item.innerText.trim() === "Шаблоны");
+    tab?.focus();
+    return document.activeElement === tab;
+  })()`);
+  assert.equal(templatesTabFocused, true, "the shared templates tab should be focusable");
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter" });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter" });
+  await waitFor("shared templates tab", async () =>
+    cdp.evaluate(`document.querySelector('[role="tab"][data-state="active"]')?.innerText.trim() === "Шаблоны"`));
+  await pressCtrlZ();
+  const unchangedOnTemplates = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  const templatesDashboard = await unchangedOnTemplates.json();
+  assert.ok(
+    templatesDashboard.layout.find((item) => item.i === savedLineWidget.id)?.y
+      < templatesDashboard.layout.find((item) => item.i === savedTableWidget.id)?.y,
+    "Ctrl+Z on the shared templates tab should not change the personal dashboard",
+  );
+  assert.equal(
+    await cdp.evaluate(`!document.querySelector('[data-testid="dashboard-undo"]')?.disabled`),
+    true,
+    "Ctrl+Z on the shared templates tab should leave the personal undo history intact",
+  );
+
+  const mainTabFocused = await cdp.evaluate(`(() => {
+    const tab = [...document.querySelectorAll('[role="tab"]')]
+      .find((item) => item.innerText.trim() === "Мой дашборд");
+    tab?.focus();
+    return document.activeElement === tab;
+  })()`);
+  assert.equal(mainTabFocused, true, "the personal dashboard tab should be focusable");
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter" });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter" });
+  await waitFor("personal dashboard tab after shortcut boundary check", async () =>
+    cdp.evaluate(`document.querySelector('[role="tab"][data-state="active"]')?.innerText.trim() === "Мой дашборд"`));
+  await pressCtrlZ();
+  await waitFor("keyboard undo after returning to personal dashboard", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    const lineY = configuration.layout.find((item) => item.i === savedLineWidget.id)?.y;
+    const tableY = configuration.layout.find((item) => item.i === savedTableWidget.id)?.y;
+    return typeof lineY === "number" && typeof tableY === "number" && lineY > tableY;
   });
 
   await createComparisonWidget({ name: pieName, visualization: "pie" });

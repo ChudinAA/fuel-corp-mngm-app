@@ -272,6 +272,37 @@ export default function CustomizableDashboard() {
     saveDashboardWidgets(previousWidgets);
   };
 
+  useEffect(() => {
+    const handleDashboardUndoShortcut = (event: KeyboardEvent) => {
+      if (
+        !event.ctrlKey
+        || event.metaKey
+        || event.altKey
+        || event.shiftKey
+        || event.key.toLowerCase() !== "z"
+        || event.defaultPrevented
+        || activeTab !== "main"
+        || dashboardUndoHistoryRef.current.length === 0
+      ) {
+        return;
+      }
+
+      const target = event.target;
+      if (
+        target instanceof HTMLElement
+        && (target.isContentEditable || target.closest("input, textarea, select, [role='textbox']"))
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      undoDashboardChange();
+    };
+
+    window.addEventListener("keydown", handleDashboardUndoShortcut);
+    return () => window.removeEventListener("keydown", handleDashboardUndoShortcut);
+  }, [activeTab]);
+
   const createTemplateMutation = useMutation({
     mutationFn: async (data: {
       name: string;
