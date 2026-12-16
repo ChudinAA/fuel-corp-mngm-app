@@ -22,7 +22,7 @@ import { CustomWidgetComparisonLegend } from "../custom-widget-comparison-legend
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import type { WidgetProps } from "../../types";
+import type { StockSeriesMode, WidgetProps } from "../../types";
 import { dashboardCustomWidgetRefreshInterval } from "../../dashboard-realtime";
 import { formatDashboardNumber, formatDashboardRecordValue } from "../../dashboard-value-formatting";
 
@@ -197,6 +197,12 @@ function getHiddenSeries(configValue: unknown) {
     : [];
 }
 
+function getStockSeriesMode(configValue: unknown): StockSeriesMode {
+  return configValue === "total" || configValue === "warehouse_product"
+    ? configValue
+    : "warehouse_product";
+}
+
 export default function CustomDashboardWidget({
   widgetKey,
   config,
@@ -216,7 +222,9 @@ export default function CustomDashboardWidget({
   const [executionBasisIds, setExecutionBasisIds] = useState<string[]>(
     Array.isArray(config?.basisIds) ? config.basisIds.filter((id: unknown): id is string => typeof id === "string") : [],
   );
-  const [stockSeriesMode, setStockSeriesMode] = useState<"total" | "warehouse_product">("warehouse_product");
+  const [stockSeriesMode, setStockSeriesMode] = useState<StockSeriesMode>(
+    () => getStockSeriesMode(config?.stockSeriesMode),
+  );
   const [hiddenWarehouseProductSeries, setHiddenWarehouseProductSeries] = useState<string[]>(
     () => getHiddenSeries(config?.hiddenWarehouseProductSeries),
   );
@@ -312,10 +320,11 @@ export default function CustomDashboardWidget({
   }, [config?.basisIds, config?.metricKey, query.data?.metricKey]);
 
   useEffect(() => {
+    setStockSeriesMode(getStockSeriesMode(config?.stockSeriesMode));
     setHiddenWarehouseProductSeries(getHiddenSeries(config?.hiddenWarehouseProductSeries));
     setHiddenComparisonSeries(getHiddenSeries(config?.hiddenComparisonSeries));
     setHiddenPieSeries(getHiddenSeries(config?.hiddenPieSeries));
-  }, [config?.hiddenWarehouseProductSeries, config?.hiddenComparisonSeries, config?.hiddenPieSeries]);
+  }, [config?.stockSeriesMode, config?.hiddenWarehouseProductSeries, config?.hiddenComparisonSeries, config?.hiddenPieSeries]);
 
   const basisOptionsQuery = useQuery<CustomWidgetBasisOption[]>({
     queryKey: ["/api/dashboard/widgets/custom/bases"],
@@ -395,6 +404,10 @@ export default function CustomDashboardWidget({
       : [...hiddenWarehouseProductSeries, key];
     setHiddenWarehouseProductSeries(nextHiddenSeries);
     onConfigChange?.({ ...config, hiddenWarehouseProductSeries: nextHiddenSeries });
+  };
+  const changeStockSeriesMode = (mode: StockSeriesMode) => {
+    setStockSeriesMode(mode);
+    onConfigChange?.({ ...config, stockSeriesMode: mode });
   };
   return (
     <BaseWidget
@@ -792,7 +805,7 @@ export default function CustomDashboardWidget({
                       key={mode}
                       type="button"
                       aria-pressed={stockSeriesMode === mode}
-                      onClick={() => setStockSeriesMode(mode)}
+                      onClick={() => changeStockSeriesMode(mode)}
                       className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
                         stockSeriesMode === mode
                           ? "border-primary bg-primary text-primary-foreground"

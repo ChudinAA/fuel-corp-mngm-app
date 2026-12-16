@@ -58,6 +58,8 @@ export interface DashboardPeriod {
   compareTo?: string;
 }
 
+export type StockSeriesMode = "total" | "warehouse_product";
+
 export interface WidgetProps {
   widgetKey: string;
   config?: any;
