@@ -53,47 +53,48 @@ export function SortableDashboardWidget({
     isDragging,
   } = useSortable({ id: widget.id });
   const size = getDashboardWidgetSize(widget);
+  const canEditWidget = widget.widgetKey.startsWith("custom-");
   const WidgetComponent = getWidgetComponent(widget.widgetKey) as ComponentType<WidgetProps> | null;
   const toolbar = (
-    <div className="flex max-w-full flex-wrap items-center justify-end gap-0.5" data-dashboard-widget-controls>
+    <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-0.5" data-dashboard-widget-controls>
       <Button
         type="button"
         variant="ghost"
         size="icon"
-        className="h-7 w-7 touch-none cursor-grab active:cursor-grabbing"
+        className="h-6 w-6 touch-none cursor-grab active:cursor-grabbing"
         aria-label={`Переместить блок ${index + 1}: ${widget.widgetKey}`}
         title="Перетащите блок; клавиатурой используйте стрелки"
         {...attributes}
         {...listeners}
       >
-        <GripVertical className="h-4 w-4" />
+        <GripVertical className="h-3.5 w-3.5" />
       </Button>
       <Button
         type="button"
         variant="ghost"
         size="icon"
-        className="h-7 w-7"
+        className="h-6 w-6"
         aria-label="Переместить блок выше"
         title="Переместить выше"
         disabled={index === 0}
         onClick={() => onMove(widget.id, -1)}
       >
-        <ArrowUp className="h-3.5 w-3.5" />
+        <ArrowUp className="h-3 w-3" />
       </Button>
       <Button
         type="button"
         variant="ghost"
         size="icon"
-        className="h-7 w-7"
+        className="h-6 w-6"
         aria-label="Переместить блок ниже"
         title="Переместить ниже"
         disabled={index === total - 1}
         onClick={() => onMove(widget.id, 1)}
       >
-        <ArrowDown className="h-3.5 w-3.5" />
+        <ArrowDown className="h-3 w-3" />
       </Button>
       <Select value={size} onValueChange={(value: DashboardWidgetSize) => onResize(widget.id, value)}>
-        <SelectTrigger className="h-7 w-[122px] px-2 text-xs" aria-label="Размер блока">
+        <SelectTrigger className="h-6 w-[104px] px-1.5 text-[11px]" aria-label="Размер блока">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -102,27 +103,29 @@ export function SortableDashboardWidget({
           ))}
         </SelectContent>
       </Select>
+      {canEditWidget && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6"
+          aria-label={`Изменить блок: ${widget.widgetKey}`}
+          title="Изменить блок"
+          onClick={() => onEdit(widget)}
+        >
+          <Pencil className="h-3 w-3" />
+        </Button>
+      )}
       <Button
         type="button"
         variant="ghost"
         size="icon"
-        className="h-7 w-7"
-        aria-label={`Изменить блок: ${widget.widgetKey}`}
-        title="Изменить блок"
-        onClick={() => onEdit(widget)}
-      >
-        <Pencil className="h-3.5 w-3.5" />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="h-7 w-7 hover:bg-destructive hover:text-destructive-foreground"
+        className="h-6 w-6 hover:bg-destructive hover:text-destructive-foreground"
         aria-label={`Удалить блок ${index + 1}`}
         title="Удалить блок"
         onClick={() => onRemove(widget.id)}
       >
-        <X className="h-3.5 w-3.5" />
+        <X className="h-3 w-3" />
       </Button>
     </div>
   );

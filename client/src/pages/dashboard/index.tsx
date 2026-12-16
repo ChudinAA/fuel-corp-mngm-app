@@ -162,6 +162,7 @@ export default function CustomizableDashboard() {
   const [newTemplateDescription, setNewTemplateDescription] = useState("");
   const [newTemplateRoleId, setNewTemplateRoleId] = useState("personal");
   const [editingCustomWidget, setEditingCustomWidget] = useState<WidgetDefinition | null>(null);
+  const [editingDashboardWidgetId, setEditingDashboardWidgetId] = useState<string | null>(null);
   const [showInlineWidgetEditor, setShowInlineWidgetEditor] = useState(false);
   const { toast } = useToast();
   const { showError, ErrorModalComponent } = useErrorModal();
@@ -290,15 +291,9 @@ export default function CustomizableDashboard() {
     setHasUnsavedChanges(false);
   }, [config, isEditing, isLoadingConfig]);
 
-  const startEditing = () => {
-    setWidgets(orderDashboardWidgets(config));
-    setHasUnsavedChanges(false);
-    setActiveTab("main");
-    setIsEditing(true);
-  };
-
   const openCustomWidgetBuilder = () => {
     setEditingCustomWidget(null);
+    setEditingDashboardWidgetId(null);
     setShowInlineWidgetEditor(true);
   };
 
@@ -328,25 +323,15 @@ export default function CustomizableDashboard() {
         ...definition,
         defaultConfig: widget.config ?? definition.defaultConfig ?? {},
       });
+      setEditingDashboardWidgetId(widget.id);
       setShowInlineWidgetEditor(true);
       return;
     }
 
-    startEditing();
-    toast({
-      title: "Настройки блока открыты",
-      description: "Меняйте доступные параметры блока и сохраните дашборд.",
-    });
+    showError("У стандартного блока нет индивидуальных настроек. Создайте свой виджет с нужными показателями.");
   };
 
-  const handleInlineWidgetUpdated = (updatedWidget: WidgetDefinition) => {
-    const nextWidgets = widgets.map((item) => item.widgetKey === updatedWidget.widgetKey
-      ? { ...item, config: updatedWidget.defaultConfig ?? {} }
-      : item);
-    setWidgets(nextWidgets);
-    setHasUnsavedChanges(true);
-    setIsEditing(true);
-    saveMutation.mutate(buildDashboardConfiguration(nextWidgets));
+  const invalidateCustomWidgetCaches = () => {
     void queryClient.invalidateQueries({
       predicate: (query) =>
         typeof query.queryKey[0] === "string"
@@ -355,6 +340,25 @@ export default function CustomizableDashboard() {
     void queryClient.invalidateQueries({ queryKey: ["/api/dashboard/custom-widget-data"] });
     void queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widgets/custom"] });
     void queryClient.invalidateQueries({ queryKey: ["/api/dashboard/widgets/available"] });
+  };
+
+  const handleCustomWidgetDefinitionUpdated = () => {
+    invalidateCustomWidgetCaches();
+  };
+
+  const handleInlineWidgetUpdated = (updatedWidget: WidgetDefinition) => {
+    const widgetId = editingDashboardWidgetId;
+    if (widgetId) {
+      const nextWidgets = widgets.map((item) => item.id === widgetId && item.widgetKey === updatedWidget.widgetKey
+        ? { ...item, config: updatedWidget.defaultConfig ?? {} }
+        : item);
+      setWidgets(nextWidgets);
+      setHasUnsavedChanges(true);
+      setIsEditing(true);
+      saveMutation.mutate(buildDashboardConfiguration(nextWidgets));
+    }
+    setEditingDashboardWidgetId(null);
+    invalidateCustomWidgetCaches();
   };
 
   const getDashboardPeriod = () => {
@@ -597,7 +601,7 @@ export default function CustomizableDashboard() {
             onOpenChange={setShowWidgetSelector}
             onAddWidget={addWidget}
             onCreated={addWidget}
-            onUpdated={handleInlineWidgetUpdated}
+            onUpdated={handleCustomWidgetDefinitionUpdated}
             currentWidgets={widgets.map((widget) => widget.widgetKey)}
             dashboardPeriod={getDashboardPeriod()}
           />
@@ -612,7 +616,10 @@ export default function CustomizableDashboard() {
         open={showInlineWidgetEditor}
         onOpenChange={(open) => {
           setShowInlineWidgetEditor(open);
-          if (!open) setEditingCustomWidget(null);
+          if (!open) {
+            setEditingCustomWidget(null);
+            setEditingDashboardWidgetId(null);
+          }
         }}
         widget={editingCustomWidget}
         dashboardPeriod={getDashboardPeriod()}
