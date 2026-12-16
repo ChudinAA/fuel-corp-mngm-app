@@ -44,4 +44,5 @@
 - [Planning execution by airport](planning-execution-by-basis.md) — plans use each row's basis; warehouse actuals map through warehouse-to-base links and may repeat for shared warehouses.
 - [Density rollback verification](logistics-density-rollback.md) — a failed density recalculation emitted no widget event, but prior auto-routes remained soft-deleted; verify persisted route state when revisiting rollback.
 - [PostgreSQL date grouping parameters](postgres-grouping-params.md) — repeated parameterized date_trunc units can fail GROUP BY matching; map whitelisted buckets to fixed SQL literals.
+- [Drizzle FK name truncation](drizzle-fk-name-truncation.md) — PostgreSQL truncates long generated constraint names, so a forced push may repeat a name-only FK diff; compare definitions before retrying.
 - [Drizzle distinct-subquery joins](drizzle-distinct-subquery-joins.md) — avoid referencing selected columns through a Drizzle `selectDistinct` subquery in joins; direct joins are safe where the pair has a unique index.
