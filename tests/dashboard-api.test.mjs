@@ -820,13 +820,21 @@ test("dashboard configurations and templates remain personal and permission-filt
      VALUES ('2026-01-01', 3.5, '900', '775', '125', $1)`,
     [registeredUser.id],
   );
+  const dashboardPriceBasis = `dashboard-price-basis-${testSuffix}`;
   await pool.query(
     `INSERT INTO prices
        (product_type, counterparty_id, counterparty_type, counterparty_role, basis,
         price_values, date_from, date_to, currency, is_active)
-     VALUES ('kerosene', $1, 'supplier', 'purchase', 'Тестовый базис',
-             ARRAY['123.45']::text[], '2026-01-01', '2026-12-31', 'RUB', true)`,
-    [supplier.rows[0].id],
+     VALUES
+       ('kerosene', $1, 'supplier', 'purchase', $2,
+        ARRAY['123.45']::text[], '2026-01-01', '2026-12-31', 'RUB', true),
+       ('pvkj', $1, 'supplier', 'purchase', $2,
+        ARRAY['60']::text[], '2025-12-20', '2026-01-05', 'RUB', true),
+       ('pvkj', $1, 'supplier', 'purchase', $2,
+        ARRAY['80']::text[], '2026-01-31', '2026-02-05', 'RUB', true),
+       ('diesel', $1, 'supplier', 'purchase', $2,
+        ARRAY['999']::text[], '2025-12-01', '2025-12-31', 'RUB', true)`,
+    [supplier.rows[0].id, dashboardPriceBasis],
   );
   const dashboardCarrier = await pool.query(
     "INSERT INTO logistics_carriers (name, is_active) VALUES ($1, true) RETURNING id, name",
@@ -938,6 +946,86 @@ test("dashboard configurations and templates remain personal and permission-filt
       },
     }),
   });
+  const priceCountPreview = await previewBuilderSource("builder.prices", {
+    dimension: "product",
+    aggregation: "count",
+    filters: [{ field: "basis", operator: "eq", value: dashboardPriceBasis }],
+  });
+  assert.equal(priceCountPreview.response.status, 200);
+  assert.equal(priceCountPreview.body.value, 3, "price records must be included when their validity intervals overlap the selected period");
+  assert.deepEqual(
+    Object.fromEntries(priceCountPreview.body.series.map((row) => [row.label, row.value])),
+    { kerosene: 1, pvkj: 2 },
+    "prices outside the selected validity period must be excluded",
+  );
+  const priceAveragePreview = await previewBuilderSource("builder.prices", {
+    dimension: "product",
+    measure: "price",
+    aggregation: "average",
+    filters: [
+      { field: "currency", operator: "eq", value: "RUB" },
+      { field: "priceUnit", operator: "eq", value: "tonne" },
+      { field: "basis", operator: "eq", value: dashboardPriceBasis },
+    ],
+  });
+  assert.equal(priceAveragePreview.response.status, 200);
+  assert.deepEqual(
+    Object.fromEntries(priceAveragePreview.body.series.map((row) => [row.label, row.value])),
+    { kerosene: 123.45, pvkj: 70 },
+    "average prices should only combine matching currency values",
+  );
+  const unsafePriceSum = await previewBuilderSource("builder.prices", {
+    dimension: "product",
+    measure: "price",
+    aggregation: "sum",
+    filters: [
+      { field: "currency", operator: "eq", value: "RUB" },
+      { field: "priceUnit", operator: "eq", value: "tonne" },
+      { field: "basis", operator: "eq", value: dashboardPriceBasis },
+    ],
+  });
+  assert.equal(unsafePriceSum.response.status, 400, "price sums are not a supported aggregate");
+  const priceOutOfPeriod = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "builder.prices",
+      visualization: "bar",
+      config: {
+        range: "custom",
+        from: "2025-11-01",
+        to: "2025-11-30",
+        builder: {
+          dimension: "product",
+          aggregation: "count",
+          filters: [{ field: "basis", operator: "eq", value: dashboardPriceBasis }],
+        },
+      },
+    }),
+  });
+  assert.equal(priceOutOfPeriod.response.status, 200);
+  assert.deepEqual(priceOutOfPeriod.body.series, [], "price intervals outside the selected period must not appear");
+  const deliveryCountPreview = await previewBuilderSource("builder.delivery", {
+    dimension: "carrier",
+    aggregation: "count",
+    filters: [{ field: "carrier", operator: "eq", value: dashboardCarrier.rows[0].name }],
+  });
+  assert.equal(deliveryCountPreview.response.status, 200);
+  assert.equal(deliveryCountPreview.body.value, 2, "delivery counts should only include active tariffs and carriers");
+  const deliveryAveragePreview = await previewBuilderSource("builder.delivery", {
+    dimension: "carrier",
+    measure: "costPerTonne",
+    aggregation: "average",
+    filters: [{ field: "carrier", operator: "eq", value: dashboardCarrier.rows[0].name }],
+  });
+  assert.equal(deliveryAveragePreview.response.status, 200);
+  assert.equal(deliveryAveragePreview.body.series.find((row) => row.label === dashboardCarrier.rows[0].name)?.value, 150);
+  const unsafeDeliverySum = await previewBuilderSource("builder.delivery", {
+    dimension: "carrier",
+    measure: "costPerTonne",
+    aggregation: "sum",
+    filters: [{ field: "carrier", operator: "eq", value: dashboardCarrier.rows[0].name }],
+  });
+  assert.equal(unsafeDeliverySum.response.status, 400, "tariff sums are not a supported aggregate");
   const exchangeDealsBuilderPreview = await previewBuilderSource("builder.exchange_deals", {
     dimension: "seller",
     measure: "volume",
@@ -1296,6 +1384,24 @@ test("dashboard configurations and templates remain personal and permission-filt
   });
   assert.equal(deniedExchangePreview.response.status, 403);
   assert.equal(movementOnlyCatalog.body.some((item) => item.key === "builder.opt"), false);
+  assert.equal(movementOnlyCatalog.body.some((item) => item.key === "builder.prices"), false);
+  assert.equal(movementOnlyCatalog.body.some((item) => item.key === "builder.delivery"), false);
+  for (const [metricKey, field] of [["builder.prices", "product"], ["builder.delivery", "carrier"]]) {
+    const deniedCatalogPreview = await api("/api/dashboard/widgets/custom/preview", {
+      method: "POST",
+      body: JSON.stringify({
+        metricKey,
+        visualization: "bar",
+        config: {
+          range: "custom",
+          from: "2026-01-01",
+          to: "2026-01-31",
+          builder: { dimension: field, aggregation: "count", filters: [] },
+        },
+      }),
+    });
+    assert.equal(deniedCatalogPreview.response.status, 403, `${metricKey} must require its section permission`);
+  }
   const deniedBuilderPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({

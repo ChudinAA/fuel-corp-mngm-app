@@ -149,6 +149,43 @@ export const CUSTOM_WIDGET_BUILDER_SOURCES = [
       { key: "balance", label: "Остаток, ₽", kind: "measure", unit: "₽" },
     ],
   },
+  {
+    key: "builder.prices",
+    label: "Настраиваемые данные: цены",
+    module: "prices",
+    unit: "за единицу",
+    periodType: "period",
+    requiredPermissions: ["prices.view"],
+    allowedAggregations: ["average", "count"],
+    breakdowns: [],
+    fields: [
+      { key: "product", label: "Продукт", kind: "dimension" },
+      { key: "basis", label: "Базис", kind: "dimension" },
+      { key: "currency", label: "Валюта", kind: "dimension" },
+      { key: "priceUnit", label: "Единица цены", kind: "dimension" },
+      { key: "validFrom", label: "Действует с", kind: "date" },
+      { key: "validTo", label: "Действует до", kind: "date" },
+      { key: "price", label: "Цена", kind: "measure", unit: "за единицу" },
+    ],
+  },
+  {
+    key: "builder.delivery",
+    label: "Настраиваемые данные: тарифы доставки",
+    module: "delivery",
+    unit: "₽/т",
+    periodType: "period",
+    requiredPermissions: ["delivery.view"],
+    allowedAggregations: ["average", "count"],
+    breakdowns: [],
+    fields: [
+      { key: "carrier", label: "Перевозчик", kind: "dimension" },
+      { key: "from", label: "Откуда", kind: "dimension" },
+      { key: "to", label: "Куда", kind: "dimension" },
+      { key: "costPerTonne", label: "Тариф за тонну", kind: "measure", unit: "₽/т" },
+      { key: "distance", label: "Расстояние, км", kind: "measure", unit: "км" },
+      { key: "transitDays", label: "Срок, дней", kind: "measure", unit: "дн." },
+    ],
+  },
 ] as const;
 
 export type CustomWidgetModule =
@@ -986,6 +1023,14 @@ export function customWidgetSupportsConfig(
       : undefined;
     if (!dimension || dimension.kind === "measure") return false;
     if (query.aggregation === "count" ? query.measure !== undefined : measure?.kind !== "measure") return false;
+    if ("allowedAggregations" in builderSource
+      && !builderSource.allowedAggregations.includes(query.aggregation as never)) return false;
+    if (metric.key === "builder.prices" && query.aggregation === "average") {
+      const hasExactFilter = (field: string) => query.filters.some((filter) =>
+        filter.field === field && filter.operator === "eq" && filter.value.trim());
+      if ((query.dimension !== "currency" && !hasExactFilter("currency"))
+        || (query.dimension !== "priceUnit" && !hasExactFilter("priceUnit"))) return false;
+    }
     return query.filters.every((filter) => {
       const field = builderSource.fields.find((candidate) => candidate.key === filter.field);
       if (!field) return false;

@@ -81,7 +81,7 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
     .toISOString().slice(0, 10);
   const groupBy = config.groupBy ?? "day";
   let expressions: Record<string, SQLWrapper>;
-  let sourceKind: "opt" | "refueling" | "warehouse" | "exchange_deals" | "abroad" | "movement" | "logistics" | "exchange_advances";
+  let sourceKind: "opt" | "refueling" | "warehouse" | "exchange_deals" | "abroad" | "movement" | "logistics" | "exchange_advances" | "prices" | "delivery";
   let conditions: Array<SQLWrapper | undefined>;
   const movementFromWarehouse = alias(warehouses, "dashboard_builder_movement_from");
   const movementToWarehouse = alias(warehouses, "dashboard_builder_movement_to");
@@ -243,6 +243,39 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
       eq(exchangeAdvanceCards.isActive, true),
       isNull(suppliers.deletedAt),
     ];
+  } else if (metricKey === "builder.prices") {
+    expressions = {
+      product: prices.productType,
+      basis: prices.basis,
+      currency: prices.currency,
+      priceUnit: prices.priceUnit,
+      validFrom: prices.dateFrom,
+      validTo: prices.dateTo,
+      price: sql`CASE WHEN (${prices.priceValues})[1] ~ '^-?\\d+(\\.\\d+)?$' THEN CAST((${prices.priceValues})[1] AS NUMERIC) END`,
+    };
+    sourceKind = "prices";
+    conditions = [
+      lte(prices.dateFrom, endDate),
+      gte(prices.dateTo, startDate),
+      isNull(prices.deletedAt),
+      eq(prices.isActive, true),
+    ];
+  } else if (metricKey === "builder.delivery") {
+    expressions = {
+      carrier: logisticsCarriers.name,
+      from: deliveryCost.fromLocation,
+      to: deliveryCost.toLocation,
+      costPerTonne: deliveryCost.costPerTonne,
+      distance: deliveryCost.distance,
+      transitDays: deliveryCost.transitDays,
+    };
+    sourceKind = "delivery";
+    conditions = [
+      isNull(deliveryCost.deletedAt),
+      eq(deliveryCost.isActive, true),
+      isNull(logisticsCarriers.deletedAt),
+      eq(logisticsCarriers.isActive, true),
+    ];
   } else {
     return null;
   }
@@ -263,6 +296,17 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
     : sql<string>`COALESCE(${dimensionExpression}::text, 'Не указано')`;
   const measureField = builder.measure && source.fields.find((field) => field.key === builder.measure);
   if (builder.aggregation !== "count" && (!measureField || measureField.kind !== "measure")) return null;
+  if ("allowedAggregations" in source
+    && !source.allowedAggregations.includes(builder.aggregation as never)) return null;
+  if (metricKey === "builder.prices" && builder.aggregation === "average") {
+    const hasExactFilter = (field: string) => builder.filters.some((filter) =>
+      filter.field === field && filter.operator === "eq" && filter.value.trim());
+    if ((builder.dimension !== "currency" && !hasExactFilter("currency"))
+      || (builder.dimension !== "priceUnit" && !hasExactFilter("priceUnit"))) return null;
+  }
+  if (metricKey === "builder.prices" && builder.aggregation === "average") {
+    conditions.push(sql`${prices.currency} IS NOT NULL AND ${prices.currency} <> ''`);
+  }
   const measureExpression = builder.measure ? expressions[builder.measure] : undefined;
   if (builder.measure && !measureExpression) return null;
   if (builder.filters.some(({ field }) => !source.fields.some((definition) => definition.key === field)
@@ -343,10 +387,23 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
       .groupBy(groupedDate)
       .orderBy(groupedDate)
       .limit(100);
-  } else {
+  } else if (sourceKind === "exchange_advances") {
     rows = await db.select(selection).from(exchangeAdvanceTransactions)
       .innerJoin(exchangeAdvanceCards, eq(exchangeAdvanceTransactions.cardId, exchangeAdvanceCards.id))
       .innerJoin(suppliers, eq(exchangeAdvanceCards.sellerId, suppliers.id))
+      .where(and(...conditions, ...filterConditions))
+      .groupBy(groupedDate)
+      .orderBy(groupedDate)
+      .limit(100);
+  } else if (sourceKind === "prices") {
+    rows = await db.select(selection).from(prices)
+      .where(and(...conditions, ...filterConditions))
+      .groupBy(groupedDate)
+      .orderBy(groupedDate)
+      .limit(100);
+  } else {
+    rows = await db.select(selection).from(deliveryCost)
+      .innerJoin(logisticsCarriers, eq(deliveryCost.carrierId, logisticsCarriers.id))
       .where(and(...conditions, ...filterConditions))
       .groupBy(groupedDate)
       .orderBy(groupedDate)

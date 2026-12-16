@@ -23,6 +23,7 @@ interface CustomMetricOption {
   unit: string;
   periodType: "snapshot" | "period" | "monthly_snapshot" | "records";
   breakdowns: Array<"time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty">;
+  allowedAggregations?: Array<"sum" | "average" | "count">;
   fields?: Array<{ key: string; label: string; kind?: "dimension" | "measure" | "date"; unit?: string }>;
 }
 
@@ -191,6 +192,7 @@ export function CustomWidgetBuilderDialog({
   const isBuilderSource = metricKey.startsWith("builder.");
   const builderDimensions = selectedMetric?.fields?.filter((field) => field.kind === "dimension" || field.kind === "date") ?? [];
   const builderMeasures = selectedMetric?.fields?.filter((field) => field.kind === "measure") ?? [];
+  const builderAggregations = selectedMetric?.allowedAggregations ?? ["sum", "average", "count"];
   const isRoleSharedWidget = Boolean(widget && "sharedRoleId" in widget && widget.sharedRoleId);
   const availableModules = [...new Set((catalogQuery.data ?? []).map((metric) => metric.module))];
   const moduleMetrics = (catalogQuery.data ?? []).filter((metric) => metric.module === selectedModule);
@@ -337,10 +339,15 @@ export function CustomWidgetBuilderDialog({
   };
 
   const previewInput = JSON.stringify(buildPreviewInput());
+  const priceAverageIsScoped = metricKey !== "builder.prices"
+    || builderAggregation !== "average"
+    || ["currency", "priceUnit"].every((field) => builderDimension === field
+      || builderFilters.some((filter) => filter.field === field && filter.operator === "eq" && filter.value.trim()));
   const canPreview = Boolean(selectedMetric)
-    && (!isBuilderSource || Boolean(builderDimension && (
+    && (!isBuilderSource || (Boolean(builderDimension && builderAggregations.includes(builderAggregation) && (
       builderAggregation === "count" || builderMeasure
-    )) && builderFilters.every((filter) => filter.value.trim()))
+    )) && builderFilters.every((filter) => filter.value.trim())))
+    && priceAverageIsScoped
     && (selectedMetric?.periodType !== "records" || visibleFields.length > 0);
 
   useEffect(() => {
@@ -456,7 +463,7 @@ export function CustomWidgetBuilderDialog({
                         : []);
                       setBuilderDimension(firstMetric?.fields?.find((field) => field.kind === "date" || field.kind === "dimension")?.key ?? "");
                       setBuilderMeasure(firstMetric?.fields?.find((field) => field.kind === "measure")?.key ?? "");
-                      setBuilderAggregation("sum");
+                      setBuilderAggregation(firstMetric?.allowedAggregations?.[0] ?? "sum");
                       setBuilderFilters([]);
                       setVisualization(firstMetric?.periodType === "records" ? "table"
                         : firstMetric?.key === "warehouse.monthly_stock_economics" ? "line" : "kpi");
@@ -486,7 +493,7 @@ export function CustomWidgetBuilderDialog({
                       : []);
                     setBuilderDimension(metric?.fields?.find((field) => field.kind === "date" || field.kind === "dimension")?.key ?? "");
                     setBuilderMeasure(metric?.fields?.find((field) => field.kind === "measure")?.key ?? "");
-                    setBuilderAggregation("sum");
+                    setBuilderAggregation(metric?.allowedAggregations?.[0] ?? "sum");
                     setBuilderFilters([]);
                     if (metric?.periodType === "records" || value === EXPENSE_EXECUTION_METRIC) setVisualization("table");
                     else if (value === "warehouse.monthly_stock_economics") setVisualization("line");
@@ -538,9 +545,9 @@ export function CustomWidgetBuilderDialog({
                         }}>
                           <SelectTrigger aria-label="Агрегация"><SelectValue /></SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="sum">Сумма</SelectItem>
-                            <SelectItem value="average">Среднее</SelectItem>
-                            <SelectItem value="count">Количество записей</SelectItem>
+                            {builderAggregations.includes("sum") && <SelectItem value="sum">Сумма</SelectItem>}
+                            {builderAggregations.includes("average") && <SelectItem value="average">Среднее</SelectItem>}
+                            {builderAggregations.includes("count") && <SelectItem value="count">Количество записей</SelectItem>}
                           </SelectContent>
                         </Select>
                       </div>
@@ -558,6 +565,11 @@ export function CustomWidgetBuilderDialog({
                           ))}</SelectContent>
                         </Select>
                       </div>
+                    )}
+                    {metricKey === "builder.prices" && builderAggregation === "average" && (
+                      <p className="text-xs text-muted-foreground">
+                        Средняя цена считается только для одной валюты и единицы цены. Сгруппируйте по ним или задайте точные фильтры.
+                      </p>
                     )}
                     {builderDimensions.find((field) => field.key === builderDimension)?.kind === "date" && (
                       <div className="grid gap-2">

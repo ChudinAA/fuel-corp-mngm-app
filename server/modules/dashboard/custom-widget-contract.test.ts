@@ -126,6 +126,8 @@ test("recent-record widgets expose only curated fields and bounded row counts", 
     "builder.movement",
     "builder.logistics",
     "builder.exchange_advances",
+    "builder.prices",
+    "builder.delivery",
   ];
   const recordSourceKeys = [
     "records.opt",
@@ -154,6 +156,8 @@ test("recent-record widgets expose only curated fields and bounded row counts", 
     ["builder.movement", "movement.view"],
     ["builder.logistics", "transportation.view"],
     ["builder.exchange_advances", "exchange-advances.view"],
+    ["builder.prices", "prices.view"],
+    ["builder.delivery", "delivery.view"],
     ["records.movement", "movement.view"],
     ["records.exchange_deals", "exchange-deals.view"],
     ["records.exchange_railway", "exchange-deals.view"],
@@ -242,4 +246,60 @@ test("custom widget builders restrict dimensions, measures, operators, and filte
     visualization: "bar",
     defaultConfig: base,
   }).success, true);
+});
+
+test("price and delivery builders restrict their aggregates and protect price currencies", () => {
+  const prices = getCustomWidgetMetric("builder.prices")!;
+  const delivery = getCustomWidgetMetric("builder.delivery")!;
+  const priceConfig = {
+    range: "custom" as const,
+    from: "2026-01-01",
+    to: "2026-01-31",
+    builder: {
+      dimension: "product",
+      measure: "price",
+      aggregation: "average" as const,
+      filters: [
+        { field: "currency", operator: "eq" as const, value: "RUB" },
+        { field: "priceUnit", operator: "eq" as const, value: "tonne" },
+      ],
+    },
+  };
+  assert.equal(customWidgetSupportsConfig(prices, "bar", priceConfig), true);
+  assert.equal(customWidgetSupportsConfig(prices, "bar", {
+    ...priceConfig,
+    builder: { ...priceConfig.builder, filters: [] },
+  }), false);
+  assert.equal(customWidgetSupportsConfig(prices, "bar", {
+    ...priceConfig,
+    builder: {
+      ...priceConfig.builder,
+      filters: [{ field: "currency", operator: "eq", value: "RUB" }],
+    },
+  }), false);
+  assert.equal(customWidgetSupportsConfig(prices, "bar", {
+    ...priceConfig,
+    builder: { ...priceConfig.builder, aggregation: "sum" },
+  }), false);
+  assert.equal(customWidgetSupportsConfig(prices, "bar", {
+    ...priceConfig,
+    builder: { dimension: "currency", aggregation: "count", filters: [] },
+  }), true);
+  assert.equal(customWidgetSupportsConfig(prices, "bar", {
+    ...priceConfig,
+    builder: {
+      dimension: "currency",
+      measure: "price",
+      aggregation: "average",
+      filters: [{ field: "priceUnit", operator: "eq", value: "tonne" }],
+    },
+  }), true);
+  assert.equal(customWidgetSupportsConfig(delivery, "bar", {
+    ...priceConfig,
+    builder: { dimension: "carrier", measure: "costPerTonne", aggregation: "average", filters: [] },
+  }), true);
+  assert.equal(customWidgetSupportsConfig(delivery, "bar", {
+    ...priceConfig,
+    builder: { dimension: "carrier", measure: "costPerTonne", aggregation: "sum", filters: [] },
+  }), false);
 });
