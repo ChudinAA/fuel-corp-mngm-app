@@ -191,7 +191,21 @@ function getProductTypeLabel(productType: string | null) {
   return "Без продукта";
 }
 
-export default function CustomDashboardWidget({ widgetKey, config, dashboardPeriod, isEditMode, onEdit, onRemove }: WidgetProps) {
+function getHiddenSeries(configValue: unknown) {
+  return Array.isArray(configValue)
+    ? configValue.filter((value): value is string => typeof value === "string")
+    : [];
+}
+
+export default function CustomDashboardWidget({
+  widgetKey,
+  config,
+  dashboardPeriod,
+  isEditMode,
+  onEdit,
+  onRemove,
+  onConfigChange,
+}: WidgetProps) {
   const [isMonthlyEconomics, setIsMonthlyEconomics] = useState(config?.metricKey === "warehouse.monthly_stock_economics");
   const [isExpenseExecution, setIsExpenseExecution] = useState(Array.isArray(config?.basisIds));
   const [isBasisPlanFact, setIsBasisPlanFact] = useState(config?.metricKey === BASIS_PLAN_FACT_METRIC);
@@ -203,8 +217,12 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
     Array.isArray(config?.basisIds) ? config.basisIds.filter((id: unknown): id is string => typeof id === "string") : [],
   );
   const [stockSeriesMode, setStockSeriesMode] = useState<"total" | "warehouse_product">("warehouse_product");
-  const [hiddenWarehouseProductSeries, setHiddenWarehouseProductSeries] = useState<string[]>([]);
-  const [hiddenComparisonSeries, setHiddenComparisonSeries] = useState<string[]>([]);
+  const [hiddenWarehouseProductSeries, setHiddenWarehouseProductSeries] = useState<string[]>(
+    () => getHiddenSeries(config?.hiddenWarehouseProductSeries),
+  );
+  const [hiddenComparisonSeries, setHiddenComparisonSeries] = useState<string[]>(
+    () => getHiddenSeries(config?.hiddenComparisonSeries),
+  );
   const [expandedFleetCarriers, setExpandedFleetCarriers] = useState<Set<string>>(() => new Set());
   const params = new URLSearchParams();
   for (const key of ["range", "from", "to", "historyFrom", "historyTo", "basisId", "groupBy"] as const) {
@@ -290,6 +308,11 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
     );
   }, [config?.basisIds, config?.metricKey, query.data?.metricKey]);
 
+  useEffect(() => {
+    setHiddenWarehouseProductSeries(getHiddenSeries(config?.hiddenWarehouseProductSeries));
+    setHiddenComparisonSeries(getHiddenSeries(config?.hiddenComparisonSeries));
+  }, [config?.hiddenWarehouseProductSeries, config?.hiddenComparisonSeries]);
+
   const basisOptionsQuery = useQuery<CustomWidgetBasisOption[]>({
     queryKey: ["/api/dashboard/widgets/custom/bases"],
     queryFn: async () => {
@@ -343,9 +366,18 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
     color: `hsl(${(index * 67 + 18) % 360} 65% 48%)`,
   }));
   const toggleComparisonSeries = (label: string) => {
-    setHiddenComparisonSeries((current) => current.includes(label)
-      ? current.filter((item) => item !== label)
-      : [...current, label]);
+    const nextHiddenSeries = hiddenComparisonSeries.includes(label)
+      ? hiddenComparisonSeries.filter((item) => item !== label)
+      : [...hiddenComparisonSeries, label];
+    setHiddenComparisonSeries(nextHiddenSeries);
+    onConfigChange?.({ ...config, hiddenComparisonSeries: nextHiddenSeries });
+  };
+  const toggleWarehouseProductSeries = (key: string) => {
+    const nextHiddenSeries = hiddenWarehouseProductSeries.includes(key)
+      ? hiddenWarehouseProductSeries.filter((item) => item !== key)
+      : [...hiddenWarehouseProductSeries, key];
+    setHiddenWarehouseProductSeries(nextHiddenSeries);
+    onConfigChange?.({ ...config, hiddenWarehouseProductSeries: nextHiddenSeries });
   };
   return (
     <BaseWidget
@@ -813,11 +845,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                           type="button"
                           aria-pressed={!hidden}
                           aria-label={`${hidden ? "Показать" : "Скрыть"} линию ${item.label}`}
-                          onClick={() => setHiddenWarehouseProductSeries((current) => (
-                            current.includes(item.key)
-                              ? current.filter((key) => key !== item.key)
-                              : [...current, item.key]
-                          ))}
+                          onClick={() => toggleWarehouseProductSeries(item.key)}
                           className={`inline-flex items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-accent ${
                             hidden ? "text-muted-foreground line-through" : ""
                           }`}

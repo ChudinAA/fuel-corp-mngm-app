@@ -49,3 +49,35 @@ test("saved dashboard positions follow the visible order without overlapping row
   ]);
   assert.deepEqual(payload.widgets[0].config, { source: "legacy" });
 });
+
+test("saved hidden series remain isolated to their dashboard widget", () => {
+  const widgets = [
+    {
+      id: "custom-first",
+      widgetKey: "custom-opt-first",
+      x: 0,
+      y: 0,
+      w: 6,
+      h: 3,
+      config: { hiddenComparisonSeries: ["2026-01"], hiddenWarehouseProductSeries: ["warehouse-a"] },
+    },
+    {
+      id: "custom-second",
+      widgetKey: "custom-opt-second",
+      x: 0,
+      y: 3,
+      w: 6,
+      h: 3,
+      config: { hiddenComparisonSeries: ["2026-02"] },
+    },
+  ];
+
+  const payload = buildDashboardConfiguration(widgets);
+  assert.deepEqual(payload.widgets.map(({ id, config }) => ({ id, config })), [
+    {
+      id: "custom-first",
+      config: { hiddenComparisonSeries: ["2026-01"], hiddenWarehouseProductSeries: ["warehouse-a"] },
+    },
+    { id: "custom-second", config: { hiddenComparisonSeries: ["2026-02"] } },
+  ]);
+});
