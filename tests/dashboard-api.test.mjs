@@ -203,6 +203,12 @@ test("dashboard configurations and templates remain personal and permission-filt
        ($1, 'issue', NULL, -4, 0, 4, 100, '2026-01-25', 'dashboard_plan_fact_test')`,
     [warehouseRows.rows[0].id],
   );
+  await pool.query(
+    `INSERT INTO plan_entries (warehouse_id, date, type, volume_tonnes, basis_id)
+     VALUES ($1, '2026-02-10', 'income', 9, $2),
+            ($1, '2026-02-11', 'expense', 6, $2)`,
+    [warehouseRows.rows[0].id, bases.rows[0].id],
+  );
   const allowedLikWarehouse = warehouseRows.rows.find(
     (row) => row.name === `dashboard-warehouse-allowed-lik-${testSuffix}`,
   );
@@ -551,6 +557,62 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(basisBPlanFact("ПВКЖ").actualIncomeTonnes, basisAPvkj.actualIncomeTonnes);
   assert.equal(basisBPlanFact("Без продукта").actualIncomeTonnes, basisAUnclassified.actualIncomeTonnes);
 
+  const basisEmptyMonthComparison = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "planning.plan_fact_by_basis",
+      visualization: "bar",
+      config: {
+        ...customConfig,
+        basisIds: [bases.rows[0].id],
+        compareFrom: "2025-12-01",
+        compareTo: "2025-12-31",
+      },
+    }),
+  });
+  assert.equal(basisEmptyMonthComparison.response.status, 200);
+  assert.ok(basisEmptyMonthComparison.body.comparisonSeries.length > 0,
+    "an empty comparison month should still return zero-valued series");
+  assert.ok(basisEmptyMonthComparison.body.comparisonSeries.every((row) => (
+    row.plannedIncomeTonnes === 0
+    && row.actualIncomeTonnes === 0
+    && row.plannedExpenseTonnes === 0
+    && row.actualExpenseTonnes === 0
+  )), "empty comparison month should show zero for every plan/fact measure");
+  const basisPreviousMonthComparison = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "planning.plan_fact_by_basis",
+      visualization: "bar",
+      config: {
+        ...customConfig,
+        from: "2026-02-01",
+        to: "2026-02-28",
+        basisIds: [bases.rows[0].id],
+        compareFrom: "2026-01-01",
+        compareTo: "2026-01-31",
+      },
+    }),
+  });
+  assert.equal(basisPreviousMonthComparison.response.status, 200);
+  const basisFebruaryKerosene = basisPreviousMonthComparison.body.series.find(
+    (row) => row.label === `${bases.rows[0].name} · Керосин`,
+  );
+  const basisJanuaryKerosene = basisPreviousMonthComparison.body.comparisonSeries.find(
+    (row) => row.label === `${bases.rows[0].name} · Керосин`,
+  );
+  assert.deepEqual(
+    [basisFebruaryKerosene.plannedIncomeTonnes, basisFebruaryKerosene.actualIncomeTonnes,
+      basisFebruaryKerosene.plannedExpenseTonnes, basisFebruaryKerosene.actualExpenseTonnes],
+    [9, 0, 6, 0],
+  );
+  assert.deepEqual(
+    [basisJanuaryKerosene.plannedIncomeTonnes, basisJanuaryKerosene.actualIncomeTonnes,
+      basisJanuaryKerosene.plannedExpenseTonnes, basisJanuaryKerosene.actualExpenseTonnes],
+    [5, 5, 3, 2],
+    "the comparison series should contain the previous month's plan/fact values",
+  );
+
   const basisExpenseExecutionPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({
@@ -613,6 +675,39 @@ test("dashboard configurations and templates remain personal and permission-filt
     [warehousePlanFact("Без продукта").plannedIncomeTonnes, warehousePlanFact("Без продукта").plannedExpenseTonnes,
       warehousePlanFact("Без продукта").actualIncomeTonnes, warehousePlanFact("Без продукта").actualExpenseTonnes],
     [0, 0, 8, 4],
+  );
+  const warehousePreviousMonthComparison = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "planning.plan_fact_by_warehouse",
+      visualization: "bar",
+      config: {
+        ...customConfig,
+        from: "2026-02-01",
+        to: "2026-02-28",
+        warehouseIds: [warehouseRows.rows[0].id],
+        compareFrom: "2026-01-01",
+        compareTo: "2026-01-31",
+      },
+    }),
+  });
+  assert.equal(warehousePreviousMonthComparison.response.status, 200);
+  const warehouseFebruaryKerosene = warehousePreviousMonthComparison.body.series.find(
+    (row) => row.label === `${warehouseRows.rows[0].name} · Керосин`,
+  );
+  const warehouseJanuaryKerosene = warehousePreviousMonthComparison.body.comparisonSeries.find(
+    (row) => row.label === `${warehouseRows.rows[0].name} · Керосин`,
+  );
+  assert.deepEqual(
+    [warehouseFebruaryKerosene.plannedIncomeTonnes, warehouseFebruaryKerosene.actualIncomeTonnes,
+      warehouseFebruaryKerosene.plannedExpenseTonnes, warehouseFebruaryKerosene.actualExpenseTonnes],
+    [9, 0, 6, 0],
+  );
+  assert.deepEqual(
+    [warehouseJanuaryKerosene.plannedIncomeTonnes, warehouseJanuaryKerosene.actualIncomeTonnes,
+      warehouseJanuaryKerosene.plannedExpenseTonnes, warehouseJanuaryKerosene.actualExpenseTonnes],
+    [7, 5, 4, 2],
+    "warehouse comparison should retain the previous month's distinct values",
   );
   const restrictedWarehousePlanFactPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",

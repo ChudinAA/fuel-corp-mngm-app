@@ -22,22 +22,65 @@ interface PlanFactChartProps {
   series: PlanFactPoint[];
   mode: "expense" | "warehouse";
   height?: number;
+  primaryPeriodStart?: string;
+  comparisonSeries?: PlanFactPoint[];
+  comparisonPeriodStart?: string;
 }
 
-export function PlanFactChart({ series, mode, height = 220 }: PlanFactChartProps) {
-  const chartData = series.map((point) => ({
-    label: point.label,
-    plannedIncomeTonnes: point.plannedIncomeTonnes ?? 0,
-    actualIncomeTonnes: point.actualIncomeTonnes ?? 0,
-    plannedExpenseTonnes: point.plannedExpenseTonnes ?? 0,
-    actualExpenseTonnes: point.actualExpenseTonnes ?? 0,
-  }));
-  const formatTooltip = (value: unknown) => `${formatDashboardNumber(value as number | string)} т`;
+function formatMonthLabel(periodStart?: string) {
+  if (!periodStart) return "";
+  const month = new Intl.DateTimeFormat("ru-RU", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${periodStart}T00:00:00.000Z`));
+  return `${month[0]?.toLocaleUpperCase("ru-RU") ?? ""}${month.slice(1)}`;
+}
+
+export function PlanFactChart({
+  series,
+  mode,
+  height = 220,
+  primaryPeriodStart,
+  comparisonSeries,
+  comparisonPeriodStart,
+}: PlanFactChartProps) {
+  const hasComparison = comparisonSeries !== undefined;
+  const comparisonByLabel = new Map((comparisonSeries ?? []).map((point) => [point.label, point]));
+  const primaryByLabel = new Map(series.map((point) => [point.label, point]));
+  const labels = [...new Set([...series.map((point) => point.label), ...(comparisonSeries ?? []).map((point) => point.label)])];
+  const chartData = labels.map((label) => {
+    const current = primaryByLabel.get(label);
+    const comparison = comparisonByLabel.get(label);
+    return {
+      label,
+      plannedIncomeTonnes: current?.plannedIncomeTonnes ?? 0,
+      actualIncomeTonnes: current?.actualIncomeTonnes ?? 0,
+      plannedExpenseTonnes: current?.plannedExpenseTonnes ?? 0,
+      actualExpenseTonnes: current?.actualExpenseTonnes ?? 0,
+      comparisonPlannedIncomeTonnes: comparison?.plannedIncomeTonnes ?? 0,
+      comparisonActualIncomeTonnes: comparison?.actualIncomeTonnes ?? 0,
+      comparisonPlannedExpenseTonnes: comparison?.plannedExpenseTonnes ?? 0,
+      comparisonActualExpenseTonnes: comparison?.actualExpenseTonnes ?? 0,
+    };
+  });
+  const primaryMonth = formatMonthLabel(primaryPeriodStart);
+  const comparisonMonth = formatMonthLabel(comparisonPeriodStart);
+  const formatTooltip = (value: unknown, name: string) => [
+    `${formatDashboardNumber(value as number | string)} т`,
+    name,
+  ] as const;
+  const periodName = (measure: string, month: string) => `${measure}${month ? ` · ${month}` : ""}`;
+  const chartLabel = mode === "expense"
+    ? "Сравнение плана и факта расходов"
+    : "Сравнение плана и факта поступлений и расходов";
 
   return (
-    <div className="w-full" style={{ height }} role="img" aria-label={mode === "expense"
-      ? "Сравнение плана и факта расходов"
-      : "Сравнение плана и факта поступлений и расходов"}
+    <div
+      className="w-full"
+      style={{ height }}
+      role="img"
+      aria-label={`${chartLabel}${primaryMonth ? ` за ${primaryMonth}` : ""}${hasComparison && comparisonMonth ? ` и ${comparisonMonth}` : ""}`}
     >
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={chartData} margin={{ top: 8, right: 12, bottom: 8, left: 0 }}>
@@ -48,15 +91,29 @@ export function PlanFactChart({ series, mode, height = 220 }: PlanFactChartProps
           <Legend wrapperStyle={{ fontSize: 11 }} />
           {mode === "expense" ? (
             <>
-              <Bar dataKey="plannedExpenseTonnes" name="План расходов" fill="hsl(var(--chart-1, 220 70% 50%))" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="actualExpenseTonnes" name="Факт расходов" fill="hsl(var(--chart-2, 160 60% 45%))" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="plannedExpenseTonnes" name={periodName("План расходов", primaryMonth)} fill="hsl(var(--chart-1, 220 70% 50%))" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="actualExpenseTonnes" name={periodName("Факт расходов", primaryMonth)} fill="hsl(var(--chart-2, 160 60% 45%))" radius={[3, 3, 0, 0]} />
+              {hasComparison && (
+                <>
+                  <Bar dataKey="comparisonPlannedExpenseTonnes" name={periodName("План расходов", comparisonMonth)} fill="hsl(var(--chart-1, 220 70% 50%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill="hsl(var(--chart-2, 160 60% 45%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                </>
+              )}
             </>
           ) : (
             <>
-              <Bar dataKey="plannedIncomeTonnes" name="План поступлений" fill="hsl(var(--chart-1, 220 70% 50%))" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="actualIncomeTonnes" name="Факт поступлений" fill="hsl(var(--chart-2, 160 60% 45%))" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="plannedExpenseTonnes" name="План расходов" fill="hsl(var(--chart-3, 35 80% 55%))" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="actualExpenseTonnes" name="Факт расходов" fill="hsl(var(--chart-4, 0 70% 55%))" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="plannedIncomeTonnes" name={periodName("План поступлений", primaryMonth)} fill="hsl(var(--chart-1, 220 70% 50%))" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="actualIncomeTonnes" name={periodName("Факт поступлений", primaryMonth)} fill="hsl(var(--chart-2, 160 60% 45%))" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="plannedExpenseTonnes" name={periodName("План расходов", primaryMonth)} fill="hsl(var(--chart-3, 35 80% 55%))" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="actualExpenseTonnes" name={periodName("Факт расходов", primaryMonth)} fill="hsl(var(--chart-4, 0 70% 55%))" radius={[3, 3, 0, 0]} />
+              {hasComparison && (
+                <>
+                  <Bar dataKey="comparisonPlannedIncomeTonnes" name={periodName("План поступлений", comparisonMonth)} fill="hsl(var(--chart-1, 220 70% 50%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="comparisonActualIncomeTonnes" name={periodName("Факт поступлений", comparisonMonth)} fill="hsl(var(--chart-2, 160 60% 45%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="comparisonPlannedExpenseTonnes" name={periodName("План расходов", comparisonMonth)} fill="hsl(var(--chart-3, 35 80% 55%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill="hsl(var(--chart-4, 0 70% 55%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                </>
+              )}
             </>
           )}
         </BarChart>

@@ -506,6 +506,7 @@ export class DashboardStorage implements IDashboardStorage {
     };
     const value = aggregate(result.series);
     let previousPeriod = "previousPeriod" in result ? result.previousPeriod : undefined;
+    let comparisonSeries: typeof result.series | undefined;
     if (config.compareFrom && config.compareTo
       && result.metric.periodType !== "snapshot"
       && result.metric.periodType !== "records") {
@@ -527,6 +528,10 @@ export class DashboardStorage implements IDashboardStorage {
           compareTo: undefined,
         };
       const comparison = await queryCustomWidgetMetric(widget.metricKey, comparisonConfig, userId);
+      if (widget.metricKey === "planning.plan_fact_by_basis"
+        || widget.metricKey === "planning.plan_fact_by_warehouse") {
+        comparisonSeries = comparison.series;
+      }
       previousPeriod = {
         startDate: comparison.startDate,
         endDate: comparison.endDate,
@@ -545,6 +550,7 @@ export class DashboardStorage implements IDashboardStorage {
       endDate: result.endDate,
       value,
       series: result.series,
+      ...(comparisonSeries ? { comparisonSeries } : {}),
       ...("stockProductTypes" in result ? {
         stockProductTypes: result.stockProductTypes,
         planningScope: result.planningScope,

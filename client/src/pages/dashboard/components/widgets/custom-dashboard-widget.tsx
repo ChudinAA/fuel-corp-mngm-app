@@ -41,6 +41,7 @@ interface CustomWidgetData {
   startDate: string;
   endDate: string;
   value: number;
+  comparisonSeries?: PlanFactPoint[];
   stockProductTypes?: Array<"kerosene" | "pvkj">;
   planningScope?: "warehouse";
   warehouseProductSeries?: Array<{
@@ -428,6 +429,9 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                   series={data.series as PlanFactPoint[]}
                   mode="warehouse"
                   height={240}
+                  primaryPeriodStart={data.startDate}
+                  comparisonSeries={data.comparisonSeries}
+                  comparisonPeriodStart={data.previousPeriod?.startDate}
                 />
               ) : data.series.length ? (
                 <div className="overflow-auto">
