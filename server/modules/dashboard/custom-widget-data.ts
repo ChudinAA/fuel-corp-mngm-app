@@ -24,11 +24,13 @@ import {
 import { planEntries } from "../planning/entities/planning";
 import { PlanningStorage } from "../planning/storage/planning-storage";
 import {
+  logisticsMonthlySyncs,
   logisticsPlanRoutes,
   logisticsTransportUnits,
   logisticsVehicleAvailability,
 } from "../logistics-plan/entities/logistics-plan";
-import { logisticsCarriers, logisticsVehicles } from "../logistics/entities/logistics";
+import { logisticsCarriers, logisticsTrailers, logisticsVehicles } from "../logistics/entities/logistics";
+import { calculateFleetVehicleLoad, inclusiveDateRange } from "./fleet-load-calculations";
 import { railwayStations, railwayTariffs } from "../railway/entities/railway";
 import { exchangeAdvanceTransactions } from "../exchange-advances/entities/exchange-advances";
 import { movement } from "../movement/entities/movement";
@@ -1816,6 +1818,8 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       id: logisticsVehicles.id,
       carrierName: logisticsCarriers.name,
       regNumber: logisticsVehicles.regNumber,
+      capacityTonnes: logisticsVehicles.capacityTonnes,
+      capacityM3: logisticsVehicles.capacityM3,
     })
       .from(logisticsVehicles)
       .leftJoin(logisticsCarriers, eq(logisticsVehicles.carrierId, logisticsCarriers.id))
@@ -1830,6 +1834,8 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       db.select({
         vehicleId: logisticsVehicleAvailability.vehicleId,
         type: logisticsVehicleAvailability.type,
+        dateFrom: logisticsVehicleAvailability.dateFrom,
+        dateTo: logisticsVehicleAvailability.dateTo,
       })
         .from(logisticsVehicleAvailability)
         .where(and(
@@ -1841,6 +1847,8 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       db.select({
         id: logisticsTransportUnits.id,
         vehicleId: logisticsTransportUnits.vehicleId,
+        trailerId: logisticsTransportUnits.trailerId,
+        trailerCapacityM3: logisticsTransportUnits.trailerCapacityM3,
       })
         .from(logisticsTransportUnits)
         .where(and(
@@ -1848,8 +1856,18 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           eq(logisticsTransportUnits.isActive, true),
           isNull(logisticsTransportUnits.deletedAt),
         )),
-      db.select({ transportUnitId: logisticsPlanRoutes.transportUnitId })
+      db.select({
+        id: logisticsPlanRoutes.id,
+        transportUnitId: logisticsPlanRoutes.transportUnitId,
+        cargoVolumeTonnes: logisticsPlanRoutes.cargoVolumeTonnes,
+        dateStart: logisticsPlanRoutes.dateStart,
+        dateEnd: logisticsPlanRoutes.dateEnd,
+        periodFrom: logisticsPlanRoutes.periodFrom,
+        periodTo: logisticsPlanRoutes.periodTo,
+        averageDensity: logisticsMonthlySyncs.averageDensity,
+      })
         .from(logisticsPlanRoutes)
+        .leftJoin(logisticsMonthlySyncs, eq(logisticsPlanRoutes.syncId, logisticsMonthlySyncs.id))
         .where(and(
           eq(logisticsPlanRoutes.type, "route"),
           isNull(logisticsPlanRoutes.deletedAt),
@@ -1858,17 +1876,44 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         )),
     ]);
     const currentRouteUnits = new Set(routes.map((route) => route.transportUnitId).filter((id): id is string => Boolean(id)));
-    const unitsByVehicle = new Map<string, string[]>();
+    const unitsByVehicle = new Map<string, typeof units>();
     for (const unit of units) {
       if (!unit.vehicleId) continue;
-      unitsByVehicle.set(unit.vehicleId, [...(unitsByVehicle.get(unit.vehicleId) ?? []), unit.id]);
+      unitsByVehicle.set(unit.vehicleId, [...(unitsByVehicle.get(unit.vehicleId) ?? []), unit]);
     }
-    const availabilityByVehicle = new Map<string, string[]>();
+    const vehicleIdByUnitId = new Map(units.map((unit) => [unit.id, unit.vehicleId]));
+    const availabilityByVehicle = new Map<string, typeof availability>();
     for (const row of availability) {
       if (!row.vehicleId) continue;
-      availabilityByVehicle.set(row.vehicleId, [...(availabilityByVehicle.get(row.vehicleId) ?? []), row.type]);
+      availabilityByVehicle.set(row.vehicleId, [...(availabilityByVehicle.get(row.vehicleId) ?? []), row]);
+    }
+    const routesByVehicle = new Map<string, typeof routes>();
+    for (const route of routes) {
+      if (!route.transportUnitId) continue;
+      const vehicleId = vehicleIdByUnitId.get(route.transportUnitId);
+      if (!vehicleId) continue;
+      routesByVehicle.set(vehicleId, [...(routesByVehicle.get(vehicleId) ?? []), route]);
     }
     if (metric.key === "logistics.fleet_load_by_carrier") {
+      const [trailers, periodSyncs] = await Promise.all([
+        db.select({
+          id: logisticsTrailers.id,
+          capacityTonnes: logisticsTrailers.capacityTonnes,
+          capacityM3: logisticsTrailers.capacityM3,
+        }).from(logisticsTrailers),
+        db.select({
+          averageDensity: logisticsMonthlySyncs.averageDensity,
+        })
+          .from(logisticsMonthlySyncs)
+          .where(and(
+            eq(logisticsMonthlySyncs.status, "active"),
+            sql`COALESCE(${logisticsMonthlySyncs.periodFrom}, ${startDate}::timestamp) < ${periodEndExclusive}::date`,
+            sql`COALESCE(${logisticsMonthlySyncs.periodTo}, ${endDate}::timestamp) >= ${startDate}::date`,
+          ))
+          .orderBy(desc(logisticsMonthlySyncs.createdAt)),
+      ]);
+      const trailersById = new Map(trailers.map((trailer) => [trailer.id, trailer]));
+      const periodDensity = Number(periodSyncs[0]?.averageDensity);
       const carrierCounts = new Map<string, {
         vehicleCount: number;
         loadedVehicleCount: number;
@@ -1876,7 +1921,17 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         repairVehicleCount: number;
         maintenanceVehicleCount: number;
         routeCount: number;
+        occupiedHours: number;
+        availableHours: number;
+        usedCapacityTonnesHours: number;
+        availableCapacityTonnesHours: number;
+        repairUnavailableHours: number;
+        maintenanceUnavailableHours: number;
+        otherUnavailableHours: number;
+        vehiclesWithoutCapacityCount: number;
       }>();
+      const period = inclusiveDateRange(startDate, endDate);
+      if (!period) return { metric, startDate, endDate, series: [] };
       for (const vehicle of vehicles) {
         const carrier = vehicle.carrierName || "Без перевозчика";
         const row = carrierCounts.get(carrier) ?? {
@@ -1886,16 +1941,90 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           repairVehicleCount: 0,
           maintenanceVehicleCount: 0,
           routeCount: 0,
+          occupiedHours: 0,
+          availableHours: 0,
+          usedCapacityTonnesHours: 0,
+          availableCapacityTonnesHours: 0,
+          repairUnavailableHours: 0,
+          maintenanceUnavailableHours: 0,
+          otherUnavailableHours: 0,
+          vehiclesWithoutCapacityCount: 0,
         };
         row.vehicleCount += 1;
-        const inactiveTypes = availabilityByVehicle.get(vehicle.id) ?? [];
+        const vehicleAvailability = availabilityByVehicle.get(vehicle.id) ?? [];
         const assignedUnits = unitsByVehicle.get(vehicle.id) ?? [];
-        const assignedUnitCount = assignedUnits.filter((unitId) => currentRouteUnits.has(unitId)).length;
-        row.routeCount += assignedUnitCount;
-        if (inactiveTypes.includes("repair")) row.repairVehicleCount += 1;
-        else if (inactiveTypes.some((type) => type === "maintenance" || type === "to")) row.maintenanceVehicleCount += 1;
-        else if (assignedUnitCount) row.loadedVehicleCount += 1;
-        else row.idleVehicleCount += 1;
+        const vehicleRoutes = routesByVehicle.get(vehicle.id) ?? [];
+        const repairIntervals = vehicleAvailability
+          .filter((item) => item.type === "repair")
+          .map((item) => inclusiveDateRange(item.dateFrom, item.dateTo))
+          .filter((interval): interval is NonNullable<typeof interval> => interval !== null);
+        const maintenanceIntervals = vehicleAvailability
+          .filter((item) => item.type === "maintenance" || item.type === "to")
+          .map((item) => inclusiveDateRange(item.dateFrom, item.dateTo))
+          .filter((interval): interval is NonNullable<typeof interval> => interval !== null);
+        const otherUnavailableIntervals = vehicleAvailability
+          .filter((item) => item.type !== "repair" && item.type !== "maintenance" && item.type !== "to")
+          .map((item) => inclusiveDateRange(item.dateFrom, item.dateTo))
+          .filter((interval): interval is NonNullable<typeof interval> => interval !== null);
+        const routeIntervals = vehicleRoutes.flatMap((route) => {
+          const routeStart = route.dateStart ?? route.periodFrom;
+          const routeEnd = route.dateEnd ?? route.dateStart ?? route.periodTo ?? route.periodFrom;
+          if (!routeStart || !routeEnd) return [];
+          const interval = inclusiveDateRange(routeStart, routeEnd);
+          return interval
+            ? [{ ...interval, cargoTonnes: Number(route.cargoVolumeTonnes ?? 0) }]
+            : [];
+        });
+        const trailerCapacities = assignedUnits.map((unit) => {
+          const trailer = unit.trailerId ? trailersById.get(unit.trailerId) : undefined;
+          const capacityTonnes = Number(trailer?.capacityTonnes);
+          if (Number.isFinite(capacityTonnes) && capacityTonnes > 0) return capacityTonnes;
+          const capacityM3 = Number(
+            unit.trailerCapacityM3 ?? trailer?.capacityM3 ?? vehicle.capacityM3,
+          );
+          const routeDensity = vehicleRoutes
+            .map((route) => Number(route.averageDensity))
+            .find((density) => Number.isFinite(density) && density > 0);
+          const density = routeDensity && routeDensity > 0 ? routeDensity : periodDensity;
+          return Number.isFinite(capacityM3) && capacityM3 > 0
+            && Number.isFinite(density) && density > 0
+            ? capacityM3 * density
+            : 0;
+        }).filter((capacity) => capacity > 0);
+        if (!assignedUnits.length) {
+          const capacityM3 = Number(vehicle.capacityM3);
+          const density = Number.isFinite(periodDensity) && periodDensity > 0 ? periodDensity : 0;
+          if (capacityM3 > 0 && density > 0) trailerCapacities.push(capacityM3 * density);
+        }
+        const vehicleCapacityTonnes = Number(vehicle.capacityTonnes);
+        const capacityTonnes = Number.isFinite(vehicleCapacityTonnes) && vehicleCapacityTonnes > 0
+          ? vehicleCapacityTonnes
+          : trailerCapacities.length
+            ? Math.max(...trailerCapacities)
+            : null;
+        const vehicleLoad = calculateFleetVehicleLoad({
+          period,
+          repairIntervals,
+          maintenanceIntervals,
+          otherUnavailableIntervals,
+          routes: routeIntervals,
+          capacityTonnes,
+        });
+        row.routeCount += new Set(vehicleRoutes.map((route) => route.id)).size;
+        row.occupiedHours += vehicleLoad.occupiedHours;
+        row.availableHours += vehicleLoad.availableHours;
+        row.usedCapacityTonnesHours += vehicleLoad.usedCapacityTonnesHours;
+        row.availableCapacityTonnesHours += vehicleLoad.availableCapacityTonnesHours;
+        row.repairUnavailableHours += vehicleLoad.repairUnavailableHours;
+        row.maintenanceUnavailableHours += vehicleLoad.maintenanceUnavailableHours;
+        row.otherUnavailableHours += vehicleLoad.otherUnavailableHours;
+        if (capacityTonnes === null) row.vehiclesWithoutCapacityCount += 1;
+        if (repairIntervals.length) row.repairVehicleCount += 1;
+        if (maintenanceIntervals.length) row.maintenanceVehicleCount += 1;
+        if (!repairIntervals.length && !maintenanceIntervals.length) {
+          if (vehicleLoad.hasRoute) row.loadedVehicleCount += 1;
+          else row.idleVehicleCount += 1;
+        }
         carrierCounts.set(carrier, row);
       }
       return {
@@ -1904,21 +2033,27 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         endDate,
         series: [...carrierCounts].map(([label, counts]) => ({
           label,
-          value: counts.vehicleCount ? counts.loadedVehicleCount / counts.vehicleCount * 100 : 0,
+          value: counts.availableHours ? counts.occupiedHours / counts.availableHours * 100 : 0,
+          timeUtilizationPercent: counts.availableHours
+            ? counts.occupiedHours / counts.availableHours * 100
+            : 0,
+          capacityUtilizationPercent: counts.availableCapacityTonnesHours
+            ? counts.usedCapacityTonnesHours / counts.availableCapacityTonnesHours * 100
+            : null,
           ...counts,
         })),
       };
     }
     const counts = new Map<string, number>();
     for (const vehicle of vehicles) {
-      const inactiveType = availabilityByVehicle.get(vehicle.id) ?? [];
+      const inactiveType = (availabilityByVehicle.get(vehicle.id) ?? []).map((row) => row.type);
       const status = inactiveType.includes("repair")
         ? "Ремонт"
         : inactiveType.some((type) => type === "maintenance" || type === "to")
           ? "Техническое обслуживание"
           : inactiveType.length
             ? "Недоступна"
-            : (unitsByVehicle.get(vehicle.id) ?? []).some((unitId) => currentRouteUnits.has(unitId))
+            : (unitsByVehicle.get(vehicle.id) ?? []).some((unit) => currentRouteUnits.has(unit.id))
               ? "На линии"
               : "Простаивает";
       const label = config.breakdownBy === "carrier"

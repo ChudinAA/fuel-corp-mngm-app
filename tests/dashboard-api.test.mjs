@@ -812,8 +812,8 @@ test("dashboard configurations and templates remain personal and permission-filt
     [`dashboard-carrier-${testSuffix}`],
   );
   const fleetVehicles = await pool.query(
-    `INSERT INTO logistics_vehicles (carrier_id, reg_number, is_active)
-     VALUES ($1, $2, true), ($1, $3, true), ($1, $4, true)
+    `INSERT INTO logistics_vehicles (carrier_id, reg_number, capacity_tonnes, is_active)
+     VALUES ($1, $2, 10, true), ($1, $3, 10, true), ($1, $4, 10, true)
      RETURNING id, reg_number`,
     [dashboardCarrier.rows[0].id, `DASH-${testSuffix.slice(0, 4)}-1`, `DASH-${testSuffix.slice(0, 4)}-2`, `DASH-${testSuffix.slice(0, 4)}-3`],
   );
@@ -830,9 +830,12 @@ test("dashboard configurations and templates remain personal and permission-filt
   );
   await pool.query(
     `INSERT INTO logistics_plan_routes
-       (transport_unit_id, type, status, from_entity_name, to_entity_name, date_start, date_end, is_unplanned, is_late)
-     VALUES ($1, 'route', 'manual', 'Аэропорт А', 'Аэропорт Б', '2026-01-12', '2026-01-13', false, false),
-            (NULL, 'route', 'manual', 'Аэропорт В', 'Аэропорт Г', '2026-01-08', '2026-01-09', true, true)`,
+       (transport_unit_id, type, status, from_entity_name, to_entity_name, date_start, date_end,
+        cargo_volume_tonnes, is_unplanned, is_late)
+     VALUES ($1, 'route', 'manual', 'Аэропорт А', 'Аэропорт Б', '2026-01-12', '2026-01-13', 8, false, false),
+            ($1, 'route', 'manual', 'Аэропорт А', 'Аэропорт Б', '2026-01-12', '2026-01-13', 4, false, false),
+            ($1, 'route', 'manual', 'Аэропорт А', 'Аэропорт В', '2026-01-13', '2026-01-14', 3, false, false),
+            (NULL, 'route', 'manual', 'Аэропорт В', 'Аэропорт Г', '2026-01-08', '2026-01-09', 2, true, true)`,
     [fleetUnits.rows[0].id],
   );
   const fleetLoadPreview = await api("/api/dashboard/widgets/custom/preview", {
@@ -853,7 +856,10 @@ test("dashboard configurations and templates remain personal and permission-filt
       carrierLoad.repairVehicleCount],
     [3, 1, 1, 1],
   );
-  assert.ok(Math.abs(carrierLoad.value - 100 / 3) < 1e-9);
+  assert.ok(Math.abs(carrierLoad.timeUtilizationPercent - (3 / 82 * 100)) < 1e-9);
+  assert.ok(Math.abs(carrierLoad.capacityUtilizationPercent - (19 / 820 * 100)) < 1e-9);
+  assert.equal(carrierLoad.routeCount, 3);
+  assert.equal(carrierLoad.repairUnavailableHours, 11 * 24);
   const weeklyPlanPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({
@@ -865,7 +871,7 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(weeklyPlanPreview.response.status, 200);
   assert.equal(weeklyPlanPreview.body.startDate, "2026-01-01");
   assert.equal(weeklyPlanPreview.body.endDate, "2026-01-31");
-  assert.equal(weeklyPlanPreview.body.value, 2);
+  assert.equal(weeklyPlanPreview.body.value, 4);
   const unplannedRoutesPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({
@@ -931,7 +937,7 @@ test("dashboard configurations and templates remain personal and permission-filt
     filters: [],
   });
   assert.equal(logisticsBuilderPreview.response.status, 200);
-  assert.equal(logisticsBuilderPreview.body.value, 2);
+  assert.equal(logisticsBuilderPreview.body.value, 4);
   const advancesBuilderPreview = await previewBuilderSource("builder.exchange_advances", {
     dimension: "seller",
     measure: "amount",

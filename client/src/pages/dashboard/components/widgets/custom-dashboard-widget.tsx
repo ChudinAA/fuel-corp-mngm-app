@@ -67,6 +67,14 @@ interface CustomWidgetData {
     repairVehicleCount?: number;
     maintenanceVehicleCount?: number;
     routeCount?: number;
+    timeUtilizationPercent?: number;
+    capacityUtilizationPercent?: number | null;
+    occupiedHours?: number;
+    availableHours?: number;
+    repairUnavailableHours?: number;
+    maintenanceUnavailableHours?: number;
+    otherUnavailableHours?: number;
+    vehiclesWithoutCapacityCount?: number;
     periodStart?: string | null;
     periodEnd?: string | null;
     isLate?: boolean;
@@ -95,6 +103,10 @@ interface CustomWidgetBasisOption {
 function formatValue(value: number, unit: string) {
   const formatted = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(value);
   return unit ? `${formatted} ${unit}` : formatted;
+}
+
+function formatVehicleDays(hours: number | undefined) {
+  return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format((hours ?? 0) / 24);
 }
 
 function formatChangeValue(value: number, unit: string) {
@@ -470,30 +482,52 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
           {data.metricKey === FLEET_LOAD_METRIC ? (
             data.series.length ? (
               <div className="space-y-2">
-                <p className="text-xs text-muted-foreground">Загрузка за период дашборда: {data.startDate} — {data.endDate}</p>
+                <div className="space-y-1 text-xs text-muted-foreground">
+                  <p>Загрузка за период дашборда: {data.startDate} — {data.endDate}</p>
+                  <p>Пересекающиеся маршруты учитываются один раз. Ремонт, ТО и другие ограничения вычитаются из доступного времени и вместимости.</p>
+                </div>
                 <div className="max-h-56 overflow-auto">
-                  <table className="w-full text-xs">
+                  <table className="w-full min-w-[720px] text-xs">
                     <thead className="sticky top-0 bg-background text-left text-muted-foreground">
                       <tr>
                         <th className="p-2 font-medium">Перевозчик</th>
-                        <th className="p-2 text-right font-medium">Загрузка</th>
+                        <th className="p-2 text-right font-medium">Занятое время</th>
+                        <th className="p-2 text-right font-medium">Использование вместимости</th>
                         <th className="p-2 text-right font-medium">Машины</th>
                         <th className="p-2 text-right font-medium">На линии</th>
                         <th className="p-2 text-right font-medium">Простой</th>
-                        <th className="p-2 text-right font-medium">Ремонт / ТО</th>
+                        <th className="p-2 text-right font-medium">Ремонт</th>
+                        <th className="p-2 text-right font-medium">ТО</th>
                       </tr>
                     </thead>
                     <tbody>{data.series.map((point) => (
                       <tr key={point.label} className="border-t">
                         <td className="p-2">{point.label}</td>
-                        <td className="p-2 text-right tabular-nums">{formatValue(point.value, "%")}</td>
+                        <td className="p-2 text-right tabular-nums">{formatValue(point.timeUtilizationPercent ?? point.value, "%")}</td>
+                        <td className="p-2 text-right tabular-nums">
+                          {point.capacityUtilizationPercent == null
+                            ? "Нет данных"
+                            : formatValue(point.capacityUtilizationPercent, "%")}
+                        </td>
                         <td className="p-2 text-right tabular-nums">{point.vehicleCount ?? 0}</td>
                         <td className="p-2 text-right tabular-nums">{point.loadedVehicleCount ?? 0}</td>
                         <td className="p-2 text-right tabular-nums">{point.idleVehicleCount ?? 0}</td>
-                        <td className="p-2 text-right tabular-nums">{point.repairVehicleCount ?? 0} / {point.maintenanceVehicleCount ?? 0}</td>
+                        <td className="p-2 text-right tabular-nums">
+                          {point.repairVehicleCount ?? 0}
+                          <span className="block text-muted-foreground">{formatVehicleDays(point.repairUnavailableHours)} маш.-дн.</span>
+                        </td>
+                        <td className="p-2 text-right tabular-nums">
+                          {point.maintenanceVehicleCount ?? 0}
+                          <span className="block text-muted-foreground">{formatVehicleDays(point.maintenanceUnavailableHours)} маш.-дн.</span>
+                        </td>
                       </tr>
                     ))}</tbody>
                   </table>
+                  {data.series.some((point) => (point.vehiclesWithoutCapacityCount ?? 0) > 0) && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Для части машин не задана вместимость в тоннах или вместимость в м³ без плотности, поэтому она не включена в расчёт использования вместимости.
+                    </p>
+                  )}
                 </div>
               </div>
             ) : <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">Нет активных машин за выбранный период.</p>
