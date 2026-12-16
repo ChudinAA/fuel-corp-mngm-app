@@ -837,10 +837,6 @@ export class PlanningStorage implements IPlanningStorage {
       eq(warehouses.isActive, true),
       isNull(warehouses.deletedAt),
     ];
-    const uniqueWarehouseBases = db.selectDistinct({
-      warehouseId: warehouseBases.warehouseId,
-      baseId: warehouseBases.baseId,
-    }).from(warehouseBases).as("unique_warehouse_bases");
     const [basisRows, plannedRows, actualRows] = await Promise.all([
       db.select({ id: bases.id, name: bases.name })
         .from(bases)
@@ -884,10 +880,10 @@ export class PlanningStorage implements IPlanningStorage {
       })
         .from(warehouseTransactions)
         .innerJoin(warehouses, eq(warehouseTransactions.warehouseId, warehouses.id))
-        .innerJoin(uniqueWarehouseBases, eq(uniqueWarehouseBases.warehouseId, warehouses.id))
+        .innerJoin(warehouseBases, eq(warehouseBases.warehouseId, warehouses.id))
         .where(and(
           isNull(warehouseTransactions.deletedAt),
-          inArray(uniqueWarehouseBases.baseId, basisIds),
+          inArray(warehouseBases.baseId, basisIds),
           sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) >= ${dateFrom}::date`,
           sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) <= ${dateTo}::date`,
           or(
@@ -896,7 +892,7 @@ export class PlanningStorage implements IPlanningStorage {
           ),
           ...activeWarehouseConditions,
         ))
-        .groupBy(uniqueWarehouseBases.baseId, warehouseTransactions.productType),
+        .groupBy(warehouseBases.baseId, warehouseTransactions.productType),
     ]);
     const plannedByBasisProduct = new Map<string, string>(
       plannedRows.map((row) => [`${row.basisId}:${row.productType ?? "__unclassified"}`, row.tonnes]),

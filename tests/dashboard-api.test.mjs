@@ -183,7 +183,11 @@ test("dashboard configurations and templates remain personal and permission-filt
         balance_after_tonnes, average_cost_after_per_tonne, transaction_date, source_type)
      VALUES
        ($1, 'inventory', 'kerosene', 4, 0, 4, 100, '2026-01-20', 'dashboard_plan_fact_test'),
-       ($1, 'inventory', 'kerosene', -2, 0, 2, 100, '2026-01-21', 'dashboard_plan_fact_test')`,
+       ($1, 'inventory', 'kerosene', -2, 0, 2, 100, '2026-01-21', 'dashboard_plan_fact_test'),
+       ($1, 'receipt', 'pvkj', 6, 0, 6, 100, '2026-01-22', 'dashboard_plan_fact_test'),
+       ($1, 'issue', 'pvkj', -3, 0, 3, 100, '2026-01-23', 'dashboard_plan_fact_test'),
+       ($1, 'receipt', NULL, 8, 0, 8, 100, '2026-01-24', 'dashboard_plan_fact_test'),
+       ($1, 'issue', NULL, -4, 0, 4, 100, '2026-01-25', 'dashboard_plan_fact_test')`,
     [warehouseRows.rows[0].id],
   );
   const allowedLikWarehouse = warehouseRows.rows.find(
@@ -497,15 +501,71 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(basisPlanFactPreview.response.status, 200);
   assert.equal(basisPlanFactPreview.body.startDate, "2026-01-01");
   assert.equal(basisPlanFactPreview.body.endDate, "2026-01-31");
-  const basisAPlanFact = basisPlanFactPreview.body.series.find((row) => row.label === bases.rows[0].name);
-  const basisBPlanFact = basisPlanFactPreview.body.series.find((row) => row.label === bases.rows[1].name);
+  const basisAPlanFact = (product) => basisPlanFactPreview.body.series.find(
+    (row) => row.label === `${bases.rows[0].name} · ${product}`,
+  );
+  const basisBPlanFact = (product) => basisPlanFactPreview.body.series.find(
+    (row) => row.label === `${bases.rows[1].name} · ${product}`,
+  );
+  const basisAKerosene = basisAPlanFact("Керосин");
   assert.deepEqual(
-    [basisAPlanFact.plannedIncomeTonnes, basisAPlanFact.actualIncomeTonnes, basisAPlanFact.plannedExpenseTonnes, basisAPlanFact.actualExpenseTonnes, basisAPlanFact.incomeCompletionPercent],
+    [basisAKerosene.plannedIncomeTonnes, basisAKerosene.actualIncomeTonnes,
+      basisAKerosene.plannedExpenseTonnes, basisAKerosene.actualExpenseTonnes,
+      basisAKerosene.incomeCompletionPercent],
     [5, 5, 3, 2, 100],
   );
-  assert.ok(Math.abs(basisAPlanFact.expenseCompletionPercent - 200 / 3) < 1e-9);
-  assert.equal(basisBPlanFact.actualIncomeTonnes, basisAPlanFact.actualIncomeTonnes,
+  assert.ok(Math.abs(basisAKerosene.expenseCompletionPercent - 200 / 3) < 1e-9);
+  const basisAPvkj = basisAPlanFact("ПВКЖ");
+  assert.deepEqual(
+    [basisAPvkj.plannedIncomeTonnes, basisAPvkj.plannedExpenseTonnes,
+      basisAPvkj.actualIncomeTonnes, basisAPvkj.actualExpenseTonnes],
+    [0, 0, 6, 3],
+    "PVKJ actuals must stay out of the kerosene plan/fact row",
+  );
+  const basisAUnclassified = basisAPlanFact("Без продукта");
+  assert.deepEqual(
+    [basisAUnclassified.plannedIncomeTonnes, basisAUnclassified.plannedExpenseTonnes,
+      basisAUnclassified.actualIncomeTonnes, basisAUnclassified.actualExpenseTonnes],
+    [0, 0, 8, 4],
+    "actuals without product_type must have a separate plan/fact row",
+  );
+  assert.equal(basisBPlanFact("Керосин").actualIncomeTonnes, basisAKerosene.actualIncomeTonnes,
     "a shared warehouse's fact is visible under each linked airport, without adding a duplicated airport grand total");
+  assert.equal(basisBPlanFact("ПВКЖ").actualIncomeTonnes, basisAPvkj.actualIncomeTonnes);
+  assert.equal(basisBPlanFact("Без продукта").actualIncomeTonnes, basisAUnclassified.actualIncomeTonnes);
+
+  const basisExpenseExecutionPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "planning.expense_execution_by_basis",
+      visualization: "table",
+      config: { ...customConfig, basisIds: [bases.rows[0].id] },
+    }),
+  });
+  assert.equal(basisExpenseExecutionPreview.response.status, 200);
+  const basisExpenseKerosene = basisExpenseExecutionPreview.body.series.find(
+    (row) => row.label === `${bases.rows[0].name} · Керосин`,
+  );
+  const basisExpensePvkj = basisExpenseExecutionPreview.body.series.find(
+    (row) => row.label === `${bases.rows[0].name} · ПВКЖ`,
+  );
+  const basisExpenseUnclassified = basisExpenseExecutionPreview.body.series.find(
+    (row) => row.label === `${bases.rows[0].name} · Без продукта`,
+  );
+  assert.deepEqual(
+    [basisExpenseKerosene.plannedExpenseTonnes, basisExpenseKerosene.actualExpenseTonnes],
+    [3, 2],
+  );
+  assert.deepEqual(
+    [basisExpensePvkj.plannedExpenseTonnes, basisExpensePvkj.actualExpenseTonnes],
+    [0, 3],
+    "PVKJ actual expenses must remain separate in airport expense execution",
+  );
+  assert.deepEqual(
+    [basisExpenseUnclassified.plannedExpenseTonnes, basisExpenseUnclassified.actualExpenseTonnes],
+    [0, 4],
+    "unclassified actual expenses must remain separate in airport expense execution",
+  );
   const warehousePlanFactPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({
@@ -517,10 +577,25 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(warehousePlanFactPreview.response.status, 200);
   assert.equal(warehousePlanFactPreview.body.startDate, "2026-01-01");
   assert.equal(warehousePlanFactPreview.body.endDate, "2026-01-31");
+  const warehousePlanFact = (product) => warehousePlanFactPreview.body.series.find(
+    (row) => row.label === `${warehouseRows.rows[0].name} · ${product}`,
+  );
+  const warehouseKerosene = warehousePlanFact("Керосин");
   assert.deepEqual(
-    [warehousePlanFactPreview.body.series[0].plannedIncomeTonnes, warehousePlanFactPreview.body.series[0].actualIncomeTonnes,
-      warehousePlanFactPreview.body.series[0].plannedExpenseTonnes, warehousePlanFactPreview.body.series[0].actualExpenseTonnes],
+    [warehouseKerosene.plannedIncomeTonnes, warehouseKerosene.actualIncomeTonnes,
+      warehouseKerosene.plannedExpenseTonnes, warehouseKerosene.actualExpenseTonnes],
     [7, 5, 4, 2],
+    "warehouse plan totals must include the kerosene plan and exclude other products' facts",
+  );
+  assert.deepEqual(
+    [warehousePlanFact("ПВКЖ").plannedIncomeTonnes, warehousePlanFact("ПВКЖ").plannedExpenseTonnes,
+      warehousePlanFact("ПВКЖ").actualIncomeTonnes, warehousePlanFact("ПВКЖ").actualExpenseTonnes],
+    [0, 0, 6, 3],
+  );
+  assert.deepEqual(
+    [warehousePlanFact("Без продукта").plannedIncomeTonnes, warehousePlanFact("Без продукта").plannedExpenseTonnes,
+      warehousePlanFact("Без продукта").actualIncomeTonnes, warehousePlanFact("Без продукта").actualExpenseTonnes],
+    [0, 0, 8, 4],
   );
   const restrictedWarehousePlanFactPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",

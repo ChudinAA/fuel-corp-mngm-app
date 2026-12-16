@@ -1388,19 +1388,15 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       if (!accessibleWarehouseIds.length) return { metric, startDate, endDate, series: [] };
       const endExclusiveForPlan = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
         .toISOString().slice(0, 10);
-      const uniqueWarehouseBases = db.selectDistinct({
-        warehouseId: warehouseBases.warehouseId,
-        baseId: warehouseBases.baseId,
-      }).from(warehouseBases).as("dashboard_unique_warehouse_bases");
       const [basisRows, plannedRows, actualRows] = await Promise.all([
         db.select({ id: bases.id, name: bases.name })
           .from(bases)
-          .innerJoin(uniqueWarehouseBases, eq(uniqueWarehouseBases.baseId, bases.id))
+          .innerJoin(warehouseBases, eq(warehouseBases.baseId, bases.id))
           .where(and(
             inArray(bases.id, config.basisIds),
             eq(bases.isActive, true),
             isNull(bases.deletedAt),
-            inArray(uniqueWarehouseBases.warehouseId, accessibleWarehouseIds),
+            inArray(warehouseBases.warehouseId, accessibleWarehouseIds),
           ))
           .groupBy(bases.id, bases.name)
           .orderBy(bases.name),
@@ -1424,7 +1420,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           ))
           .groupBy(planEntries.basisId, planEntries.type, planEntries.productType),
         db.select({
-          basisId: uniqueWarehouseBases.baseId,
+          basisId: warehouseBases.baseId,
           productType: warehouseTransactions.productType,
           incomeTonnes: sql<string>`COALESCE(SUM(CASE
             WHEN ${warehouseTransactions.transactionType} IN ('receipt', 'transfer_in') THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
@@ -1439,10 +1435,10 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         })
           .from(warehouseTransactions)
           .innerJoin(warehouses, eq(warehouseTransactions.warehouseId, warehouses.id))
-          .innerJoin(uniqueWarehouseBases, eq(uniqueWarehouseBases.warehouseId, warehouses.id))
+          .innerJoin(warehouseBases, eq(warehouseBases.warehouseId, warehouses.id))
           .where(and(
             isNull(warehouseTransactions.deletedAt),
-            inArray(uniqueWarehouseBases.baseId, config.basisIds),
+            inArray(warehouseBases.baseId, config.basisIds),
             inArray(warehouses.id, accessibleWarehouseIds),
             eq(warehouses.isActive, true),
             isNull(warehouses.deletedAt),
@@ -1453,7 +1449,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
               isNull(warehouseTransactions.productType),
             ),
           ))
-          .groupBy(uniqueWarehouseBases.baseId, warehouseTransactions.productType),
+          .groupBy(warehouseBases.baseId, warehouseTransactions.productType),
       ]);
       const planned = new Map<string, number>();
       for (const row of plannedRows) {
