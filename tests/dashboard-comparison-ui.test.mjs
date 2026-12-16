@@ -1,0 +1,451 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import pg from "pg";
+import WebSocket from "ws";
+import { skipFirstRunOnboarding } from "./helpers/skip-first-run-onboarding.mjs";
+
+const { Pool } = pg;
+const baseUrl = process.env.E2E_BASE_URL;
+const email = process.env.E2E_ADMIN_EMAIL;
+const password = process.env.E2E_ADMIN_PASSWORD;
+const suffix = randomUUID();
+const today = new Date();
+const currentMonthStart = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
+const firstDealDate = `${currentMonthStart.slice(0, 8)}05`;
+const secondDealDate = `${currentMonthStart.slice(0, 8)}15`;
+const widgetName = `Сравнение показателей ${suffix.slice(0, 8)}`;
+const tableName = `Таблица показателей ${suffix.slice(0, 8)}`;
+let pool;
+let browser;
+let profileDir;
+let cdp;
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+after(async () => {
+  cdp?.close();
+  if (browser && browser.exitCode === null && browser.signalCode === null) {
+    try {
+      process.kill(-browser.pid, "SIGTERM");
+    } catch {
+      browser.kill("SIGTERM");
+    }
+    await Promise.race([
+      new Promise((resolve) => browser.once("exit", resolve)),
+      delay(3_000).then(() => {
+        try {
+          process.kill(-browser.pid, "SIGKILL");
+        } catch {
+          browser?.kill("SIGKILL");
+        }
+      }),
+    ]);
+  }
+  if (pool) {
+    await pool.end();
+    pool = undefined;
+  }
+  if (profileDir) {
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try {
+        await rm(profileDir, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if (!["ENOTEMPTY", "EBUSY", "EPERM"].includes(error.code) || attempt === 5) {
+          throw error;
+        }
+        await delay(250);
+      }
+    }
+  }
+});
+
+async function waitFor(description, predicate, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      last = await cdp.evaluate(`(() => {
+        const dialog = document.querySelector('[role="dialog"]');
+        return {
+          path: location.pathname,
+          body: document.body?.innerText ?? "",
+          dialog: dialog?.innerText ?? "",
+          auth: !!document.querySelector('[data-testid="button-login"]'),
+        };
+      })()`);
+      if (await predicate(last)) return last;
+    } catch {
+      // Navigation and React transitions can briefly replace the execution context.
+    }
+    await delay(150);
+  }
+  throw new Error(`Timed out waiting for ${description}; page state: ${JSON.stringify(last)}`);
+}
+
+async function clickButton(label, scope = "document") {
+  const clicked = await cdp.evaluate(`(() => {
+    const root = ${scope === "dialog" ? 'document.querySelector(\'[role="dialog"]\')' : "document"};
+    const button = [...(root?.querySelectorAll("button") ?? [])]
+      .find((item) => item.innerText.trim() === ${JSON.stringify(label)} && !item.disabled);
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(clicked, true, `Could not click button "${label}"`);
+}
+
+async function openSelect(selector, description) {
+  const focused = await cdp.evaluate(`(() => {
+    const trigger = document.querySelector(${JSON.stringify(selector)});
+    if (!trigger || trigger.getAttribute("aria-disabled") === "true") return false;
+    trigger.focus();
+    return document.activeElement === trigger;
+  })()`);
+  assert.equal(focused, true, `Could not focus ${description}`);
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter" });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter" });
+}
+
+async function selectOption(selector, value, description, currentLabel, optionLabel = currentLabel) {
+  const current = await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ""`);
+  if (currentLabel && current.includes(currentLabel)) return;
+  await openSelect(selector, description);
+  await waitFor(`${description} options`, async () => cdp.evaluate(`document.querySelectorAll('[role="option"]').length > 0`));
+  const selected = await cdp.evaluate(`(() => {
+    const option = [...document.querySelectorAll('[role="option"]')].find((item) =>
+      item.getAttribute("data-value") === ${JSON.stringify(value)}
+      || item.innerText.trim() === ${JSON.stringify(optionLabel)}
+    );
+    if (!option) return false;
+    option.click();
+    return true;
+  })()`);
+  assert.equal(selected, true, `Could not select ${description}`);
+}
+
+async function clickCheckboxByLabel(labelText) {
+  const clicked = await cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    const label = [...(dialog?.querySelectorAll("label") ?? [])]
+      .find((item) => item.innerText.includes(${JSON.stringify(labelText)}));
+    const checkbox = label?.querySelector('[role="checkbox"]');
+    if (!checkbox || checkbox.getAttribute("aria-disabled") === "true") return false;
+    checkbox.click();
+    return true;
+  })()`);
+  assert.equal(clicked, true, `Could not select measure "${labelText}"`);
+}
+
+async function setInput(selector, value) {
+  const changed = await cdp.evaluate(`(() => {
+    const input = document.querySelector(${JSON.stringify(selector)});
+    if (!(input instanceof HTMLInputElement)) return false;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+  assert.equal(changed, true, `Could not set ${selector}`);
+}
+
+async function createComparisonWidget({ name, visualization }) {
+  await clickButton("Создать новый виджет");
+  await waitFor("custom widget builder", (page) => page.dialog.includes("Создать свой виджет"));
+  await selectOption('[data-testid="custom-widget-module"]', "opt", "wholesale data module", "ОПТ", "ОПТ");
+  await selectOption(
+    '[data-testid="custom-widget-metric"]',
+    "builder.opt",
+    "custom wholesale metric",
+    "Настраиваемые данные: сделки ОПТ",
+  );
+  const initialSource = await cdp.evaluate(`(() => ({
+    module: document.querySelector('[data-testid="custom-widget-module"]')?.innerText ?? "",
+    metric: document.querySelector('[data-testid="custom-widget-metric"]')?.innerText ?? "",
+  }))()`);
+  assert.match(initialSource.module, /ОПТ/);
+  assert.match(initialSource.metric, /Настраиваемые данные: сделки ОПТ/);
+  await clickButton("Далее", "dialog");
+
+  await waitFor("custom widget configuration", (page) => page.dialog.includes("Ось и группировка"));
+  await selectOption('[data-testid="custom-widget-dimension"]', "basis", "basis grouping", "База", "База");
+  await selectOption('[aria-label="Поле показателя"]', "amount", "amount measure", "Сумма, ₽", "Сумма, ₽");
+  await waitFor("unit compatibility warning", (page) => page.dialog.includes("Несовместимые единицы нельзя объединять"));
+  const incompatible = await cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    const label = [...(dialog?.querySelectorAll("label") ?? [])]
+      .find((item) => item.innerText.includes("Объём, т"));
+    const checkbox = label?.querySelector('[role="checkbox"]');
+    return {
+      warning: label?.innerText ?? "",
+      blocked: checkbox?.getAttribute("aria-disabled") === "true" || checkbox?.hasAttribute("data-disabled"),
+    };
+  })()`);
+  assert.match(incompatible.warning, /единицы не совпадают/);
+  assert.equal(incompatible.blocked, true, "a tonne measure must be blocked next to a ruble measure");
+
+  await clickCheckboxByLabel("Прибыль, ₽");
+  await waitFor("compatible profit measure selection", async () => cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    const label = [...(dialog?.querySelectorAll("label") ?? [])]
+      .find((item) => item.innerText.includes("Прибыль, ₽"));
+    return label?.querySelector('[role="checkbox"]')?.getAttribute("aria-checked") === "true";
+  })()`));
+  await clickButton("Далее", "dialog");
+
+  await waitFor("widget preview", (page) => page.dialog.includes("Форма отображения"));
+  await selectOption(
+    '[data-testid="custom-widget-visualization"]',
+    visualization,
+    `${visualization} visualization`,
+    visualization === "line" ? "Линейный график" : "Таблица",
+    visualization === "line" ? "Линейный график" : "Таблица",
+  );
+  if (visualization === "line") {
+    await waitFor("preview series, legend, and lines", async () => cdp.evaluate(`(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      const legend = dialog?.querySelector('[aria-label="Показатели графика"]');
+      const lines = dialog?.querySelectorAll(".recharts-line-curve");
+      const text = dialog?.innerText ?? "";
+      return Boolean(legend
+        && text.includes("Сумма, ₽")
+        && text.includes("Прибыль, ₽")
+        && (lines?.length ?? 0) >= 2);
+    })()`));
+  } else {
+    await waitFor("preview comparison table", async () => cdp.evaluate(`(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      const table = dialog?.querySelector("table");
+      const text = table?.innerText ?? "";
+      const rows = table?.querySelectorAll("tbody tr");
+      return Boolean(
+        table
+        && text.includes("Сумма, ₽")
+        && text.includes("Прибыль, ₽")
+        && text.includes(${JSON.stringify(`comparison-basis-a-${suffix}`)})
+        && text.includes(${JSON.stringify(`comparison-basis-b-${suffix}`)})
+        && (rows?.length ?? 0) >= 4
+      );
+    })()`));
+  }
+
+  await clickButton("Далее", "dialog");
+  await waitFor("widget naming step", (page) => page.dialog.includes("Добавить на дашборд"));
+  await setInput("#custom-widget-name", name);
+  await clickButton("Добавить на дашборд", "dialog");
+  await waitFor(`saved widget "${name}"`, (page) => !page.dialog && page.body.includes(name), 30_000);
+}
+
+test("browser renders comparison chart and table series and blocks incompatible units", async () => {
+  assert.ok(baseUrl, "E2E_BASE_URL is required");
+  assert.ok(email, "E2E_ADMIN_EMAIL is required");
+  assert.ok(password, "E2E_ADMIN_PASSWORD is required");
+  pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+  let login = await fetch(new URL("/api/auth/login", baseUrl), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  if (login.status === 401) {
+    const registration = await fetch(new URL("/api/auth/register", baseUrl), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        password,
+        confirmPassword: password,
+        firstName: "Dashboard",
+        lastName: "Browser Test",
+      }),
+    });
+    assert.equal(registration.status, 201, "could not create the isolated dashboard test account");
+    login = await fetch(new URL("/api/auth/login", baseUrl), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+  }
+  assert.equal(login.status, 200, "could not log in to the isolated dashboard test account");
+  const sessionCookie = login.headers.get("set-cookie")?.split(";", 1)[0];
+  assert.ok(sessionCookie, "login did not return a session cookie");
+  const user = await pool.query("SELECT id FROM users WHERE email = $1", [email]);
+  assert.ok(user.rows[0]?.id, "isolated dashboard account was not saved");
+
+  const role = await pool.query(
+    "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
+    [`dashboard-comparison-ui-${suffix}`, ["opt.view"]],
+  );
+  await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [role.rows[0].id, user.rows[0].id]);
+  const bases = await pool.query(
+    "INSERT INTO bases (name, base_type) VALUES ($1, 'wholesale'), ($2, 'wholesale') RETURNING id, name",
+    [`comparison-basis-a-${suffix}`, `comparison-basis-b-${suffix}`],
+  );
+  const supplier = await pool.query(
+    "INSERT INTO suppliers (name) VALUES ($1) RETURNING id",
+    [`comparison-supplier-${suffix}`],
+  );
+  const buyer = await pool.query(
+    "INSERT INTO customers (name, module) VALUES ($1, 'wholesale') RETURNING id",
+    [`comparison-buyer-${suffix}`],
+  );
+  await pool.query(
+    `INSERT INTO opt (supplier_id, buyer_id, deal_date, basis_id, quantity_tonnes, sale_amount, profit)
+     VALUES ($1, $2, $3, $4, 1, 120, 12),
+            ($1, $2, $5, $6, 2, 240, 48)`,
+    [supplier.rows[0].id, buyer.rows[0].id, firstDealDate, bases.rows[0].id, secondDealDate, bases.rows[1].id],
+  );
+  await skipFirstRunOnboarding(baseUrl, { email, password });
+
+  profileDir = await mkdtemp(path.join(os.tmpdir(), "dashboard-comparison-ui-"));
+  const chromium = process.env.CHROMIUM_PATH || "/repl/tools/bin/chromium";
+  browser = spawn(chromium, [
+    "--headless=new",
+    "--no-sandbox",
+    "--disable-setuid-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-gpu",
+    "--remote-debugging-address=127.0.0.1",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${profileDir}`,
+    "about:blank",
+  ], { stdio: "ignore", detached: true });
+
+  const portFile = path.join(profileDir, "DevToolsActivePort");
+  const startupDeadline = Date.now() + 15_000;
+  let port;
+  while (Date.now() < startupDeadline) {
+    try {
+      port = Number((await readFile(portFile, "utf8")).split(/\r?\n/)[0]);
+      if (port > 0) break;
+    } catch {
+      if (browser.exitCode !== null) throw new Error("Chromium exited before exposing DevTools.");
+      await delay(100);
+    }
+  }
+  assert.ok(port, "Chromium did not expose a DevTools port");
+
+  let target;
+  while (Date.now() < startupDeadline && !target) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      target = (await response.json()).find((item) => item.type === "page" && item.url === "about:blank");
+    } catch {
+      await delay(100);
+    }
+  }
+  assert.ok(target, "Chromium did not expose an application page");
+
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  const pending = new Map();
+  let nextId = 0;
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Timed out connecting to Chromium DevTools.")), 10_000);
+    socket.once("open", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    socket.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+  socket.on("message", (raw) => {
+    const message = JSON.parse(raw.toString());
+    const request = pending.get(message.id);
+    if (!request) return;
+    pending.delete(message.id);
+    message.error ? request.reject(new Error(message.error.message)) : request.resolve(message.result);
+  });
+  cdp = {
+    send(method, params = {}) {
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        socket.send(JSON.stringify({ id, method, params }));
+      });
+    },
+    async evaluate(expression) {
+      const result = await this.send("Runtime.evaluate", {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (result.exceptionDetails) {
+        throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+      }
+      return result.result?.value;
+    },
+    close() { socket.close(); },
+  };
+
+  await cdp.send("Page.enable");
+  await cdp.send("Runtime.enable");
+  await cdp.send("Network.enable");
+  const [cookieName, ...cookieValue] = sessionCookie.split("=");
+  const cookieResult = await cdp.send("Network.setCookie", {
+    name: cookieName,
+    value: cookieValue.join("="),
+    url: baseUrl,
+    httpOnly: true,
+    sameSite: "Lax",
+  });
+  assert.equal(cookieResult.success, true, "could not set the authenticated browser session");
+  await cdp.send("Page.navigate", { url: new URL("/dashboard", baseUrl).toString() });
+  await waitFor("authenticated dashboard", (page) =>
+    page.path === "/dashboard" && !page.auth && page.body.includes("Создать новый виджет"), 45_000);
+
+  await createComparisonWidget({ name: widgetName, visualization: "line" });
+  const savedChartExpression = `(() => {
+    const title = [...document.querySelectorAll("div")].find((item) =>
+      item.childElementCount === 0 && item.innerText.trim() === ${JSON.stringify(widgetName)}
+    );
+    const card = title?.closest('[class*="rounded-xl"], [class*="rounded-lg"]') ?? title?.parentElement?.parentElement?.parentElement;
+    const text = card?.innerText ?? "";
+    const lines = card?.querySelectorAll(".recharts-line-curve");
+    return {
+      found: Boolean(title && text.includes("Сумма, ₽") && text.includes("Прибыль, ₽")),
+      lineCount: lines?.length ?? 0,
+      svg: card?.querySelector("svg")?.outerHTML?.slice(0, 1800) ?? "",
+    };
+  })()`;
+  await waitFor("saved comparison legend", async () => {
+    const state = await cdp.evaluate(savedChartExpression);
+    return state?.found;
+  });
+  const savedChart = await cdp.evaluate(savedChartExpression);
+  assert.equal(savedChart.found, true, "saved chart must show both comparison legend entries");
+  assert.ok(
+    savedChart.lineCount >= 2,
+    `saved chart must render separate comparison lines: ${JSON.stringify(savedChart)}`,
+  );
+
+  await createComparisonWidget({ name: tableName, visualization: "table" });
+  const savedTableExpression = `(() => {
+    const title = [...document.querySelectorAll("div")].find((item) =>
+      item.childElementCount === 0 && item.innerText.trim() === ${JSON.stringify(tableName)}
+    );
+    const card = title?.closest('[class*="rounded-xl"], [class*="rounded-lg"]') ?? title?.parentElement?.parentElement?.parentElement;
+    const table = card?.querySelector("table");
+    const text = table?.innerText ?? "";
+    return {
+      found: Boolean(table && text.includes("Серия") && text.includes("Сумма, ₽") && text.includes("Прибыль, ₽")),
+      text,
+      rowCount: table?.querySelectorAll("tbody tr").length ?? 0,
+    };
+  })()`;
+  await waitFor("saved comparison table rows", async () => {
+    const state = await cdp.evaluate(savedTableExpression);
+    return state?.found;
+  });
+  const savedTable = await cdp.evaluate(savedTableExpression);
+  assert.equal(savedTable.found, true, `saved table must show separately labeled measure rows: ${savedTable.text}`);
+  assert.ok(savedTable.text.includes(`comparison-basis-a-${suffix}`), "saved table must retain the first group");
+  assert.ok(savedTable.text.includes(`comparison-basis-b-${suffix}`), "saved table must retain the second group");
+  assert.ok(savedTable.rowCount >= 4, "saved table must contain each measure for both groups");
+});

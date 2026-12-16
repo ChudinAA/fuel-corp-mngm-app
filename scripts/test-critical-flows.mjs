@@ -153,6 +153,16 @@ async function main({ createDatabase, run }) {
       console.log("Dashboard API test passed.");
       return;
     }
+    if (process.argv.includes("--only-dashboard-ui")) {
+      await run(
+        process.execPath,
+        ["--test", "tests/dashboard-comparison-ui.test.mjs"],
+        appEnv,
+      );
+      await stopApp();
+      console.log("Dashboard comparison browser test passed.");
+      return;
+    }
     if (process.argv.includes("--only-planning-ui") || process.argv.includes("--only-planning")) {
       await run(
         process.execPath,

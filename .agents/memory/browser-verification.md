@@ -57,6 +57,12 @@ When a value is displayed inside an input, assert its `.value` or accessible lab
 
 **How to apply:** use a field-specific selector and inspect `.value` for form values; use visible text assertions only for rendered labels and content.
 
+For Radix Select controls, focus the trigger and send Enter through the browser input channel before selecting an option from its portal.
+
+**Why:** synthetic clicks and pointer events did not open the selector in the headless browser, while keyboard activation reliably exposed its options.
+
+**How to apply:** use keyboard activation for Select triggers, then assert or choose the visible option; do not assume a DOM click opened the list.
+
 After triggering a UI mutation, do not immediately query the same record once and treat a missing result as a product failure; the save request may still be in flight.
 
 **Why:** the planning comment test occasionally fetched before its POST completed, although the comment appeared in the database moments later.

@@ -10,6 +10,7 @@ const integrationOwnedTests = new Set([
   "tests/onboarding-api.test.mjs",
   "tests/activity-api.test.mjs",
   "tests/dashboard-api.test.mjs",
+  "tests/dashboard-comparison-ui.test.mjs",
   "tests/assistant-analytics.test.mjs",
   "tests/1c-integration-api.test.mjs",
   "tests/1c-integration-ui.test.mjs",
