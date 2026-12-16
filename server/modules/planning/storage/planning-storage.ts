@@ -217,6 +217,7 @@ export class PlanningStorage implements IPlanningStorage {
       .insert(planEntries)
       .values({
         ...data,
+        productType: "kerosene",
         ...normalizePlanningVolumeFields(data),
         ...normalizePlanningBalanceFields(data),
       })
@@ -233,6 +234,9 @@ export class PlanningStorage implements IPlanningStorage {
   ): Promise<PlanEntry | undefined> {
     const existing = await this.getPlanEntry(id);
     if (!existing) return undefined;
+    if (data.productType !== undefined && data.productType !== "kerosene") {
+      throw new Error("В планировании можно указывать только керосин");
+    }
     preservePlanningScope(existing, data);
     await validatePlanningScope({ ...existing, ...data });
 
@@ -852,6 +856,7 @@ export class PlanningStorage implements IPlanningStorage {
         .orderBy(asc(bases.name)),
       db.select({
         basisId: planEntries.basisId,
+        productType: planEntries.productType,
         tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC))), 0)::text`,
       })
         .from(planEntries)
@@ -865,9 +870,10 @@ export class PlanningStorage implements IPlanningStorage {
           lt(planEntries.date, endExclusive),
           ...activeWarehouseConditions,
         ))
-        .groupBy(planEntries.basisId),
+        .groupBy(planEntries.basisId, planEntries.productType),
       db.select({
         basisId: warehouseBases.baseId,
+        productType: warehouseTransactions.productType,
         tonnes: sql<string>`COALESCE(SUM(CASE
           WHEN ${warehouseTransactions.transactionType} = 'inventory'
             THEN CASE WHEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) < 0
@@ -884,21 +890,31 @@ export class PlanningStorage implements IPlanningStorage {
           inArray(uniqueWarehouseBases.baseId, basisIds),
           sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) >= ${dateFrom}::date`,
           sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) <= ${dateTo}::date`,
+          or(
+            inArray(warehouseTransactions.productType, ["kerosene", "pvkj"]),
+            isNull(warehouseTransactions.productType),
+          ),
           ...activeWarehouseConditions,
         ))
-        .groupBy(uniqueWarehouseBases.baseId),
+        .groupBy(uniqueWarehouseBases.baseId, warehouseTransactions.productType),
     ]);
-    const plannedByBasis = new Map<string, string>(
-      plannedRows.map((row) => [row.basisId, row.tonnes] as [string, string]),
+    const plannedByBasisProduct = new Map<string, string>(
+      plannedRows.map((row) => [`${row.basisId}:${row.productType ?? "__unclassified"}`, row.tonnes]),
     );
-    const actualByBasis = new Map<string, string>(
-      actualRows.map((row) => [row.basisId, row.tonnes] as [string, string]),
+    const actualByBasisProduct = new Map<string, string>(
+      actualRows.map((row) => [`${row.basisId}:${row.productType ?? "__unclassified"}`, row.tonnes]),
     );
-    return basisRows.map((basis) => ({
-      basisId: basis.id,
-      basisName: basis.name,
-      plannedExpenseTonnes: plannedByBasis.get(basis.id) ?? "0",
-      actualExpenseTonnes: actualByBasis.get(basis.id) ?? "0",
+    const hasUnclassified = actualRows.some((row) => row.productType === null);
+    const productTypes: Array<string | null> = ["kerosene", "pvkj", ...(hasUnclassified ? [null] : [])];
+    return basisRows.flatMap((basis) => productTypes.map((productType) => {
+      const productKey = productType ?? "__unclassified";
+      return {
+        basisId: basis.id,
+        basisName: basis.name,
+        productType,
+        plannedExpenseTonnes: plannedByBasisProduct.get(`${basis.id}:${productKey}`) ?? "0",
+        actualExpenseTonnes: actualByBasisProduct.get(`${basis.id}:${productKey}`) ?? "0",
+      };
     }));
   }
 
@@ -906,15 +922,18 @@ export class PlanningStorage implements IPlanningStorage {
     dateFrom: string,
     dateTo: string,
     accessibleWarehouseIds: string[],
+    selectedProductTypes: readonly ("kerosene" | "pvkj")[] = ["kerosene", "pvkj"],
   ): Promise<Array<{
     month: string;
-    plannedIncomeTonnes: string;
-    plannedExpenseTonnes: string;
-    actualIncomeTonnes: string;
-    actualExpenseTonnes: string;
     allocatedVolumeTonnes: string;
+    productTotals: Array<{
+      productType: string | null;
+      plannedIncomeTonnes: string;
+      plannedExpenseTonnes: string;
+      actualIncomeTonnes: string;
+      actualExpenseTonnes: string;
+    }>;
   }>> {
-    // These plan, actual, and allocation values are warehouse totals, not product-level values.
     if (!accessibleWarehouseIds.length) return [];
     const endExclusive = new Date(Date.parse(`${dateTo}T00:00:00.000Z`) + 86_400_000)
       .toISOString()
@@ -930,6 +949,7 @@ export class PlanningStorage implements IPlanningStorage {
       db.select({
         month: monthLabel(planEntries.date),
         type: planEntries.type,
+        productType: planEntries.productType,
         tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC))), 0)::text`,
       })
         .from(planEntries)
@@ -941,9 +961,10 @@ export class PlanningStorage implements IPlanningStorage {
           lt(planEntries.date, endExclusive),
           ...warehouseFilter,
         ))
-        .groupBy(monthLabel(planEntries.date), planEntries.type),
+        .groupBy(monthLabel(planEntries.date), planEntries.type, planEntries.productType),
       db.select({
         month: sql<string>`to_char(date_trunc('month', COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})::timestamp), 'YYYY-MM')`,
+        productType: warehouseTransactions.productType,
         incomeTonnes: sql<string>`COALESCE(SUM(CASE
           WHEN ${warehouseTransactions.transactionType} = 'inventory'
             THEN CASE WHEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) > 0
@@ -966,9 +987,16 @@ export class PlanningStorage implements IPlanningStorage {
           isNull(warehouseTransactions.deletedAt),
           sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt}) >= ${dateFrom}::date`,
           sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt}) < ${endExclusive}::date`,
+          or(
+            inArray(warehouseTransactions.productType, ["kerosene", "pvkj"]),
+            isNull(warehouseTransactions.productType),
+          ),
           ...warehouseFilter,
         ))
-        .groupBy(sql`date_trunc('month', COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})::timestamp)`),
+        .groupBy(
+          sql`date_trunc('month', COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})::timestamp)`,
+          warehouseTransactions.productType,
+        ),
       db.select({
         month: sql<string>`to_char(date_trunc('month', ${freeVolumeAllocations.date}::timestamp), 'YYYY-MM')`,
         tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${freeVolumeAllocations.volumeTonnes} AS NUMERIC))), 0)::text`,
@@ -986,47 +1014,89 @@ export class PlanningStorage implements IPlanningStorage {
     ]);
 
     const byMonth = new Map<string, {
-      plannedIncomeTonnes: number;
-      plannedExpenseTonnes: number;
-      actualIncomeTonnes: number;
-      actualExpenseTonnes: number;
       allocatedVolumeTonnes: number;
+      productTotals: Map<string, {
+        productType: string | null;
+        plannedIncomeTonnes: number;
+        plannedExpenseTonnes: number;
+        actualIncomeTonnes: number;
+        actualExpenseTonnes: number;
+      }>;
     }>();
     const getMonth = (month: string) => {
       let row = byMonth.get(month);
       if (!row) {
         row = {
-          plannedIncomeTonnes: 0,
-          plannedExpenseTonnes: 0,
-          actualIncomeTonnes: 0,
-          actualExpenseTonnes: 0,
           allocatedVolumeTonnes: 0,
+          productTotals: new Map(),
         };
         byMonth.set(month, row);
       }
       return row;
     };
+    const getProduct = (month: string, productType: string | null) => {
+      const products = getMonth(month).productTotals;
+      const key = productType ?? "__unclassified";
+      let product = products.get(key);
+      if (!product) {
+        product = {
+          productType,
+          plannedIncomeTonnes: 0,
+          plannedExpenseTonnes: 0,
+          actualIncomeTonnes: 0,
+          actualExpenseTonnes: 0,
+        };
+        products.set(key, product);
+      }
+      return product;
+    };
     for (const plan of plans) {
-      const row = getMonth(plan.month);
-      if (plan.type === "income") row.plannedIncomeTonnes += Number(plan.tonnes);
-      else if (plan.type === "expense") row.plannedExpenseTonnes += Number(plan.tonnes);
+      const product = getProduct(plan.month, plan.productType);
+      if (plan.type === "income") product.plannedIncomeTonnes += Number(plan.tonnes);
+      else if (plan.type === "expense") product.plannedExpenseTonnes += Number(plan.tonnes);
     }
     for (const actual of actuals) {
-      const row = getMonth(actual.month);
-      row.actualIncomeTonnes += Number(actual.incomeTonnes);
-      row.actualExpenseTonnes += Number(actual.expenseTonnes);
+      const product = getProduct(actual.month, actual.productType);
+      product.actualIncomeTonnes += Number(actual.incomeTonnes);
+      product.actualExpenseTonnes += Number(actual.expenseTonnes);
     }
     for (const allocation of allocations) {
       getMonth(allocation.month).allocatedVolumeTonnes += Number(allocation.tonnes);
     }
-    return Array.from(byMonth, ([month, values]) => ({
-      month,
-      plannedIncomeTonnes: values.plannedIncomeTonnes.toFixed(5),
-      plannedExpenseTonnes: values.plannedExpenseTonnes.toFixed(5),
-      actualIncomeTonnes: values.actualIncomeTonnes.toFixed(5),
-      actualExpenseTonnes: values.actualExpenseTonnes.toFixed(5),
-      allocatedVolumeTonnes: values.allocatedVolumeTonnes.toFixed(5),
-    }));
+    return Array.from(byMonth, ([month, values]) => {
+      const productTotals = new Map(values.productTotals);
+      for (const productType of selectedProductTypes) {
+        const key = productType;
+        if (!productTotals.has(key)) {
+          productTotals.set(key, {
+            productType,
+            plannedIncomeTonnes: 0,
+            plannedExpenseTonnes: 0,
+            actualIncomeTonnes: 0,
+            actualExpenseTonnes: 0,
+          });
+        }
+      }
+      const productOrder = [
+        ...(["kerosene", "pvkj"] as const).filter((productType) =>
+          selectedProductTypes.includes(productType),
+        ),
+        ...(productTotals.has("__unclassified") ? [null] : []),
+      ];
+      return {
+        month,
+        allocatedVolumeTonnes: values.allocatedVolumeTonnes.toFixed(5),
+        productTotals: productOrder
+          .map((productType) => productTotals.get(productType ?? "__unclassified")!)
+          .map((product) => ({
+            productType: product.productType,
+            plannedIncomeTonnes: product.plannedIncomeTonnes.toFixed(5),
+            plannedExpenseTonnes: product.plannedExpenseTonnes.toFixed(5),
+            actualIncomeTonnes: product.actualIncomeTonnes.toFixed(5),
+            actualExpenseTonnes: product.actualExpenseTonnes.toFixed(5),
+          })),
+      };
+    });
   }
 
   // ============ SUMMARIES ============

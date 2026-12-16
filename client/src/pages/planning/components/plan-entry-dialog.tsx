@@ -156,6 +156,7 @@ export function PlanEntryDialog({
     try {
       await onSubmit({
         ...fields,
+        productType: "kerosene",
         counterpartyId: values.counterpartyId || null,
         basisId: values.basisId || null,
         volumeTonnes: volume,
@@ -197,6 +198,7 @@ export function PlanEntryDialog({
             {entry ? "Редактировать запись плана" : "Новая запись плана"}
           </DialogTitle>
         </DialogHeader>
+        <p className="text-sm text-muted-foreground">Продукт для плановых записей: Керосин</p>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4">
             <FormField

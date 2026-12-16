@@ -183,6 +183,7 @@ export interface IPlanningStorage {
   ): Promise<Array<{
     basisId: string;
     basisName: string;
+    productType: string | null;
     plannedExpenseTonnes: string;
     actualExpenseTonnes: string;
   }>>;

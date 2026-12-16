@@ -6,6 +6,7 @@ import {
   boolean,
   timestamp,
   uuid,
+  check,
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
@@ -58,7 +59,7 @@ export const planEntries = pgTable(
     date: timestamp("date", { mode: "string" }).notNull(),
     type: text("type").notNull(), // 'income' | 'expense'
     counterpartyId: uuid("counterparty_id"),
-    // Plan entries are warehouse-level and intentionally have no product dimension.
+    productType: text("product_type").default("kerosene").notNull(),
     volumeTonnes: decimal("volume_tonnes", { precision: 18, scale: 5 }).notNull(),
     balanceAfterTonnes: decimal("balance_after_tonnes", { precision: 18, scale: 5 }),
     isManualBalance: boolean("is_manual_balance").default(false),
@@ -73,6 +74,10 @@ export const planEntries = pgTable(
     deletedById: uuid("deleted_by_id").references(() => users.id),
   },
   (table) => ({
+    productTypeCheck: check(
+      "plan_entries_product_type_kerosene_check",
+      sql`${table.productType} = 'kerosene'`,
+    ),
     warehouseIdx: index("plan_entries_warehouse_idx").on(table.warehouseId),
     dateIdx: index("plan_entries_date_idx").on(table.date),
     warehouseDateIdx: index("plan_entries_warehouse_date_idx").on(
@@ -99,7 +104,9 @@ export const planEntriesRelations = relations(planEntries, ({ one }) => ({
   }),
 }));
 
-export const insertPlanEntrySchema = createInsertSchema(planEntries).omit({
+export const insertPlanEntrySchema = createInsertSchema(planEntries, {
+  productType: z.literal("kerosene").optional(),
+}).omit({
   id: true,
   createdAt: true,
   updatedAt: true,

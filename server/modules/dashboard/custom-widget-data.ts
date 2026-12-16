@@ -1229,6 +1229,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         startDate,
         endDate,
         warehouseIds,
+        productTypes,
       );
       const planningByMonth = new Map(monthlyPlanning.map((row) => [row.month, row]));
       return {
@@ -1254,10 +1255,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
             stockValue: Number(row.stock_value ?? 0),
             averageCostPerTonne: Number(row.average_cost_per_tonne ?? 0),
             allocatedVolumeTonnes: Number(planning?.allocatedVolumeTonnes ?? 0),
-            plannedIncomeTonnes: Number(planning?.plannedIncomeTonnes ?? 0),
-            plannedExpenseTonnes: Number(planning?.plannedExpenseTonnes ?? 0),
-            actualIncomeTonnes: Number(planning?.actualIncomeTonnes ?? 0),
-            actualExpenseTonnes: Number(planning?.actualExpenseTonnes ?? 0),
+            productTotals: planning?.productTotals ?? [],
           };
         }),
       };
@@ -1348,7 +1346,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           const planned = Number(row.plannedExpenseTonnes);
           const actual = Number(row.actualExpenseTonnes);
           return {
-            label: row.basisName,
+            label: `${row.basisName} · ${row.productType === "kerosene" ? "Керосин" : row.productType === "pvkj" ? "ПВКЖ" : "Без продукта"}`,
             value: planned,
             plannedExpenseTonnes: planned,
             actualExpenseTonnes: actual,
@@ -1389,6 +1387,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         db.select({
           basisId: planEntries.basisId,
           type: planEntries.type,
+          productType: planEntries.productType,
           tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC))), 0)::text`,
         })
           .from(planEntries)
@@ -1403,9 +1402,10 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
             isNull(warehouses.deletedAt),
             inArray(warehouses.id, accessibleWarehouseIds),
           ))
-          .groupBy(planEntries.basisId, planEntries.type),
+          .groupBy(planEntries.basisId, planEntries.type, planEntries.productType),
         db.select({
           basisId: uniqueWarehouseBases.baseId,
+          productType: warehouseTransactions.productType,
           incomeTonnes: sql<string>`COALESCE(SUM(CASE
             WHEN ${warehouseTransactions.transactionType} IN ('receipt', 'transfer_in') THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
             WHEN ${warehouseTransactions.transactionType} = 'inventory' AND CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) >= 0 THEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC)
@@ -1428,24 +1428,41 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
             isNull(warehouses.deletedAt),
             sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) >= ${startDate}::date`,
             sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) <= ${endDate}::date`,
+            or(
+              inArray(warehouseTransactions.productType, ["kerosene", "pvkj"]),
+              isNull(warehouseTransactions.productType),
+            ),
           ))
-          .groupBy(uniqueWarehouseBases.baseId),
+          .groupBy(uniqueWarehouseBases.baseId, warehouseTransactions.productType),
       ]);
       const planned = new Map<string, number>();
-      for (const row of plannedRows) planned.set(`${row.basisId}:${row.type}`, Number(row.tonnes ?? 0));
-      const actual = new Map(actualRows.map((row) => [row.basisId, row]));
+      for (const row of plannedRows) {
+        const key = `${row.basisId}:${row.productType ?? "__unclassified"}:${row.type}`;
+        planned.set(key, Number(row.tonnes ?? 0));
+      }
+      const actual = new Map(actualRows.map((row) => [
+        `${row.basisId}:${row.productType ?? "__unclassified"}`,
+        row,
+      ]));
+      const hasUnclassifiedActuals = actualRows.some((row) => row.productType === null);
+      const productTypes: Array<"kerosene" | "pvkj" | null> = [
+        "kerosene",
+        "pvkj",
+        ...(hasUnclassifiedActuals ? [null] : []),
+      ];
       return {
         metric,
         startDate,
         endDate,
-        series: basisRows.map((basis) => {
-          const fact = actual.get(basis.id);
-          const plannedIncomeTonnes = planned.get(`${basis.id}:income`) ?? 0;
-          const plannedExpenseTonnes = planned.get(`${basis.id}:expense`) ?? 0;
+        series: basisRows.flatMap((basis) => productTypes.map((productType) => {
+          const key = `${basis.id}:${productType ?? "__unclassified"}`;
+          const fact = actual.get(key);
+          const plannedIncomeTonnes = planned.get(`${key}:income`) ?? 0;
+          const plannedExpenseTonnes = planned.get(`${key}:expense`) ?? 0;
           const actualIncomeTonnes = Number(fact?.incomeTonnes ?? 0);
           const actualExpenseTonnes = Number(fact?.expenseTonnes ?? 0);
           return {
-            label: basis.name,
+            label: `${basis.name} · ${productType === "kerosene" ? "Керосин" : productType === "pvkj" ? "ПВКЖ" : "Без продукта"}`,
             value: plannedExpenseTonnes,
             plannedIncomeTonnes,
             plannedExpenseTonnes,
@@ -1454,7 +1471,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
             incomeCompletionPercent: plannedIncomeTonnes === 0 ? null : actualIncomeTonnes / plannedIncomeTonnes * 100,
             expenseCompletionPercent: plannedExpenseTonnes === 0 ? null : actualExpenseTonnes / plannedExpenseTonnes * 100,
           };
-        }),
+        })),
       };
     }
     if (metric.key === "planning.plan_fact_by_warehouse") {
@@ -1476,6 +1493,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         db.select({
           warehouseId: planEntries.warehouseId,
           type: planEntries.type,
+          productType: planEntries.productType,
           tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC))), 0)::text`,
         })
           .from(planEntries)
@@ -1486,9 +1504,10 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
             gte(planEntries.date, startDate),
             lt(planEntries.date, endExclusiveForPlan),
           ))
-          .groupBy(planEntries.warehouseId, planEntries.type),
+          .groupBy(planEntries.warehouseId, planEntries.type, planEntries.productType),
         db.select({
           warehouseId: warehouseTransactions.warehouseId,
+          productType: warehouseTransactions.productType,
           incomeTonnes: sql<string>`COALESCE(SUM(CASE
             WHEN ${warehouseTransactions.transactionType} IN ('receipt', 'transfer_in') THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
             WHEN ${warehouseTransactions.transactionType} = 'inventory' AND CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) >= 0 THEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC)
@@ -1506,25 +1525,41 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
             inArray(warehouseTransactions.warehouseId, warehouseIds),
             sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) >= ${startDate}::date`,
             sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) <= ${endDate}::date`,
+            or(
+              inArray(warehouseTransactions.productType, ["kerosene", "pvkj"]),
+              isNull(warehouseTransactions.productType),
+            ),
           ))
-          .groupBy(warehouseTransactions.warehouseId),
+          .groupBy(warehouseTransactions.warehouseId, warehouseTransactions.productType),
       ]);
       const planned = new Map<string, number>();
-      for (const row of plannedRows) planned.set(`${row.warehouseId}:${row.type}`, Number(row.tonnes ?? 0));
-      const actual = new Map(actualRows.map((row) => [row.warehouseId, row]));
+      for (const row of plannedRows) {
+        planned.set(`${row.warehouseId}:${row.productType ?? "__unclassified"}:${row.type}`, Number(row.tonnes ?? 0));
+      }
+      const actual = new Map(actualRows.map((row) => [
+        `${row.warehouseId}:${row.productType ?? "__unclassified"}`,
+        row,
+      ]));
+      const hasUnclassifiedActuals = actualRows.some((row) => row.productType === null);
+      const productTypes: Array<"kerosene" | "pvkj" | null> = [
+        "kerosene",
+        "pvkj",
+        ...(hasUnclassifiedActuals ? [null] : []),
+      ];
       return {
         metric,
         startDate,
         endDate,
         planningScope: "warehouse" as const,
-        series: authorizedWarehouses.map((warehouse) => {
-          const fact = actual.get(warehouse.id);
-          const plannedIncomeTonnes = planned.get(`${warehouse.id}:income`) ?? 0;
-          const plannedExpenseTonnes = planned.get(`${warehouse.id}:expense`) ?? 0;
+        series: authorizedWarehouses.flatMap((warehouse) => productTypes.map((productType) => {
+          const key = `${warehouse.id}:${productType ?? "__unclassified"}`;
+          const fact = actual.get(key);
+          const plannedIncomeTonnes = planned.get(`${key}:income`) ?? 0;
+          const plannedExpenseTonnes = planned.get(`${key}:expense`) ?? 0;
           const actualIncomeTonnes = Number(fact?.incomeTonnes ?? 0);
           const actualExpenseTonnes = Number(fact?.expenseTonnes ?? 0);
           return {
-            label: warehouse.name,
+            label: `${warehouse.name} · ${productType === "kerosene" ? "Керосин" : productType === "pvkj" ? "ПВКЖ" : "Без продукта"}`,
             value: plannedExpenseTonnes,
             plannedIncomeTonnes,
             plannedExpenseTonnes,
@@ -1533,7 +1568,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
             incomeCompletionPercent: plannedIncomeTonnes === 0 ? null : actualIncomeTonnes / plannedIncomeTonnes * 100,
             expenseCompletionPercent: plannedExpenseTonnes === 0 ? null : actualExpenseTonnes / plannedExpenseTonnes * 100,
           };
-        }),
+        })),
       };
     }
     const isActual = metric.key.includes("_actual_");
@@ -1551,6 +1586,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       END`;
       const rows = await db.select({
         label,
+        productType: warehouseTransactions.productType,
         value: sql<string>`COALESCE(SUM(${quantity}), 0)::text`,
       })
         .from(warehouseTransactions)
@@ -1561,16 +1597,23 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           isNull(warehouses.deletedAt),
           sql`${dateExpression} >= ${startDate}::date AND ${dateExpression} < ${endExclusive}::date`,
           sql`${isExpenseExpression} = ${type === "expense"}`,
+          or(
+            inArray(warehouseTransactions.productType, ["kerosene", "pvkj"]),
+            isNull(warehouseTransactions.productType),
+          ),
           ...(config.warehouseIds?.length ? [inArray(warehouses.id, config.warehouseIds)] : []),
           ...(warehouseScope ? [warehouseScope] : []),
         ))
-        .groupBy(group)
-        .orderBy(group);
+        .groupBy(group, warehouseTransactions.productType)
+        .orderBy(group, warehouseTransactions.productType);
       return {
         metric,
         startDate,
         endDate,
-        series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })),
+        series: rows.map((row) => ({
+          label: `${row.label} · ${row.productType === "kerosene" ? "Керосин" : row.productType === "pvkj" ? "ПВКЖ" : "Без продукта"}`,
+          value: Number(row.value ?? 0),
+        })),
       };
     }
     const bucket = getBucketExpression(planEntries.date, groupBy);
@@ -1578,6 +1621,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
     const group = config.breakdownBy === "warehouse" ? warehouses.name : bucket;
     const rows = await db.select({
       label,
+      productType: planEntries.productType,
       value: sql<string>`COALESCE(SUM(ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC))), 0)::text`,
     })
       .from(planEntries)
@@ -1593,13 +1637,16 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         ...(config.warehouseIds?.length ? [inArray(warehouses.id, config.warehouseIds)] : []),
         ...(warehouseScope ? [warehouseScope] : []),
       ))
-      .groupBy(group)
-      .orderBy(group);
+      .groupBy(group, planEntries.productType)
+      .orderBy(group, planEntries.productType);
     return {
       metric,
       startDate,
       endDate,
-      series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })),
+      series: rows.map((row) => ({
+        label: `${row.label} · ${row.productType === "kerosene" ? "Керосин" : row.productType === "pvkj" ? "ПВКЖ" : "Без продукта"}`,
+        value: Number(row.value ?? 0),
+      })),
     };
   }
 

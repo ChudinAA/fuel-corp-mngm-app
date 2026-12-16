@@ -50,6 +50,13 @@ interface CustomWidgetData {
   series: Array<{
     label: string;
     value: number;
+    productTotals?: Array<{
+      productType: string | null;
+      plannedIncomeTonnes: number;
+      plannedExpenseTonnes: number;
+      actualIncomeTonnes: number;
+      actualExpenseTonnes: number;
+    }>;
     stockTonnes?: number;
     stockValue?: number;
     averageCostPerTonne?: number;
@@ -154,6 +161,12 @@ function getProductLabels(productTypes: CustomWidgetData["stockProductTypes"]) {
   return selectedProductTypes
     .map((productType) => labels[productType])
     .join(" и ");
+}
+
+function getProductTypeLabel(productType: string | null) {
+  if (productType === "kerosene") return "Керосин";
+  if (productType === "pvkj") return "ПВКЖ";
+  return "Без продукта";
 }
 
 export default function CustomDashboardWidget({ widgetKey, config, dashboardPeriod, isEditMode, onEdit, onRemove }: WidgetProps) {
@@ -381,7 +394,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                   <table className="w-full text-xs">
                     <thead className="sticky top-0 bg-background text-left text-muted-foreground">
                       <tr>
-                        <th className="p-2 font-medium">{isBasisPlanFact ? "Аэропорт" : "Склад"}</th>
+                        <th className="p-2 font-medium">{isBasisPlanFact ? "Аэропорт · продукт" : "Склад · продукт"}</th>
                         <th className="p-2 text-right font-medium">Поступление, план / факт</th>
                         <th className="p-2 text-right font-medium">Исполнение</th>
                         <th className="p-2 text-right font-medium">Расход, план / факт</th>
@@ -450,7 +463,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                   <table className="w-full text-sm">
                     <thead className="sticky top-0 bg-background text-left text-muted-foreground">
                       <tr>
-                        <th className="p-2 font-medium">Аэропорт</th>
+                        <th className="p-2 font-medium">Аэропорт · продукт</th>
                         <th className="p-2 text-right font-medium">План, т</th>
                         <th className="p-2 text-right font-medium">Факт, т</th>
                         <th className="p-2 text-right font-medium">Исполнение</th>
@@ -775,8 +788,8 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                         <th className="p-2 text-right font-medium">Себестоимость, ₽/т</th>
                         <th className="p-2 text-right font-medium">Стоимость остатка, ₽</th>
                         <th className="border-l p-2 text-right font-medium">Выделено, т</th>
-                        <th className="p-2 text-right font-medium">План приход / расход, т</th>
-                        <th className="p-2 text-right font-medium">Факт приход / расход, т</th>
+                        <th className="p-2 text-right font-medium">План по продукту, т</th>
+                        <th className="p-2 text-right font-medium">Факт по продукту, т</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -788,10 +801,24 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                           <td className="p-2 text-right tabular-nums">{formatValue(point.stockValue ?? 0, "₽")}</td>
                           <td className="border-l p-2 text-right tabular-nums">{formatValue(point.allocatedVolumeTonnes ?? 0, "т")}</td>
                           <td className="p-2 text-right tabular-nums">
-                            {formatValue(point.plannedIncomeTonnes ?? 0, "т")} / {formatValue(point.plannedExpenseTonnes ?? 0, "т")}
+                            <div className="space-y-1">
+                              {(point.productTotals ?? []).map((product) => (
+                                <div key={product.productType ?? "unclassified"}>
+                                  <span className="text-muted-foreground">{getProductTypeLabel(product.productType)}:</span>{" "}
+                                  {formatValue(product.plannedIncomeTonnes, "т")} / {formatValue(product.plannedExpenseTonnes, "т")}
+                                </div>
+                              ))}
+                            </div>
                           </td>
                           <td className="p-2 text-right tabular-nums">
-                            {formatValue(point.actualIncomeTonnes ?? 0, "т")} / {formatValue(point.actualExpenseTonnes ?? 0, "т")}
+                            <div className="space-y-1">
+                              {(point.productTotals ?? []).map((product) => (
+                                <div key={product.productType ?? "unclassified"}>
+                                  <span className="text-muted-foreground">{getProductTypeLabel(product.productType)}:</span>{" "}
+                                  {formatValue(product.actualIncomeTonnes, "т")} / {formatValue(product.actualExpenseTonnes, "т")}
+                                </div>
+                              ))}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -800,8 +827,8 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Остаток, себестоимость и стоимость рассчитаны по продуктам: {getProductLabels(data.stockProductTypes)}.
-                  Выделение, план и факт — общие итоги выбранных складов; записи планирования не содержат продукт,
-                  поэтому эти показатели не распределяются между продуктами.
+                  План и факт показаны отдельно по каждому продукту; незаклассифицированный факт вынесен в строку «Без продукта».
+                  Плановые записи относятся к керосину.
                 </p>
               </div>
             ) : data.visualization === "table" ? (

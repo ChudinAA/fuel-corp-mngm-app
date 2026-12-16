@@ -171,6 +171,7 @@ export function registerPlanningRoutes(app: Express) {
           ...normalizePlanningVolumeFields(body),
           counterpartyId: body.counterpartyId || undefined,
           basisId: body.basisId || undefined,
+          productType: body.productType ?? "kerosene",
           scenarioId: body.scenarioId || undefined,
           createdById: String(req.session.userId),
         });
@@ -214,6 +215,9 @@ export function registerPlanningRoutes(app: Express) {
         // Fetch pre-update state for cross-scope resync detection
         const entryBeforeUpdate = await storage.planning.getPlanEntry(req.params.id);
         const body = req.body;
+        if (body.productType !== undefined && body.productType !== "kerosene") {
+          return res.status(400).json({ message: "В планировании можно указывать только керосин" });
+        }
         const sanitized = {
           ...body,
           ...(body.counterpartyId !== undefined ? { counterpartyId: body.counterpartyId || null } : {}),

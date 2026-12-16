@@ -240,6 +240,7 @@ export function QuickPlanDialog({
         await onSubmitEntry({
           date: resolvedDate,
           type,
+          productType: "kerosene",
           counterpartyId: e.counterpartyId || undefined,
           basisId: e.basisId && e.basisId !== NO_BASIS ? e.basisId : undefined,
           volumeTonnes: e.volume,
@@ -280,6 +281,8 @@ export function QuickPlanDialog({
             </Badge>
           </DialogTitle>
         </DialogHeader>
+
+        <p className="text-sm text-muted-foreground">Продукт для плановых записей: Керосин</p>
 
         {/* Type toggle */}
         <div className="flex gap-2">
