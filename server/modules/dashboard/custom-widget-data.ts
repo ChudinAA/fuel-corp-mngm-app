@@ -1986,6 +1986,16 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         maintenanceUnavailableHours: number;
         otherUnavailableHours: number;
         vehiclesWithoutCapacityCount: number;
+        vehicles: Array<{
+          id: string;
+          regNumber: string;
+          occupiedHours: number;
+          availableHours: number;
+          timeUtilizationPercent: number;
+          capacityUtilizationPercent: number | null;
+          repairPeriods: Array<{ start: string; end: string }>;
+          maintenancePeriods: Array<{ start: string; end: string }>;
+        }>;
       }>();
       const period = inclusiveDateRange(startDate, endDate);
       if (!period) return { metric, startDate, endDate, series: [] };
@@ -2006,6 +2016,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           maintenanceUnavailableHours: 0,
           otherUnavailableHours: 0,
           vehiclesWithoutCapacityCount: 0,
+          vehicles: [],
         };
         row.vehicleCount += 1;
         const vehicleAvailability = availabilityByVehicle.get(vehicle.id) ?? [];
@@ -2076,6 +2087,24 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         row.maintenanceUnavailableHours += vehicleLoad.maintenanceUnavailableHours;
         row.otherUnavailableHours += vehicleLoad.otherUnavailableHours;
         if (capacityTonnes === null) row.vehiclesWithoutCapacityCount += 1;
+        row.vehicles.push({
+          id: vehicle.id,
+          regNumber: vehicle.regNumber,
+          occupiedHours: vehicleLoad.occupiedHours,
+          availableHours: vehicleLoad.availableHours,
+          timeUtilizationPercent: vehicleLoad.availableHours
+            ? vehicleLoad.occupiedHours / vehicleLoad.availableHours * 100
+            : 0,
+          capacityUtilizationPercent: vehicleLoad.availableCapacityTonnesHours
+            ? vehicleLoad.usedCapacityTonnesHours / vehicleLoad.availableCapacityTonnesHours * 100
+            : null,
+          repairPeriods: vehicleAvailability
+            .filter((item) => item.type === "repair")
+            .map((item) => ({ start: item.dateFrom.slice(0, 10), end: item.dateTo.slice(0, 10) })),
+          maintenancePeriods: vehicleAvailability
+            .filter((item) => item.type === "maintenance" || item.type === "to")
+            .map((item) => ({ start: item.dateFrom.slice(0, 10), end: item.dateTo.slice(0, 10) })),
+        });
         if (repairIntervals.length) row.repairVehicleCount += 1;
         if (maintenanceIntervals.length) row.maintenanceVehicleCount += 1;
         if (!repairIntervals.length && !maintenanceIntervals.length) {

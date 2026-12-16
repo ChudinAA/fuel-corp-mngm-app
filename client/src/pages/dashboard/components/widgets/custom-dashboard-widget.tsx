@@ -13,9 +13,9 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3 } from "lucide-react";
+import { BarChart3, ChevronDown, ChevronRight } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -75,6 +75,16 @@ interface CustomWidgetData {
     maintenanceUnavailableHours?: number;
     otherUnavailableHours?: number;
     vehiclesWithoutCapacityCount?: number;
+    vehicles?: Array<{
+      id: string;
+      regNumber: string;
+      occupiedHours: number;
+      availableHours: number;
+      timeUtilizationPercent: number;
+      capacityUtilizationPercent: number | null;
+      repairPeriods: Array<{ start: string; end: string }>;
+      maintenancePeriods: Array<{ start: string; end: string }>;
+    }>;
     periodStart?: string | null;
     periodEnd?: string | null;
     isLate?: boolean;
@@ -107,6 +117,15 @@ function formatValue(value: number, unit: string) {
 
 function formatVehicleDays(hours: number | undefined) {
   return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format((hours ?? 0) / 24);
+}
+
+function formatHours(hours: number | undefined) {
+  return `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format(hours ?? 0)} ч`;
+}
+
+function formatPeriods(periods: Array<{ start: string; end: string }> | undefined) {
+  if (!periods?.length) return "Нет";
+  return periods.map(({ start, end }) => start === end ? start : `${start} — ${end}`).join(", ");
 }
 
 function formatChangeValue(value: number, unit: string) {
@@ -149,6 +168,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
   );
   const [stockSeriesMode, setStockSeriesMode] = useState<"total" | "warehouse_product">("total");
   const [hiddenWarehouseProductSeries, setHiddenWarehouseProductSeries] = useState<string[]>([]);
+  const [expandedFleetCarriers, setExpandedFleetCarriers] = useState<Set<string>>(() => new Set());
   const params = new URLSearchParams();
   for (const key of ["range", "from", "to", "historyFrom", "historyTo", "basisId", "groupBy"] as const) {
     const value = config?.[key];
@@ -501,8 +521,26 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                       </tr>
                     </thead>
                     <tbody>{data.series.map((point) => (
-                      <tr key={point.label} className="border-t">
-                        <td className="p-2">{point.label}</td>
+                      <Fragment key={point.label}>
+                      <tr className="border-t">
+                        <td className="p-2">
+                          <button
+                            type="button"
+                            className="inline-flex items-center gap-1 text-left hover:underline"
+                            aria-expanded={expandedFleetCarriers.has(point.label)}
+                            onClick={() => setExpandedFleetCarriers((current) => {
+                              const next = new Set(current);
+                              if (next.has(point.label)) next.delete(point.label);
+                              else next.add(point.label);
+                              return next;
+                            })}
+                          >
+                            {expandedFleetCarriers.has(point.label)
+                              ? <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                              : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
+                            {point.label}
+                          </button>
+                        </td>
                         <td className="p-2 text-right tabular-nums">{formatValue(point.timeUtilizationPercent ?? point.value, "%")}</td>
                         <td className="p-2 text-right tabular-nums">
                           {point.capacityUtilizationPercent == null
@@ -521,6 +559,48 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                           <span className="block text-muted-foreground">{formatVehicleDays(point.maintenanceUnavailableHours)} маш.-дн.</span>
                         </td>
                       </tr>
+                      {expandedFleetCarriers.has(point.label) && (
+                        <tr className="border-t bg-muted/20">
+                          <td colSpan={8} className="p-2">
+                            {point.vehicles?.length ? (
+                              <div className="overflow-x-auto">
+                                <table className="w-full min-w-[640px] text-xs">
+                                  <thead className="text-left text-muted-foreground">
+                                    <tr>
+                                      <th className="p-2 font-medium">Машина</th>
+                                      <th className="p-2 text-right font-medium">Занятое время</th>
+                                      <th className="p-2 text-right font-medium">Использование вместимости</th>
+                                      <th className="p-2 font-medium">Ремонт</th>
+                                      <th className="p-2 font-medium">ТО</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {point.vehicles.map((vehicle) => (
+                                      <tr key={vehicle.id} className="border-t">
+                                        <td className="p-2">{vehicle.regNumber}</td>
+                                        <td className="p-2 text-right tabular-nums">
+                                          {formatHours(vehicle.occupiedHours)} из {formatHours(vehicle.availableHours)}
+                                          <span className="block text-muted-foreground">
+                                            {formatValue(vehicle.timeUtilizationPercent, "%")}
+                                          </span>
+                                        </td>
+                                        <td className="p-2 text-right tabular-nums">
+                                          {vehicle.capacityUtilizationPercent == null
+                                            ? "Нет данных"
+                                            : formatValue(vehicle.capacityUtilizationPercent, "%")}
+                                        </td>
+                                        <td className="p-2">{formatPeriods(vehicle.repairPeriods)}</td>
+                                        <td className="p-2">{formatPeriods(vehicle.maintenancePeriods)}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : <p className="p-2 text-muted-foreground">Нет данных по машинам.</p>}
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
                     ))}</tbody>
                   </table>
                   {data.series.some((point) => (point.vehiclesWithoutCapacityCount ?? 0) > 0) && (
