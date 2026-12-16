@@ -50,6 +50,7 @@ interface CustomWidgetData {
   series: Array<{
     label: string;
     value: number;
+    comparisonLabel?: string;
     productTotals?: Array<{
       productType: string | null;
       plannedIncomeTonnes: number;
@@ -302,6 +303,18 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
     label: point.label,
     ...comparisonValuesByMonth.get(point.label),
   })) ?? [];
+  const routeCarrierLabels = [...new Set(data?.series.flatMap((point) => (
+    point.comparisonLabel ? [point.comparisonLabel] : []
+  )) ?? [])];
+  const routeCarrierKeys = new Map(routeCarrierLabels.map((label, index) => [label, `carrier_${index}`]));
+  const routeCarrierChartData = routeCarrierLabels.length
+    ? [...(data?.series ?? []).reduce((rows, point) => {
+      const row = rows.get(point.label) ?? { label: point.label };
+      if (point.comparisonLabel) row[routeCarrierKeys.get(point.comparisonLabel)!] = point.value;
+      rows.set(point.label, row);
+      return rows;
+    }, new Map<string, Record<string, string | number>>()).values()]
+    : [];
   return (
     <BaseWidget
       title={data?.title ?? "Пользовательский виджет"}
@@ -831,6 +844,27 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                   Плановые записи относятся к керосину.
                 </p>
               </div>
+            ) : data.visualization === "table" && routeCarrierLabels.length ? (
+              <div className="max-h-52 overflow-auto">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 bg-background text-left text-muted-foreground">
+                    <tr>
+                      <th className="p-2 font-medium">Маршрут</th>
+                      <th className="p-2 font-medium">Перевозчик</th>
+                      <th className="p-2 text-right font-medium">{data.metricLabel}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.series.map((point) => (
+                      <tr key={`${point.label}-${point.comparisonLabel ?? ""}`} className="border-t">
+                        <td className="p-2">{point.label}</td>
+                        <td className="p-2">{point.comparisonLabel ?? "Не указан"}</td>
+                        <td className="p-2 text-right tabular-nums">{formatValue(point.value, data.unit)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : data.visualization === "table" ? (
               <div className="max-h-52 overflow-auto">
                 <table className="w-full text-sm">
@@ -850,7 +884,24 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
             ) : (
               <div className="h-48 w-full" role="img" aria-label={`${data.metricLabel} по периодам`}>
                 <ResponsiveContainer width="100%" height="100%">
-                  {data.visualization === "pie" ? (
+                  {data.visualization === "bar" && routeCarrierLabels.length ? (
+                    <BarChart data={routeCarrierChartData} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
+                      <YAxis width={55} tick={{ fontSize: 10 }} />
+                      <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
+                      <Legend wrapperStyle={{ fontSize: 10 }} />
+                      {routeCarrierLabels.map((label, index) => (
+                        <Bar
+                          key={label}
+                          dataKey={routeCarrierKeys.get(label)!}
+                          name={label}
+                          fill={`hsl(${(index * 67 + 18) % 360} 65% 48%)`}
+                          radius={[3, 3, 0, 0]}
+                        />
+                      ))}
+                    </BarChart>
+                  ) : data.visualization === "pie" ? (
                     <PieChart>
                       <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
                       <Legend wrapperStyle={{ fontSize: 10 }} />

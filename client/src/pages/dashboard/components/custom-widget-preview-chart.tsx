@@ -16,7 +16,7 @@ import {
 
 interface CustomWidgetPreviewChartProps {
   visualization: "line" | "bar" | "pie";
-  series: Array<{ label: string; value: number }>;
+  series: Array<{ label: string; value: number; comparisonLabel?: string }>;
   unit: string;
 }
 
@@ -25,6 +25,16 @@ export function CustomWidgetPreviewChart({
   series,
   unit,
 }: CustomWidgetPreviewChartProps) {
+  const comparisonLabels = [...new Set(series.flatMap((point) => point.comparisonLabel ? [point.comparisonLabel] : []))];
+  const comparisonKeys = new Map(comparisonLabels.map((label, index) => [label, `comparison_${index}`]));
+  const comparisonData = comparisonLabels.length
+    ? [...series.reduce((rows, point) => {
+      const row = rows.get(point.label) ?? { label: point.label };
+      if (point.comparisonLabel) row[comparisonKeys.get(point.comparisonLabel)!] = point.value;
+      rows.set(point.label, row);
+      return rows;
+    }, new Map<string, Record<string, string | number>>()).values()]
+    : series;
   return (
     <div className="mt-3 h-32">
       <ResponsiveContainer width="100%" height="100%">
@@ -39,20 +49,42 @@ export function CustomWidgetPreviewChart({
             </Pie>
           </PieChart>
         ) : visualization === "line" ? (
-          <LineChart data={series}>
+          <LineChart data={comparisonData}>
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey="label" tick={{ fontSize: 9 }} minTickGap={14} />
             <YAxis width={45} tick={{ fontSize: 9 }} />
             <Tooltip formatter={(value) => `${value} ${unit}`} />
-            <Line type="monotone" dataKey="value" stroke="hsl(var(--primary))" dot={false} />
+            {comparisonLabels.length ? comparisonLabels.map((label, index) => (
+              <Line
+                key={label}
+                type="monotone"
+                dataKey={comparisonKeys.get(label)!}
+                name={label}
+                stroke={`hsl(${(index * 67 + 18) % 360} 65% 48%)`}
+                dot={false}
+              />
+            )) : <Line type="monotone" dataKey="value" stroke="hsl(var(--primary))" dot={false} />}
           </LineChart>
         ) : (
-          <BarChart data={series}>
+          <BarChart data={comparisonData}>
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey="label" tick={{ fontSize: 9 }} minTickGap={14} />
             <YAxis width={45} tick={{ fontSize: 9 }} />
             <Tooltip formatter={(value) => `${value} ${unit}`} />
-            <Bar dataKey="value" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
+            {comparisonLabels.length ? (
+              <>
+                <Legend wrapperStyle={{ fontSize: 9 }} />
+                {comparisonLabels.map((label, index) => (
+                  <Bar
+                    key={label}
+                    dataKey={comparisonKeys.get(label)!}
+                    name={label}
+                    fill={`hsl(${(index * 67 + 18) % 360} 65% 48%)`}
+                    radius={[3, 3, 0, 0]}
+                  />
+                ))}
+              </>
+            ) : <Bar dataKey="value" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />}
           </BarChart>
         )}
       </ResponsiveContainer>

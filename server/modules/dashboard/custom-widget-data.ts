@@ -84,6 +84,7 @@ type CustomWidgetConfig = {
   stockSeriesMode?: "total" | "warehouse_product";
   builder?: {
     dimension: string;
+    compareBy?: "carrier";
     measure?: string;
     aggregation: "sum" | "average" | "count";
     filters: Array<{
@@ -314,6 +315,13 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
   if (!dimensionField || dimensionField.kind === "measure") return null;
   const dimensionExpression = expressions[builder.dimension];
   if (!dimensionExpression) return null;
+  const comparisonExpression = builder.compareBy === "carrier" && metricKey === "builder.delivery"
+    && builder.dimension === "route"
+    && builder.aggregation !== "sum"
+    && (builder.aggregation === "count" || builder.measure === "costPerTonne")
+    ? logisticsCarriers.name
+    : undefined;
+  if (builder.compareBy && !comparisonExpression) return null;
   const groupedDate = dimensionField.kind === "date"
     ? groupBy === "week"
       ? sql`date_trunc('week', ${dimensionExpression}::timestamp)`
@@ -324,6 +332,9 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
   const labelExpression = dimensionField.kind === "date"
     ? sql<string>`to_char(${groupedDate}, 'YYYY-MM-DD')`
     : sql<string>`COALESCE(${dimensionExpression}::text, 'Не указано')`;
+  const comparisonLabelExpression = comparisonExpression
+    ? sql<string>`COALESCE(${comparisonExpression}::text, 'Не указан')`
+    : undefined;
   const measureField = builder.measure && source.fields.find((field) => field.key === builder.measure);
   if (builder.aggregation !== "count" && (!measureField || measureField.kind !== "measure")) return null;
   if ("allowedAggregations" in source
@@ -370,8 +381,9 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
   const selection = {
     label: labelExpression,
     value: sql<string>`${aggregateExpression}::text`,
+    ...(comparisonLabelExpression ? { comparisonLabel: comparisonLabelExpression } : {}),
   };
-  let rows: Array<{ label: string | null; value: string | null }>;
+  let rows: Array<{ label: string | null; value: string | null; comparisonLabel?: string | null }>;
   if (sourceKind === "opt") {
     rows = await db.select(selection).from(opt)
       .leftJoin(suppliers, eq(opt.supplierId, suppliers.id))
@@ -452,17 +464,25 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
     rows = await db.select(selection).from(deliveryCost)
       .innerJoin(logisticsCarriers, eq(deliveryCost.carrierId, logisticsCarriers.id))
       .where(and(...conditions, ...filterConditions))
-      .groupBy(groupedDate)
-      .orderBy(groupedDate)
+      .groupBy(groupedDate, ...(comparisonExpression ? [comparisonExpression] : []))
+      .orderBy(groupedDate, ...(comparisonExpression ? [comparisonExpression] : []))
       .limit(100);
   }
   const measure = source.fields.find((field) => field.key === builder.measure) as { unit?: string } | undefined;
   const unit = builder.aggregation === "count" ? "шт." : measure?.unit ?? source.unit;
   return {
-    metric: { ...source, label: `${source.label}: ${dimensionField.label}`, unit },
+    metric: {
+      ...source,
+      label: `${source.label}: ${dimensionField.label}${comparisonLabelExpression ? " · сравнение по перевозчикам" : ""}`,
+      unit,
+    },
     startDate,
     endDate,
-    series: rows.map((row) => ({ label: row.label, value: Number(row.value ?? 0) })),
+    series: rows.map((row) => ({
+      label: row.label,
+      value: Number(row.value ?? 0),
+      ...(row.comparisonLabel !== undefined ? { comparisonLabel: row.comparisonLabel } : {}),
+    })),
   };
 }
 

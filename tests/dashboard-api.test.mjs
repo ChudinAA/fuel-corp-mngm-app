@@ -1090,6 +1090,48 @@ test("dashboard configurations and templates remain personal and permission-filt
     200,
     "route grouping should combine tariffs for the same origin and destination across carriers",
   );
+  const deliveryCarrierComparisonPreview = await previewBuilderSource("builder.delivery", {
+    dimension: "route",
+    compareBy: "carrier",
+    measure: "costPerTonne",
+    aggregation: "average",
+    filters: [],
+  });
+  assert.equal(deliveryCarrierComparisonPreview.response.status, 200);
+  assert.deepEqual(
+    Object.fromEntries(deliveryCarrierComparisonPreview.body.series
+      .filter((row) => row.label === "Отправление А → Назначение Б")
+      .map((row) => [row.comparisonLabel, row.value])),
+    {
+      [dashboardCarrier.rows[0].name]: 100,
+      [comparisonCarrier.rows[0].name]: 300,
+    },
+    "route comparison should show each carrier's average tariff for the same route",
+  );
+  const deliveryCarrierComparisonCount = await previewBuilderSource("builder.delivery", {
+    dimension: "route",
+    compareBy: "carrier",
+    aggregation: "count",
+    filters: [],
+  });
+  assert.equal(deliveryCarrierComparisonCount.response.status, 200);
+  assert.deepEqual(
+    Object.fromEntries(deliveryCarrierComparisonCount.body.series
+      .filter((row) => row.label === "Отправление А → Назначение Б")
+      .map((row) => [row.comparisonLabel, row.value])),
+    {
+      [dashboardCarrier.rows[0].name]: 1,
+      [comparisonCarrier.rows[0].name]: 1,
+    },
+    "route comparison should count each carrier's tariffs independently",
+  );
+  const invalidDeliveryComparison = await previewBuilderSource("builder.delivery", {
+    dimension: "carrier",
+    compareBy: "carrier",
+    aggregation: "count",
+    filters: [],
+  });
+  assert.equal(invalidDeliveryComparison.response.status, 400, "carrier comparison must require route grouping");
   const deliveryRouteCountByCarrierPreview = await previewBuilderSource("builder.delivery", {
     dimension: "route",
     aggregation: "count",

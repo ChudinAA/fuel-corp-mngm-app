@@ -57,6 +57,31 @@ test("custom widget comparison periods require a valid bounded range", () => {
   }).success, false);
 });
 
+test("delivery carrier comparison only allows route-based averages or counts", () => {
+  const metric = getCustomWidgetMetric("builder.delivery")!;
+  const validConfig = {
+    builder: {
+      dimension: "route",
+      compareBy: "carrier",
+      measure: "costPerTonne",
+      aggregation: "average" as const,
+      filters: [],
+    },
+  };
+  assert.equal(customWidgetConfigSchema.safeParse(validConfig).success, true);
+  assert.equal(customWidgetSupportsConfig(metric, "bar", validConfig), true);
+  assert.equal(customWidgetSupportsConfig(metric, "table", {
+    builder: { ...validConfig.builder, aggregation: "count", measure: undefined },
+  }), true);
+  assert.equal(customWidgetSupportsConfig(metric, "pie", validConfig), false);
+  assert.equal(customWidgetSupportsConfig(metric, "bar", {
+    builder: { ...validConfig.builder, dimension: "carrier" },
+  }), false);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    builder: { ...validConfig.builder, compareBy: "supplier" },
+  }).success, false);
+});
+
 test("planning execution accepts up to eight unique airport filters", () => {
   const ids = Array.from({ length: 8 }, (_, index) => `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`);
   assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: ids }).success, true);

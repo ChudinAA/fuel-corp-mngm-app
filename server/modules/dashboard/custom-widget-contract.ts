@@ -921,6 +921,7 @@ export const customWidgetConfigSchema = z.object({
   stockSeriesMode: z.enum(["total", "warehouse_product"]).optional(),
   builder: z.object({
     dimension: z.string().min(1).max(40),
+    compareBy: z.enum(["carrier"]).optional(),
     measure: z.string().min(1).max(40).optional(),
     aggregation: z.enum(["sum", "average", "count"]),
     filters: z.array(z.object({
@@ -1033,6 +1034,12 @@ export function customWidgetSupportsConfig(
       : undefined;
     if (!dimension || dimension.kind === "measure") return false;
     if (query.aggregation === "count" ? query.measure !== undefined : measure?.kind !== "measure") return false;
+    if (query.compareBy !== undefined
+      && (metric.key !== "builder.delivery"
+        || query.dimension !== "route"
+        || !["average", "count"].includes(query.aggregation)
+        || (query.aggregation === "average" && query.measure !== "costPerTonne")
+        || !["bar", "table"].includes(visualization))) return false;
     if ("allowedAggregations" in builderSource
       && !builderSource.allowedAggregations.includes(query.aggregation as never)) return false;
     if (metric.key === "builder.prices" && query.aggregation === "average") {

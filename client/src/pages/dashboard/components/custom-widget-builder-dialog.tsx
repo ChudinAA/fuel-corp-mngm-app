@@ -65,6 +65,7 @@ interface CustomWidgetPreview {
   series: Array<{
     label: string;
     value: number;
+    comparisonLabel?: string;
     plannedExpenseTonnes?: number;
     actualExpenseTonnes?: number;
     completionPercent?: number | null;
@@ -158,6 +159,7 @@ export function CustomWidgetBuilderDialog({
   const [rowLimit, setRowLimit] = useState(10);
   const [visibleFields, setVisibleFields] = useState<string[]>([]);
   const [builderDimension, setBuilderDimension] = useState("");
+  const [builderCompareBy, setBuilderCompareBy] = useState<"" | "carrier">("");
   const [builderMeasure, setBuilderMeasure] = useState("");
   const [builderAggregation, setBuilderAggregation] = useState<"sum" | "average" | "count">("sum");
   const [builderFilters, setBuilderFilters] = useState<CustomWidgetBuilderFilter[]>([]);
@@ -238,11 +240,13 @@ export function CustomWidgetBuilderDialog({
         : []);
       const builderConfig = config.builder as {
         dimension?: string;
+        compareBy?: "carrier";
         measure?: string;
         aggregation?: "sum" | "average" | "count";
         filters?: CustomWidgetBuilderFilter[];
       } | undefined;
       setBuilderDimension(builderConfig?.dimension ?? "");
+      setBuilderCompareBy(builderConfig?.compareBy ?? "");
       setBuilderMeasure(builderConfig?.measure ?? "");
       setBuilderAggregation(builderConfig?.aggregation ?? "sum");
       setBuilderFilters(Array.isArray(builderConfig?.filters) ? builderConfig.filters : []);
@@ -255,6 +259,7 @@ export function CustomWidgetBuilderDialog({
       setRowLimit(10);
       setVisibleFields([]);
       setBuilderDimension("");
+      setBuilderCompareBy("");
       setBuilderMeasure("");
       setBuilderAggregation("sum");
       setBuilderFilters([]);
@@ -296,6 +301,9 @@ export function CustomWidgetBuilderDialog({
     ...(isBuilderSource ? {
       builder: {
         dimension: builderDimension,
+        ...(metricKey === "builder.delivery" && builderDimension === "route" && builderCompareBy
+          ? { compareBy: builderCompareBy }
+          : {}),
         ...(builderAggregation !== "count" ? { measure: builderMeasure } : {}),
         aggregation: builderAggregation,
         filters: builderFilters,
@@ -476,6 +484,7 @@ export function CustomWidgetBuilderDialog({
                         ? firstMetric.fields?.map((field) => field.key) ?? []
                         : []);
                       setBuilderDimension(firstMetric?.fields?.find((field) => field.kind === "date" || field.kind === "dimension")?.key ?? "");
+                      setBuilderCompareBy("");
                       setBuilderMeasure(firstMetric?.fields?.find((field) => field.kind === "measure")?.key ?? "");
                       setBuilderAggregation(firstMetric?.allowedAggregations?.[0] ?? "sum");
                       setBuilderFilters([]);
@@ -506,6 +515,7 @@ export function CustomWidgetBuilderDialog({
                       ? metric.fields?.map((field) => field.key) ?? []
                       : []);
                     setBuilderDimension(metric?.fields?.find((field) => field.kind === "date" || field.kind === "dimension")?.key ?? "");
+                    setBuilderCompareBy("");
                     setBuilderMeasure(metric?.fields?.find((field) => field.kind === "measure")?.key ?? "");
                     setBuilderAggregation(metric?.allowedAggregations?.[0] ?? "sum");
                     setBuilderFilters([]);
@@ -543,6 +553,7 @@ export function CustomWidgetBuilderDialog({
                         <Label>Ось и группировка</Label>
                         <Select value={builderDimension} onValueChange={(value) => {
                           setBuilderDimension(value);
+                          if (value !== "route") setBuilderCompareBy("");
                           setPreview(null);
                         }}>
                           <SelectTrigger aria-label="Поле группировки" data-testid="custom-widget-dimension"><SelectValue placeholder="Выберите поле" /></SelectTrigger>
@@ -551,6 +562,24 @@ export function CustomWidgetBuilderDialog({
                           ))}</SelectContent>
                         </Select>
                       </div>
+                      {metricKey === "builder.delivery" && builderDimension === "route" && (
+                        <div className="grid gap-2">
+                          <Label>Сравнение перевозчиков</Label>
+                          <Select value={builderCompareBy || "none"} onValueChange={(value: "none" | "carrier") => {
+                            setBuilderCompareBy(value === "carrier" ? value : "");
+                            if (value === "carrier" && !["bar", "table"].includes(visualization)) {
+                              setVisualization("bar");
+                            }
+                            setPreview(null);
+                          }}>
+                            <SelectTrigger aria-label="Сравнивать по перевозчику"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="none">Не сравнивать</SelectItem>
+                              <SelectItem value="carrier">Показать каждого перевозчика</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
                       <div className="grid gap-2">
                         <Label>Расчёт показателя</Label>
                         <Select value={builderAggregation} onValueChange={(value: "sum" | "average" | "count") => {
@@ -942,10 +971,10 @@ export function CustomWidgetBuilderDialog({
                   <Select value={visualization} onValueChange={(value: Visualization) => setVisualization(value)}>
                     <SelectTrigger aria-label="Вид отображения" data-testid="custom-widget-visualization"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="kpi" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records"}>Числовой показатель</SelectItem>
-                      <SelectItem value="line" disabled={selectedMetric?.periodType === "records"}>Линейный график</SelectItem>
+                      <SelectItem value="kpi" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records" || builderCompareBy === "carrier"}>Числовой показатель</SelectItem>
+                      <SelectItem value="line" disabled={selectedMetric?.periodType === "records" || builderCompareBy === "carrier"}>Линейный график</SelectItem>
                       <SelectItem value="bar" disabled={selectedMetric?.periodType === "records"}>Столбчатая диаграмма</SelectItem>
-                      <SelectItem value="pie" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records"}>Круговая диаграмма</SelectItem>
+                      <SelectItem value="pie" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records" || builderCompareBy === "carrier"}>Круговая диаграмма</SelectItem>
                       <SelectItem value="table">Таблица</SelectItem>
                     </SelectContent>
                   </Select>
@@ -1031,8 +1060,8 @@ export function CustomWidgetBuilderDialog({
                   <div className="mt-3 max-h-36 overflow-y-auto text-xs text-muted-foreground">
                     {preview.series.length
                       ? preview.series.slice(-8).map((point) => (
-                        <div key={point.label} className="flex justify-between gap-4 border-t py-1">
-                          <span>{point.label}</span>
+                        <div key={`${point.label}-${point.comparisonLabel ?? ""}`} className="flex justify-between gap-4 border-t py-1">
+                          <span>{point.label}{point.comparisonLabel ? ` · ${point.comparisonLabel}` : ""}</span>
                           <span>{new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(point.value)} {preview.unit}</span>
                         </div>
                       ))
