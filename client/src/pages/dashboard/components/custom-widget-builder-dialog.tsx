@@ -385,6 +385,10 @@ export function CustomWidgetBuilderDialog({
   const compatibleBuilderMeasures = builderMeasures.filter((field) =>
     field.key !== builderMeasure
     && (field.unit ?? selectedMetric?.unit) === (selectedBuilderMeasure?.unit ?? selectedMetric?.unit));
+  const incompatibleBuilderMeasures = builderMeasures.filter((field) =>
+    field.key !== builderMeasure && !compatibleBuilderMeasures.some((compatible) => compatible.key === field.key));
+  const invalidComparisonMeasures = comparisonMeasures.filter((key) =>
+    !compatibleBuilderMeasures.some((field) => field.key === key));
   const builderAggregations = selectedMetric?.allowedAggregations ?? ["sum", "average", "count"];
   const isRoleSharedWidget = Boolean(widget && "sharedRoleId" in widget && widget.sharedRoleId);
   const isFleetMetric = metricKey === "logistics.fleet_status" || metricKey === "logistics.fleet_load_by_carrier";
@@ -637,6 +641,7 @@ export function CustomWidgetBuilderDialog({
       builderAggregation === "count" || builderMeasure
     )) && builderFilters.every((filter) => filter.values ? filter.values.length > 0 : Boolean(filter.value?.trim()))))
     && priceAverageIsScoped
+    && invalidComparisonMeasures.length === 0
     && (selectedMetric?.periodType !== "records" || visibleFields.length > 0);
 
   useEffect(() => {
@@ -888,17 +893,20 @@ export function CustomWidgetBuilderDialog({
                         </Select>
                       </div>
                     )}
-                    {builderAggregation !== "count" && compatibleBuilderMeasures.length > 0 && !builderCompareBy && (
+                    {builderAggregation !== "count" && builderMeasures.length > 1 && !builderCompareBy && (
                       <div className="grid gap-2 rounded-md border p-3">
                         <Label>Сравнить показатели · необязательно</Label>
                         <p className="text-xs text-muted-foreground">
                           На графике появятся отдельные серии для показателей с одинаковыми единицами измерения.
                         </p>
-                        {compatibleBuilderMeasures.map((field) => (
+                        {[...compatibleBuilderMeasures, ...incompatibleBuilderMeasures].map((field) => {
+                          const compatible = compatibleBuilderMeasures.some((item) => item.key === field.key);
+                          return (
                           <label key={field.key} className="flex cursor-pointer items-center gap-2 text-sm">
                             <Checkbox
                               checked={comparisonMeasures.includes(field.key)}
-                              disabled={!comparisonMeasures.includes(field.key) && comparisonMeasures.length >= 3}
+                              disabled={(!compatible && !comparisonMeasures.includes(field.key))
+                                || (!comparisonMeasures.includes(field.key) && comparisonMeasures.length >= 3)}
                               onCheckedChange={(checked) => {
                                 setComparisonMeasures((current) => checked
                                   ? [...current, field.key]
@@ -910,9 +918,30 @@ export function CustomWidgetBuilderDialog({
                                 setPreview(null);
                               }}
                             />
-                            <span>{field.label}</span>
+                            <span className={!compatible ? "text-muted-foreground" : undefined}>
+                              {field.label}
+                              {!compatible && (
+                                <span className="ml-1 text-destructive">
+                                  · единицы не совпадают ({field.unit ?? selectedMetric?.unit ?? "без единицы"})
+                                </span>
+                              )}
+                            </span>
                           </label>
-                        ))}
+                          );
+                        })}
+                        {incompatibleBuilderMeasures.length > 0 && (
+                          <p className="text-xs text-muted-foreground">
+                            Несовместимые единицы нельзя объединять на одной шкале. Выберите основной показатель с подходящей единицей измерения.
+                          </p>
+                        )}
+                        {invalidComparisonMeasures.length > 0 && (
+                          <p role="alert" className="text-xs text-destructive">
+                            Снимите отметку с показателей, единицы которых не совпадают с основным:{" "}
+                            {invalidComparisonMeasures
+                              .map((key) => builderMeasures.find((field) => field.key === key)?.label ?? key)
+                              .join(", ")}.
+                          </p>
+                        )}
                         {comparisonMeasures.length >= 3 && (
                           <p className="text-xs text-muted-foreground">Можно добавить до трёх показателей к основному.</p>
                         )}
@@ -1486,12 +1515,32 @@ export function CustomWidgetBuilderDialog({
                 ) : visualization === "table" ? (
                   <div className="mt-3 overflow-y-auto text-xs text-muted-foreground">
                     {preview.series.length
-                      ? preview.series.slice(-8).map((point) => (
-                        <div key={`${point.label}-${point.comparisonLabel ?? ""}`} className="flex justify-between gap-4 border-t py-1">
-                          <span>{point.label}{point.comparisonLabel ? ` · ${point.comparisonLabel}` : ""}</span>
-                          <span>{new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(point.value)} {preview.unit}</span>
-                        </div>
-                      ))
+                      ? (
+                        <table className="w-full">
+                          <thead>
+                            <tr>
+                              <th className="py-1 text-left font-medium">Группа</th>
+                              {preview.series.some((point) => point.comparisonLabel) && (
+                                <th className="py-1 text-left font-medium">Показатель</th>
+                              )}
+                              <th className="py-1 text-right font-medium">{preview.metricLabel}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {preview.series.slice(-24).map((point, index) => (
+                              <tr key={`${point.label}-${point.comparisonLabel ?? ""}-${index}`} className="border-t">
+                                <td className="py-1">{point.label}</td>
+                                {preview.series.some((item) => item.comparisonLabel) && (
+                                  <td className="py-1">{point.comparisonLabel ?? "—"}</td>
+                                )}
+                                <td className="py-1 text-right tabular-nums">
+                                  {new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(point.value)} {preview.unit}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )
                       : "За выбранный период данных нет."}
                   </div>
                 ) : null}

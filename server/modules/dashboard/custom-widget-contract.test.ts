@@ -275,6 +275,21 @@ test("custom widget builders restrict dimensions, measures, operators, and filte
     ...base,
     builder: { ...base.builder, compareMeasures: ["volume"] },
   }), false);
+  assert.match(
+    getCustomWidgetConfigValidationMessage(metric, "bar", {
+      ...base,
+      builder: { ...base.builder, compareMeasures: ["volume"] },
+    }) ?? "",
+    /одинаковыми единицами/i,
+  );
+  assert.equal(customWidgetSupportsConfig(metric, "bar", {
+    ...base,
+    builder: { ...base.builder, compareMeasures: ["profit", "volume"] },
+  }), false);
+  assert.equal(customWidgetSupportsConfig(metric, "bar", {
+    ...base,
+    builder: { ...base.builder, aggregation: "count", compareMeasures: ["profit"] },
+  }), false);
   assert.equal(customWidgetConfigSchema.safeParse({
     builder: { ...base.builder, compareMeasures: ["profit", "profit"] },
   }).success, false);

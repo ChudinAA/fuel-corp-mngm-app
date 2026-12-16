@@ -1124,6 +1124,67 @@ test("dashboard configurations and templates remain personal and permission-filt
     [["Сумма, ₽", 100], ["Прибыль, ₽", 10]],
     "compatible indicators should appear as distinct chart series",
   );
+  const incompatibleMeasurePreview = await previewBuilderSource("builder.opt", {
+    dimension: "basis",
+    measure: "amount",
+    compareMeasures: ["volume"],
+    aggregation: "sum",
+    filters: [],
+  });
+  assert.equal(incompatibleMeasurePreview.response.status, 400,
+    "measures with different units must be rejected instead of being combined");
+  const multiMeasureLinePreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "builder.opt",
+      visualization: "line",
+      config: {
+        range: "custom",
+        from: "2026-01-01",
+        to: "2026-01-31",
+        builder: {
+          dimension: "basis",
+          measure: "amount",
+          compareMeasures: ["profit"],
+          aggregation: "sum",
+          filters: [],
+        },
+      },
+    }),
+  });
+  assert.equal(multiMeasureLinePreview.response.status, 200);
+  assert.equal(new Set(multiMeasureLinePreview.body.series.map((row) => row.comparisonLabel)).size, 2,
+    "line previews must retain one named series for each selected measure");
+  const multiMeasureWidget = await api("/api/dashboard/widgets/custom", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Сумма и прибыль по базам",
+      metricKey: "builder.opt",
+      visualization: "line",
+      defaultConfig: {
+        builder: {
+          dimension: "basis",
+          measure: "amount",
+          compareMeasures: ["profit"],
+          aggregation: "sum",
+          filters: [],
+        },
+      },
+    }),
+  });
+  assert.equal(multiMeasureWidget.response.status, 201);
+  const savedMultiMeasureData = await api(
+    `/api/dashboard/widget/${multiMeasureWidget.body.widgetKey}?range=custom&from=2026-01-01&to=2026-01-31`,
+  );
+  assert.equal(savedMultiMeasureData.response.status, 200);
+  assert.equal(savedMultiMeasureData.body.value, 400,
+    "the saved dashboard KPI total should include only the primary measure");
+  const savedBasisAMeasures = savedMultiMeasureData.body.series.filter((row) => row.label === bases.rows[0].name);
+  assert.deepEqual(
+    savedBasisAMeasures.map((row) => [row.comparisonLabel, row.value]),
+    [["Сумма, ₽", 100], ["Прибыль, ₽", 10]],
+    "the saved dashboard widget should preserve both separately labeled measure series",
+  );
   const priceCountPreview = await previewBuilderSource("builder.prices", {
     dimension: "product",
     aggregation: "count",
