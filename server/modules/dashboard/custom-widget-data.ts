@@ -1993,6 +1993,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           availableHours: number;
           timeUtilizationPercent: number;
           capacityUtilizationPercent: number | null;
+          capacityIssue: "capacity" | "density" | null;
           repairPeriods: Array<{ start: string; end: string }>;
           maintenancePeriods: Array<{ start: string; end: string }>;
         }>;
@@ -2043,6 +2044,15 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
             ? [{ ...interval, cargoTonnes: Number(route.cargoVolumeTonnes ?? 0) }]
             : [];
         });
+        const hasVolumeCapacity = assignedUnits.length
+          ? assignedUnits.some((unit) => {
+            const trailer = unit.trailerId ? trailersById.get(unit.trailerId) : undefined;
+            const capacityM3 = Number(
+              unit.trailerCapacityM3 ?? trailer?.capacityM3 ?? vehicle.capacityM3,
+            );
+            return Number.isFinite(capacityM3) && capacityM3 > 0;
+          })
+          : Number.isFinite(Number(vehicle.capacityM3)) && Number(vehicle.capacityM3) > 0;
         const trailerCapacities = assignedUnits.map((unit) => {
           const trailer = unit.trailerId ? trailersById.get(unit.trailerId) : undefined;
           const capacityTonnes = Number(trailer?.capacityTonnes);
@@ -2070,6 +2080,9 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           : trailerCapacities.length
             ? Math.max(...trailerCapacities)
             : null;
+        const capacityIssue = capacityTonnes === null
+          ? hasVolumeCapacity ? "density" : "capacity"
+          : null;
         const vehicleLoad = calculateFleetVehicleLoad({
           period,
           repairIntervals,
@@ -2086,7 +2099,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         row.repairUnavailableHours += vehicleLoad.repairUnavailableHours;
         row.maintenanceUnavailableHours += vehicleLoad.maintenanceUnavailableHours;
         row.otherUnavailableHours += vehicleLoad.otherUnavailableHours;
-        if (capacityTonnes === null) row.vehiclesWithoutCapacityCount += 1;
+        if (capacityIssue) row.vehiclesWithoutCapacityCount += 1;
         row.vehicles.push({
           id: vehicle.id,
           regNumber: vehicle.regNumber,
@@ -2098,6 +2111,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           capacityUtilizationPercent: vehicleLoad.availableCapacityTonnesHours
             ? vehicleLoad.usedCapacityTonnesHours / vehicleLoad.availableCapacityTonnesHours * 100
             : null,
+          capacityIssue,
           repairPeriods: vehicleAvailability
             .filter((item) => item.type === "repair")
             .map((item) => ({ start: item.dateFrom.slice(0, 10), end: item.dateTo.slice(0, 10) })),

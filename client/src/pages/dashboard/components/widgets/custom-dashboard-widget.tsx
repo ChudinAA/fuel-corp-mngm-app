@@ -82,6 +82,7 @@ interface CustomWidgetData {
       availableHours: number;
       timeUtilizationPercent: number;
       capacityUtilizationPercent: number | null;
+      capacityIssue?: "capacity" | "density" | null;
       repairPeriods: Array<{ start: string; end: string }>;
       maintenancePeriods: Array<{ start: string; end: string }>;
     }>;
@@ -604,9 +605,20 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                     ))}</tbody>
                   </table>
                   {data.series.some((point) => (point.vehiclesWithoutCapacityCount ?? 0) > 0) && (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      Для части машин не задана вместимость в тоннах или вместимость в м³ без плотности, поэтому она не включена в расчёт использования вместимости.
-                    </p>
+                    <div className="mt-2 rounded-md bg-muted/40 p-2 text-xs">
+                      <p className="font-medium">Эти машины не включены в расчёт вместимости:</p>
+                      <ul className="mt-1 space-y-1 text-muted-foreground">
+                        {data.series.flatMap((point) => (point.vehicles ?? [])
+                          .filter((vehicle) => vehicle.capacityIssue)
+                          .map((vehicle) => (
+                            <li key={vehicle.id}>
+                              {vehicle.regNumber} ({point.label}) — {vehicle.capacityIssue === "density"
+                                ? "не задана плотность для вместимости в м³"
+                                : "не задана вместимость"}
+                            </li>
+                          )))}
+                      </ul>
+                    </div>
                   )}
                 </div>
               </div>
