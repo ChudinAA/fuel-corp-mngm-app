@@ -20,6 +20,18 @@ import {
   getCustomWidgetMetric,
 } from "../custom-widget-contract";
 
+const RETIRED_LEGACY_SYSTEM_TEMPLATE_NAMES = new Set([
+  "Основной дашборд",
+  "Финансовая аналитика",
+  "Склады и логистика",
+]);
+
+function isRetiredLegacySystemTemplate(template: { category: string; isSystem: boolean | null; name: string }) {
+  return template.isSystem
+    && template.category === "system"
+    && RETIRED_LEGACY_SYSTEM_TEMPLATE_NAMES.has(template.name);
+}
+
 async function dashboardAccess(userId: string) {
   const user = await storage.users.getUser(userId);
   if (!user?.roleId) return null;
@@ -769,6 +781,7 @@ export function registerDashboardRoutes(app: Express) {
       if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
       const templates = await storage.dashboard.getTemplates(category);
       res.json(templates
+        .filter((template) => !isRetiredLegacySystemTemplate(template))
         .filter((template) => template.isSystem || template.roleId === access.roleId || template.createdBy === userId)
         .map((template) => ({
           ...template,
@@ -784,7 +797,7 @@ export function registerDashboardRoutes(app: Express) {
   app.get("/api/dashboard/templates/:id", requireAuth, async (req, res) => {
     try {
       const template = await storage.dashboard.getTemplate(req.params.id);
-      if (!template) {
+      if (!template || !template.isActive || isRetiredLegacySystemTemplate(template)) {
         return res.status(404).json({ message: "Template not found" });
       }
       const access = await dashboardAccess(req.session.userId!);
@@ -909,7 +922,10 @@ export function registerDashboardRoutes(app: Express) {
     async (req, res) => {
       try {
         const existing = await storage.dashboard.getTemplate(req.params.id);
-        if (!existing || (!existing.isSystem && existing.roleId !== (await dashboardAccess(req.session.userId!))?.roleId && existing.createdBy !== req.session.userId)) {
+        if (!existing
+          || !existing.isActive
+          || isRetiredLegacySystemTemplate(existing)
+          || (!existing.isSystem && existing.roleId !== (await dashboardAccess(req.session.userId!))?.roleId && existing.createdBy !== req.session.userId)) {
           return res.status(404).json({ message: "Template not found" });
         }
         const access = await dashboardAccess(req.session.userId!);

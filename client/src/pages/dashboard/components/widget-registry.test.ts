@@ -11,6 +11,20 @@ test("custom widget registry recognizes current module-prefixed IDs and legacy I
   assert.ok(getWidgetComponent(`custom-planning-${id}`));
   assert.ok(getWidgetComponent(`custom-exchange-${id}`));
   assert.ok(getWidgetComponent(`custom-abroad-${id}`));
+  for (const module of [
+    "movement",
+    "exchange-deals",
+    "abroad-advances",
+    "budget",
+    "prices",
+    "delivery",
+    "lik-refueling",
+    "lik-movement",
+    "equipment",
+    "counterparties",
+  ]) {
+    assert.ok(getWidgetComponent(`custom-${module}-${id}`), `${module} custom widgets should be registered`);
+  }
   assert.ok(getWidgetComponent(`custom-${id}`));
   assert.equal(getWidgetComponent("custom-opt-not-an-id"), null);
 });

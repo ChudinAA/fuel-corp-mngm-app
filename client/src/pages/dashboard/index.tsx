@@ -34,6 +34,7 @@ import { SortableDashboardWidget } from "./components/sortable-dashboard-widget"
 import { TemplateManager } from "./components/template-manager";
 import { WidgetSelector } from "./components/widget-selector";
 import { CustomWidgetBuilderDialog } from "./components/custom-widget-builder-dialog";
+import { CustomWidgetLibraryDialog } from "./components/custom-widget-library-dialog";
 import {
   buildDashboardConfiguration,
   orderDashboardWidgets,
@@ -129,6 +130,7 @@ export default function CustomizableDashboard() {
   };
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [showWidgetSelector, setShowWidgetSelector] = useState(false);
+  const [showCustomWidgetLibrary, setShowCustomWidgetLibrary] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [showCreateTemplateDialog, setShowCreateTemplateDialog] = useState(false);
@@ -275,6 +277,11 @@ export default function CustomizableDashboard() {
   const startEditingAndAdd = () => {
     startEditing();
     setShowWidgetSelector(true);
+  };
+
+  const openCustomWidgetBuilder = () => {
+    setEditingCustomWidget(null);
+    setShowInlineWidgetEditor(true);
   };
 
   const cancelEditing = () => {
@@ -523,6 +530,13 @@ export default function CustomizableDashboard() {
             <Badge variant={hasUnsavedChanges ? "secondary" : "outline"}>
               {hasUnsavedChanges ? "Есть несохранённые изменения" : "Изменений пока нет"}
             </Badge>
+            <Button type="button" variant="outline" onClick={openCustomWidgetBuilder}>
+              <Plus className="mr-2 h-4 w-4" />
+              Создать виджет
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setShowCustomWidgetLibrary(true)}>
+              Мои виджеты
+            </Button>
             <Button type="button" variant="outline" onClick={() => setShowWidgetSelector(true)}>
               <Plus className="mr-2 h-4 w-4" />
               Добавить блок
@@ -621,6 +635,16 @@ export default function CustomizableDashboard() {
         dashboardPeriod={getDashboardPeriod()}
         onCreated={addWidget}
         onUpdated={handleInlineWidgetUpdated}
+      />
+
+      <CustomWidgetLibraryDialog
+        open={showCustomWidgetLibrary}
+        onOpenChange={setShowCustomWidgetLibrary}
+        onCreated={addWidget}
+        onUpdated={handleInlineWidgetUpdated}
+        onAddToDashboard={addWidget}
+        currentWidgetKeys={widgets.map((widget) => widget.widgetKey)}
+        dashboardPeriod={getDashboardPeriod()}
       />
 
       <Dialog open={showCreateTemplateDialog} onOpenChange={setShowCreateTemplateDialog}>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Pencil, Share2, Trash2 } from "lucide-react";
+import { Loader2, Pencil, Plus, Share2, Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +36,8 @@ interface CustomWidgetLibraryDialogProps {
   onOpenChange: (open: boolean) => void;
   onCreated: (widget: WidgetDefinition) => void;
   onUpdated?: (widget: WidgetDefinition) => void;
+  onAddToDashboard?: (widget: WidgetDefinition) => void;
+  currentWidgetKeys?: string[];
   dashboardPeriod?: DashboardPeriod;
 }
 
@@ -50,6 +52,8 @@ export function CustomWidgetLibraryDialog({
   onOpenChange,
   onCreated,
   onUpdated,
+  onAddToDashboard,
+  currentWidgetKeys = [],
   dashboardPeriod,
 }: CustomWidgetLibraryDialogProps) {
   const [editingWidget, setEditingWidget] = useState<WidgetDefinition | null>(null);
@@ -155,6 +159,21 @@ export function CustomWidgetLibraryDialog({
                         </div>
                       </div>
                       <div className="flex shrink-0 gap-2">
+                        {onAddToDashboard && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!widget.canEdit || currentWidgetKeys.includes(widget.widgetKey)}
+                            onClick={() => {
+                              onAddToDashboard(widget);
+                              onOpenChange(false);
+                            }}
+                          >
+                            <Plus className="mr-2 h-4 w-4" />
+                            {currentWidgetKeys.includes(widget.widgetKey) ? "Уже добавлен" : "Добавить"}
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           size="sm"

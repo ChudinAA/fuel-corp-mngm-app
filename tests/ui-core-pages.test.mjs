@@ -1105,6 +1105,14 @@ async function verifyDashboardEditorCancel(cdp) {
   };
 
   await clickExactButton(cdp, "Настроить");
+  const quickActions = await cdp.evaluate(`(() => [...document.querySelectorAll("button")]
+    .map((button) => button.textContent?.trim())
+    .filter((label) => ["Создать виджет", "Мои виджеты", "Добавить блок"].includes(label)))()`);
+  assert.deepEqual(
+    quickActions,
+    ["Создать виджет", "Мои виджеты", "Добавить блок"],
+    "the editor should expose the main widget actions without opening another menu",
+  );
   await chooseSize();
   await clickExactButton(cdp, "Отменить");
   const restored = await waitForExpression(

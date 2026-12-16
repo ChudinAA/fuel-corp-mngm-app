@@ -352,6 +352,27 @@ test("dashboard configurations and templates remain personal and permission-filt
   const templates = await api("/api/dashboard/templates");
   assert.equal(templates.response.status, 200);
   assert.equal(templates.body.find((item) => item.id === template.body.id)?.canDelete, true);
+  const legacySystemTemplateInsert = await pool.query(
+    `INSERT INTO dashboard_templates
+       (name, description, category, config_version, layout, widgets, is_system, is_active)
+     VALUES
+       ('Основной дашборд', 'Legacy system preset fixture', 'system', 2, '[]'::jsonb, '[]'::jsonb, true, true)
+     RETURNING id`,
+  );
+  const templateListWithLegacy = await api("/api/dashboard/templates");
+  assert.equal(templateListWithLegacy.response.status, 200);
+  assert.equal(
+    templateListWithLegacy.body.some((item) => item.id === legacySystemTemplateInsert.rows[0].id),
+    false,
+    "legacy system presets should not be offered in the new template flow",
+  );
+  const retiredLegacyTemplate = await api(`/api/dashboard/templates/${legacySystemTemplateInsert.rows[0].id}`);
+  assert.equal(retiredLegacyTemplate.response.status, 404);
+  const applyRetiredLegacyTemplate = await api(
+    `/api/dashboard/templates/${legacySystemTemplateInsert.rows[0].id}/apply`,
+    { method: "POST" },
+  );
+  assert.equal(applyRetiredLegacyTemplate.response.status, 404);
 
   const applied = await api(`/api/dashboard/templates/${template.body.id}/apply`, { method: "POST" });
   assert.equal(applied.response.status, 200);

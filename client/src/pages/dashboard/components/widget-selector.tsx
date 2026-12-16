@@ -242,6 +242,11 @@ export function WidgetSelector({
         open={showCustomWidgetLibrary}
         onOpenChange={setShowCustomWidgetLibrary}
         dashboardPeriod={dashboardPeriod}
+        currentWidgetKeys={currentWidgets}
+        onAddToDashboard={(widget) => {
+          onAddWidget(widget);
+          onOpenChange(false);
+        }}
         onCreated={(widget) => {
           onAddWidget(widget);
           onOpenChange(false);
