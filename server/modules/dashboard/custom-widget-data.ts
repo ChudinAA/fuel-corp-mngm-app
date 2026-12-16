@@ -246,6 +246,8 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
   } else if (metricKey === "builder.prices") {
     expressions = {
       product: prices.productType,
+      supplier: suppliers.name,
+      buyer: customers.name,
       basis: prices.basis,
       currency: prices.currency,
       priceUnit: prices.priceUnit,
@@ -397,6 +399,14 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
       .limit(100);
   } else if (sourceKind === "prices") {
     rows = await db.select(selection).from(prices)
+      .leftJoin(suppliers, and(
+        eq(prices.counterpartyRole, "supplier"),
+        eq(prices.counterpartyId, suppliers.id),
+      ))
+      .leftJoin(customers, and(
+        eq(prices.counterpartyRole, "buyer"),
+        eq(prices.counterpartyId, customers.id),
+      ))
       .where(and(...conditions, ...filterConditions))
       .groupBy(groupedDate)
       .orderBy(groupedDate)

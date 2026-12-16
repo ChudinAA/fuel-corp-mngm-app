@@ -87,11 +87,11 @@ test("dashboard configurations and templates remain personal and permission-filt
     [`dashboard-base-a-${testSuffix}`, `dashboard-base-b-${testSuffix}`],
   );
   const supplier = await pool.query(
-    "INSERT INTO suppliers (name) VALUES ($1) RETURNING id",
+    "INSERT INTO suppliers (name) VALUES ($1) RETURNING id, name",
     [`dashboard-supplier-${testSuffix}`],
   );
   const buyer = await pool.query(
-    "INSERT INTO customers (name, module) VALUES ($1, 'wholesale') RETURNING id",
+    "INSERT INTO customers (name, module) VALUES ($1, 'wholesale') RETURNING id, name",
     [`dashboard-buyer-${testSuffix}`],
   );
   await pool.query(
@@ -836,6 +836,18 @@ test("dashboard configurations and templates remain personal and permission-filt
         ARRAY['999']::text[], '2025-12-01', '2025-12-31', 'RUB', true)`,
     [supplier.rows[0].id, dashboardPriceBasis],
   );
+  const dashboardCounterpartyPriceBasis = `dashboard-counterparty-price-basis-${testSuffix}`;
+  await pool.query(
+    `INSERT INTO prices
+       (product_type, counterparty_id, counterparty_type, counterparty_role, basis,
+        price_values, date_from, date_to, currency, price_unit, is_active)
+     VALUES
+       ('kerosene', $1, 'wholesale', 'supplier', $3,
+        ARRAY['150']::text[], '2026-01-01', '2026-12-31', 'RUB', 'tonne', true),
+       ('kerosene', $2, 'refueling', 'buyer', $3,
+        ARRAY['175']::text[], '2026-01-01', '2026-12-31', 'RUB', 'tonne', true)`,
+    [supplier.rows[0].id, buyer.rows[0].id, dashboardCounterpartyPriceBasis],
+  );
   const dashboardCarrier = await pool.query(
     "INSERT INTO logistics_carriers (name, is_active) VALUES ($1, true) RETURNING id, name",
     [`dashboard-carrier-${testSuffix}`],
@@ -958,6 +970,34 @@ test("dashboard configurations and templates remain personal and permission-filt
     { kerosene: 1, pvkj: 2 },
     "prices outside the selected validity period must be excluded",
   );
+  const supplierPriceGrouping = await previewBuilderSource("builder.prices", {
+    dimension: "supplier",
+    aggregation: "count",
+    filters: [{ field: "basis", operator: "eq", value: dashboardCounterpartyPriceBasis }],
+  });
+  assert.equal(supplierPriceGrouping.response.status, 200);
+  assert.deepEqual(
+    Object.fromEntries(supplierPriceGrouping.body.series.map((row) => [row.label, row.value])),
+    { [supplier.rows[0].name]: 1, "Не указано": 1 },
+    "supplier grouping should resolve supplier-role prices and not misidentify buyer counterparty IDs",
+  );
+  const buyerPriceGrouping = await previewBuilderSource("builder.prices", {
+    dimension: "buyer",
+    aggregation: "count",
+    filters: [{ field: "basis", operator: "eq", value: dashboardCounterpartyPriceBasis }],
+  });
+  assert.equal(buyerPriceGrouping.response.status, 200);
+  assert.deepEqual(
+    Object.fromEntries(buyerPriceGrouping.body.series.map((row) => [row.label, row.value])),
+    { "Не указано": 1, [buyer.rows[0].name]: 1 },
+    "buyer grouping should resolve buyer-role prices across counterparty types",
+  );
+  const unsafePriceDimension = await previewBuilderSource("builder.prices", {
+    dimension: "counterpartyId",
+    aggregation: "count",
+    filters: [{ field: "basis", operator: "eq", value: dashboardCounterpartyPriceBasis }],
+  });
+  assert.equal(unsafePriceDimension.response.status, 400, "price grouping must reject fields outside its predefined dimensions");
   const priceAveragePreview = await previewBuilderSource("builder.prices", {
     dimension: "product",
     measure: "price",
@@ -1345,6 +1385,7 @@ test("dashboard configurations and templates remain personal and permission-filt
   });
   assert.deepEqual(emptyForeignAdvances.body.series, []);
   await pool.query("UPDATE prices SET is_active = false WHERE counterparty_id = $1", [supplier.rows[0].id]);
+  await pool.query("UPDATE prices SET is_active = false WHERE basis = $1", [dashboardCounterpartyPriceBasis]);
   const emptyPrices = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({ metricKey: "records.prices", visualization: "table", config: { rowLimit: 5, visibleFields: ["price"] } }),
@@ -1386,7 +1427,7 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(movementOnlyCatalog.body.some((item) => item.key === "builder.opt"), false);
   assert.equal(movementOnlyCatalog.body.some((item) => item.key === "builder.prices"), false);
   assert.equal(movementOnlyCatalog.body.some((item) => item.key === "builder.delivery"), false);
-  for (const [metricKey, field] of [["builder.prices", "product"], ["builder.delivery", "carrier"]]) {
+  for (const [metricKey, field] of [["builder.prices", "supplier"], ["builder.delivery", "carrier"]]) {
     const deniedCatalogPreview = await api("/api/dashboard/widgets/custom/preview", {
       method: "POST",
       body: JSON.stringify({
@@ -1418,6 +1459,9 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(deniedBuilderPreview.response.status, 403);
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [customMetricRole.rows[0].id, registeredUser.id]);
   const builderCatalog = await api("/api/dashboard/widgets/custom/catalog");
+  const priceBuilderDefinition = builderCatalog.body.find((item) => item.key === "builder.prices");
+  assert.ok(priceBuilderDefinition?.fields.some((field) => field.key === "supplier" && field.kind === "dimension"));
+  assert.ok(priceBuilderDefinition?.fields.some((field) => field.key === "buyer" && field.kind === "dimension"));
   assert.ok(builderCatalog.body.some((item) => item.key === "builder.opt"
     && item.fields.some((field) => field.key === "amount" && field.kind === "measure")));
   const builderConfig = {

@@ -160,6 +160,8 @@ export const CUSTOM_WIDGET_BUILDER_SOURCES = [
     breakdowns: [],
     fields: [
       { key: "product", label: "Продукт", kind: "dimension" },
+      { key: "supplier", label: "Поставщик", kind: "dimension" },
+      { key: "buyer", label: "Покупатель", kind: "dimension" },
       { key: "basis", label: "Базис", kind: "dimension" },
       { key: "currency", label: "Валюта", kind: "dimension" },
       { key: "priceUnit", label: "Единица цены", kind: "dimension" },
