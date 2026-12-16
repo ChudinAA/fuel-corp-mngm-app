@@ -183,6 +183,7 @@ export const CUSTOM_WIDGET_BUILDER_SOURCES = [
       { key: "carrier", label: "Перевозчик", kind: "dimension" },
       { key: "from", label: "Откуда", kind: "dimension" },
       { key: "to", label: "Куда", kind: "dimension" },
+      { key: "route", label: "Маршрут: откуда — куда", kind: "dimension" },
       { key: "costPerTonne", label: "Тариф за тонну", kind: "measure", unit: "₽/т" },
       { key: "distance", label: "Расстояние, км", kind: "measure", unit: "км" },
       { key: "transitDays", label: "Срок, дней", kind: "measure", unit: "дн." },

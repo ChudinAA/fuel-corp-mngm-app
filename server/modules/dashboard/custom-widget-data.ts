@@ -267,6 +267,11 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
       carrier: logisticsCarriers.name,
       from: deliveryCost.fromLocation,
       to: deliveryCost.toLocation,
+      route: sql<string>`concat(
+        COALESCE(NULLIF(BTRIM(${deliveryCost.fromLocation}), ''), 'Не указано'),
+        ' → ',
+        COALESCE(NULLIF(BTRIM(${deliveryCost.toLocation}), ''), 'Не указано')
+      )`,
       costPerTonne: deliveryCost.costPerTonne,
       distance: deliveryCost.distance,
       transitDays: deliveryCost.transitDays,

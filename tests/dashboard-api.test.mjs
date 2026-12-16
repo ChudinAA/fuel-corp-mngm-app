@@ -945,6 +945,17 @@ test("dashboard configurations and templates remain personal and permission-filt
        ($1, 'base', $2, 'Отправление В', 'base', $3, 'Назначение Г', 200, 100, 2, true)`,
     [dashboardCarrier.rows[0].id, bases.rows[0].id, bases.rows[1].id],
   );
+  const comparisonCarrier = await pool.query(
+    "INSERT INTO logistics_carriers (name, is_active) VALUES ($1, true) RETURNING id, name",
+    [`dashboard-comparison-carrier-${testSuffix}`],
+  );
+  await pool.query(
+    `INSERT INTO delivery_cost
+       (carrier_id, from_entity_type, from_entity_id, from_location, to_entity_type,
+        to_entity_id, to_location, cost_per_tonne, distance, transit_days, is_active)
+     VALUES ($1, 'base', $2, 'Отправление А', 'base', $3, 'Назначение Б', 300, 75, 3, true)`,
+    [comparisonCarrier.rows[0].id, bases.rows[0].id, bases.rows[1].id],
+  );
   const previewBuilderSource = async (metricKey, builder) => api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({
@@ -1059,6 +1070,31 @@ test("dashboard configurations and templates remain personal and permission-filt
   });
   assert.equal(deliveryAveragePreview.response.status, 200);
   assert.equal(deliveryAveragePreview.body.series.find((row) => row.label === dashboardCarrier.rows[0].name)?.value, 150);
+  const deliveryRouteAveragePreview = await previewBuilderSource("builder.delivery", {
+    dimension: "route",
+    measure: "costPerTonne",
+    aggregation: "average",
+    filters: [],
+  });
+  assert.equal(deliveryRouteAveragePreview.response.status, 200);
+  assert.equal(
+    deliveryRouteAveragePreview.body.series.find((row) => row.label === "Отправление А → Назначение Б")?.value,
+    200,
+    "route grouping should combine tariffs for the same origin and destination across carriers",
+  );
+  const deliveryRouteCountByCarrierPreview = await previewBuilderSource("builder.delivery", {
+    dimension: "route",
+    aggregation: "count",
+    filters: [{ field: "carrier", operator: "eq", value: dashboardCarrier.rows[0].name }],
+  });
+  assert.equal(deliveryRouteCountByCarrierPreview.response.status, 200);
+  assert.deepEqual(
+    Object.fromEntries(deliveryRouteCountByCarrierPreview.body.series.map((row) => [row.label, row.value])),
+    { "Отправление А → Назначение Б": 1, "Отправление В → Назначение Г": 1 },
+    "carrier filtering should limit the route groups to that carrier's tariffs",
+  );
+  await pool.query("UPDATE delivery_cost SET is_active = false WHERE carrier_id = $1", [comparisonCarrier.rows[0].id]);
+  await pool.query("UPDATE logistics_carriers SET is_active = false WHERE id = $1", [comparisonCarrier.rows[0].id]);
   const unsafeDeliverySum = await previewBuilderSource("builder.delivery", {
     dimension: "carrier",
     measure: "costPerTonne",
