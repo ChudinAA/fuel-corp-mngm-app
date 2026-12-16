@@ -5,7 +5,6 @@ import {
   Cell,
   Line,
   LineChart,
-  Legend,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -339,7 +338,10 @@ export default function CustomDashboardWidget({
       if (!response.ok) throw new Error(body?.message || "Не удалось загрузить аэропорты.");
       return body as CustomWidgetBasisOption[];
     },
-    enabled: isExpenseExecution || isBasisPlanFact,
+    enabled: expenseExecutionConfig
+      || basisPlanFactConfig
+      || query.data?.metricKey === EXPENSE_EXECUTION_METRIC
+      || query.data?.metricKey === BASIS_PLAN_FACT_METRIC,
   });
   const basisOptions = basisOptionsQuery.data ?? [];
   const warehouseOptionsQuery = useQuery<CustomWidgetBasisOption[]>({
@@ -350,7 +352,7 @@ export default function CustomDashboardWidget({
       if (!response.ok) throw new Error(body?.message || "Не удалось загрузить склады.");
       return body as CustomWidgetBasisOption[];
     },
-    enabled: isWarehousePlanFact,
+    enabled: warehousePlanFactConfig || query.data?.metricKey === WAREHOUSE_PLAN_FACT_METRIC,
   });
   const warehouseOptions = warehouseOptionsQuery.data ?? [];
 
@@ -632,7 +634,7 @@ export default function CustomDashboardWidget({
               <div className="mt-1 text-xs text-muted-foreground">{data.metricLabel} · {data.startDate} — {data.endDate}</div>
             </div>
           ) : null}
-          {data.previousPeriod && data.changes && (
+          {data.previousPeriod && data.changes && !isBasisPlanFact && !isWarehousePlanFact && (
             <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs" aria-label="Сравнение периодов">
               <div className="grid gap-2 sm:grid-cols-2">
                 <div>
@@ -805,7 +807,11 @@ export default function CustomDashboardWidget({
                 </div>
               </div>
             ) : <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">Нерасписанных маршрутов за выбранный период нет.</p>
-          ) : data.visualization !== "kpi" && (
+          ) : data.visualization !== "kpi"
+            && !isExpenseExecution
+            && !isBasisPlanFact
+            && !isWarehousePlanFact
+            && (
             data.series.length === 0 ? (
               <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
                 {data.metricKey.startsWith("logistics.plan_")
@@ -848,8 +854,17 @@ export default function CustomDashboardWidget({
                       margin={{ top: 8, right: 10, bottom: 4, left: 0 }}
                     >
                       <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
-                      <YAxis width={55} tick={{ fontSize: 10 }} />
+                      <XAxis
+                        dataKey="label"
+                        tick={{ fontSize: 10 }}
+                        minTickGap={16}
+                        tickFormatter={formatMonthAxisLabel}
+                      />
+                      <YAxis
+                        width={55}
+                        tick={{ fontSize: 10 }}
+                        tickFormatter={(value) => formatValue(Number(value), "т")}
+                      />
                       <Tooltip formatter={(value) => formatValue(Number(value), "т")} />
                       {stockSeriesMode === "total" ? (
                         <Line
@@ -1070,80 +1085,61 @@ export default function CustomDashboardWidget({
                 </table>
               </div>
             ) : (
-              <div className="h-48 w-full" role="group" aria-label={`${data.metricLabel} по периодам`}>
-                <ResponsiveContainer width="100%" height="100%">
-                  {data.visualization === "bar" && comparisonSeriesLabels.length ? (
-                    <BarChart data={comparisonChartData} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
-                      <YAxis width={55} tick={{ fontSize: 10 }} />
-                      <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
-                      <Legend
-                        content={(
-                          <CustomWidgetComparisonLegend
-                            items={comparisonLegendItems}
-                            hiddenKeys={hiddenComparisonSeries}
-                            onToggle={toggleComparisonSeries}
-                          />
-                        )}
-                      />
-                      {comparisonSeriesLabels.map((label, index) => (
-                        <Bar
-                          key={label}
-                          dataKey={comparisonSeriesKeys.get(label)!}
-                          name={label}
-                          fill={comparisonLegendItems[index].color}
-                          radius={[3, 3, 0, 0]}
-                          hide={hiddenComparisonSeries.includes(label)}
+              <div className="space-y-2">
+                <div className="h-52 w-full" role="group" aria-label={`${data.metricLabel} по периодам`}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    {data.visualization === "bar" && comparisonSeriesLabels.length ? (
+                      <BarChart data={comparisonChartData} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
+                        <YAxis
+                          width={55}
+                          tick={{ fontSize: 10 }}
+                          tickFormatter={(value) => formatValue(Number(value), data.unit)}
                         />
-                      ))}
-                    </BarChart>
-                  ) : data.visualization === "pie" ? (
-                    <PieChart>
-                      <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
-                      <Legend
-                        content={(
-                          <CustomWidgetComparisonLegend
-                            items={pieLegendItems}
-                            hiddenKeys={hiddenPieSeries}
-                            onToggle={togglePieSeries}
-                          />
-                        )}
-                      />
-                      <Pie
-                        data={visiblePieSeries}
-                        dataKey="value"
-                        nameKey="label"
-                        cx="50%"
-                        cy="50%"
-                        outerRadius={70}
-                      >
-                        {visiblePieSeries.map((point) => (
-                          <Cell
-                            key={point.label}
-                            fill={pieLegendItems.find((item) => item.key === point.label)!.color}
+                        <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
+                        {comparisonSeriesLabels.map((label, index) => (
+                          <Bar
+                            key={label}
+                            dataKey={comparisonSeriesKeys.get(label)!}
+                            name={label}
+                            fill={comparisonLegendItems[index].color}
+                            radius={[3, 3, 0, 0]}
+                            hide={hiddenComparisonSeries.includes(label)}
                           />
                         ))}
-                      </Pie>
-                    </PieChart>
-                  ) : data.visualization === "line" ? (
-                    <LineChart data={comparisonSeriesLabels.length ? comparisonChartData : data.series} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
-                      <YAxis width={55} tick={{ fontSize: 10 }} />
-                      <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
-                      {comparisonSeriesLabels.length > 0 ? (
-                        <>
-                          <Legend
-                            content={(
-                              <CustomWidgetComparisonLegend
-                                items={comparisonLegendItems}
-                                hiddenKeys={hiddenComparisonSeries}
-                                onToggle={toggleComparisonSeries}
-                              />
-                            )}
-                          />
-                          {comparisonSeriesLabels.map((label, index) => (
+                      </BarChart>
+                    ) : data.visualization === "pie" ? (
+                      <PieChart>
+                        <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
+                        <Pie
+                          data={visiblePieSeries}
+                          dataKey="value"
+                          nameKey="label"
+                          cx="50%"
+                          cy="50%"
+                          outerRadius={70}
+                        >
+                          {visiblePieSeries.map((point) => (
+                            <Cell
+                              key={point.label}
+                              fill={pieLegendItems.find((item) => item.key === point.label)!.color}
+                            />
+                          ))}
+                        </Pie>
+                      </PieChart>
+                    ) : data.visualization === "line" ? (
+                      <LineChart data={comparisonSeriesLabels.length ? comparisonChartData : data.series} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
+                        <YAxis
+                          width={55}
+                          tick={{ fontSize: 10 }}
+                          tickFormatter={(value) => formatValue(Number(value), data.unit)}
+                        />
+                        <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
+                        {comparisonSeriesLabels.length > 0 ? (
+                          comparisonSeriesLabels.map((label, index) => (
                             <Line
                               key={label}
                               type="monotone"
@@ -1154,22 +1150,39 @@ export default function CustomDashboardWidget({
                               dot={false}
                               hide={hiddenComparisonSeries.includes(label)}
                             />
-                          ))}
-                        </>
-                      ) : (
-                        <Line type="monotone" dataKey="value" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
-                      )}
-                    </LineChart>
-                  ) : (
-                    <BarChart data={data.series} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
-                      <YAxis width={55} tick={{ fontSize: 10 }} />
-                      <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
-                      <Bar dataKey="value" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
-                    </BarChart>
-                  )}
-                </ResponsiveContainer>
+                          ))
+                        ) : (
+                          <Line type="monotone" dataKey="value" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
+                        )}
+                      </LineChart>
+                    ) : (
+                      <BarChart data={data.series} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
+                        <YAxis
+                          width={55}
+                          tick={{ fontSize: 10 }}
+                          tickFormatter={(value) => formatValue(Number(value), data.unit)}
+                        />
+                        <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
+                        <Bar dataKey="value" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
+                      </BarChart>
+                    )}
+                  </ResponsiveContainer>
+                </div>
+                {data.visualization === "pie" ? (
+                  <CustomWidgetComparisonLegend
+                    items={pieLegendItems}
+                    hiddenKeys={hiddenPieSeries}
+                    onToggle={togglePieSeries}
+                  />
+                ) : comparisonSeriesLabels.length > 0 ? (
+                  <CustomWidgetComparisonLegend
+                    items={comparisonLegendItems}
+                    hiddenKeys={hiddenComparisonSeries}
+                    onToggle={toggleComparisonSeries}
+                  />
+                ) : null}
               </div>
             )
           )}

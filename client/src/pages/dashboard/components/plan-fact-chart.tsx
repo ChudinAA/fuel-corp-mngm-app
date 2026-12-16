@@ -2,7 +2,6 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -74,50 +73,90 @@ export function PlanFactChart({
   const chartLabel = mode === "expense"
     ? "Сравнение плана и факта расходов"
     : "Сравнение плана и факта поступлений и расходов";
+  const colors = [
+    "hsl(var(--chart-1, 220 70% 50%))",
+    "hsl(var(--chart-2, 160 60% 45%))",
+    "hsl(var(--chart-3, 35 80% 55%))",
+    "hsl(var(--chart-4, 0 70% 55%))",
+  ];
+  const legendItems = mode === "expense"
+    ? [
+      { label: periodName("План расходов", primaryMonth), color: colors[0], opacity: 1 },
+      { label: periodName("Факт расходов", primaryMonth), color: colors[1], opacity: 1 },
+      ...(hasComparison ? [
+        { label: periodName("План расходов", comparisonMonth), color: colors[0], opacity: 0.48 },
+        { label: periodName("Факт расходов", comparisonMonth), color: colors[1], opacity: 0.48 },
+      ] : []),
+    ]
+    : [
+      { label: periodName("План поступлений", primaryMonth), color: colors[0], opacity: 1 },
+      { label: periodName("Факт поступлений", primaryMonth), color: colors[1], opacity: 1 },
+      { label: periodName("План расходов", primaryMonth), color: colors[2], opacity: 1 },
+      { label: periodName("Факт расходов", primaryMonth), color: colors[3], opacity: 1 },
+      ...(hasComparison ? [
+        { label: periodName("План поступлений", comparisonMonth), color: colors[0], opacity: 0.48 },
+        { label: periodName("Факт поступлений", comparisonMonth), color: colors[1], opacity: 0.48 },
+        { label: periodName("План расходов", comparisonMonth), color: colors[2], opacity: 0.48 },
+        { label: periodName("Факт расходов", comparisonMonth), color: colors[3], opacity: 0.48 },
+      ] : []),
+    ];
 
   return (
-    <div
-      className="w-full"
-      style={{ height }}
-      role="img"
-      aria-label={`${chartLabel}${primaryMonth ? ` за ${primaryMonth}` : ""}${hasComparison && comparisonMonth ? ` и ${comparisonMonth}` : ""}`}
-    >
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={chartData} margin={{ top: 8, right: 12, bottom: 8, left: 0 }}>
-          <CartesianGrid strokeDasharray="3 3" />
-          <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={0} angle={-12} textAnchor="end" height={52} />
-          <YAxis width={58} tick={{ fontSize: 10 }} tickFormatter={formatDashboardNumber} />
-          <Tooltip formatter={formatTooltip} />
-          <Legend wrapperStyle={{ fontSize: 11 }} />
-          {mode === "expense" ? (
-            <>
-              <Bar dataKey="plannedExpenseTonnes" name={periodName("План расходов", primaryMonth)} fill="hsl(var(--chart-1, 220 70% 50%))" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="actualExpenseTonnes" name={periodName("Факт расходов", primaryMonth)} fill="hsl(var(--chart-2, 160 60% 45%))" radius={[3, 3, 0, 0]} />
-              {hasComparison && (
-                <>
-                  <Bar dataKey="comparisonPlannedExpenseTonnes" name={periodName("План расходов", comparisonMonth)} fill="hsl(var(--chart-1, 220 70% 50%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill="hsl(var(--chart-2, 160 60% 45%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
-                </>
-              )}
-            </>
-          ) : (
-            <>
-              <Bar dataKey="plannedIncomeTonnes" name={periodName("План поступлений", primaryMonth)} fill="hsl(var(--chart-1, 220 70% 50%))" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="actualIncomeTonnes" name={periodName("Факт поступлений", primaryMonth)} fill="hsl(var(--chart-2, 160 60% 45%))" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="plannedExpenseTonnes" name={periodName("План расходов", primaryMonth)} fill="hsl(var(--chart-3, 35 80% 55%))" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="actualExpenseTonnes" name={periodName("Факт расходов", primaryMonth)} fill="hsl(var(--chart-4, 0 70% 55%))" radius={[3, 3, 0, 0]} />
-              {hasComparison && (
-                <>
-                  <Bar dataKey="comparisonPlannedIncomeTonnes" name={periodName("План поступлений", comparisonMonth)} fill="hsl(var(--chart-1, 220 70% 50%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="comparisonActualIncomeTonnes" name={periodName("Факт поступлений", comparisonMonth)} fill="hsl(var(--chart-2, 160 60% 45%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="comparisonPlannedExpenseTonnes" name={periodName("План расходов", comparisonMonth)} fill="hsl(var(--chart-3, 35 80% 55%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill="hsl(var(--chart-4, 0 70% 55%))" fillOpacity={0.48} radius={[3, 3, 0, 0]} />
-                </>
-              )}
-            </>
-          )}
-        </BarChart>
-      </ResponsiveContainer>
+    <div className="w-full space-y-2">
+      <div
+        className="w-full"
+        style={{ height }}
+        role="img"
+        aria-label={`${chartLabel}${primaryMonth ? ` за ${primaryMonth}` : ""}${hasComparison && comparisonMonth ? ` и ${comparisonMonth}` : ""}`}
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={chartData} margin={{ top: 8, right: 12, bottom: 8, left: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" />
+            <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={0} angle={-12} textAnchor="end" height={52} />
+            <YAxis width={58} tick={{ fontSize: 10 }} tickFormatter={formatDashboardNumber} />
+            <Tooltip formatter={formatTooltip} />
+            {mode === "expense" ? (
+              <>
+                <Bar dataKey="plannedExpenseTonnes" name={periodName("План расходов", primaryMonth)} fill={colors[0]} radius={[3, 3, 0, 0]} />
+                <Bar dataKey="actualExpenseTonnes" name={periodName("Факт расходов", primaryMonth)} fill={colors[1]} radius={[3, 3, 0, 0]} />
+                {hasComparison && (
+                  <>
+                    <Bar dataKey="comparisonPlannedExpenseTonnes" name={periodName("План расходов", comparisonMonth)} fill={colors[0]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill={colors[1]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <Bar dataKey="plannedIncomeTonnes" name={periodName("План поступлений", primaryMonth)} fill={colors[0]} radius={[3, 3, 0, 0]} />
+                <Bar dataKey="actualIncomeTonnes" name={periodName("Факт поступлений", primaryMonth)} fill={colors[1]} radius={[3, 3, 0, 0]} />
+                <Bar dataKey="plannedExpenseTonnes" name={periodName("План расходов", primaryMonth)} fill={colors[2]} radius={[3, 3, 0, 0]} />
+                <Bar dataKey="actualExpenseTonnes" name={periodName("Факт расходов", primaryMonth)} fill={colors[3]} radius={[3, 3, 0, 0]} />
+                {hasComparison && (
+                  <>
+                    <Bar dataKey="comparisonPlannedIncomeTonnes" name={periodName("План поступлений", comparisonMonth)} fill={colors[0]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="comparisonActualIncomeTonnes" name={periodName("Факт поступлений", comparisonMonth)} fill={colors[1]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="comparisonPlannedExpenseTonnes" name={periodName("План расходов", comparisonMonth)} fill={colors[2]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill={colors[3]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                  </>
+                )}
+              </>
+            )}
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px]" aria-label="Условные обозначения плана и факта">
+        {legendItems.map((item) => (
+          <span key={item.label} className="inline-flex items-center gap-1">
+            <span
+              aria-hidden="true"
+              className="h-2.5 w-2.5 shrink-0 rounded-sm"
+              style={{ backgroundColor: item.color, opacity: item.opacity }}
+            />
+            <span>{item.label}</span>
+          </span>
+        ))}
+      </div>
     </div>
   );
 }

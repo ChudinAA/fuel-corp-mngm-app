@@ -20,6 +20,7 @@ const firstDealDate = `${currentMonthStart.slice(0, 8)}05`;
 const secondDealDate = `${currentMonthStart.slice(0, 8)}15`;
 const widgetName = `Сравнение показателей ${suffix.slice(0, 8)}`;
 const tableName = `Таблица показателей ${suffix.slice(0, 8)}`;
+const pieName = `Диаграмма показателей ${suffix.slice(0, 8)}`;
 let pool;
 let browser;
 let profileDir;
@@ -189,13 +190,15 @@ async function createComparisonWidget({ name, visualization }) {
   assert.match(incompatible.warning, /единицы не совпадают/);
   assert.equal(incompatible.blocked, true, "a tonne measure must be blocked next to a ruble measure");
 
-  await clickCheckboxByLabel("Прибыль, ₽");
-  await waitFor("compatible profit measure selection", async () => cdp.evaluate(`(() => {
-    const dialog = document.querySelector('[role="dialog"]');
-    const label = [...(dialog?.querySelectorAll("label") ?? [])]
-      .find((item) => item.innerText.includes("Прибыль, ₽"));
-    return label?.querySelector('[role="checkbox"]')?.getAttribute("aria-checked") === "true";
-  })()`));
+  if (visualization !== "pie") {
+    await clickCheckboxByLabel("Прибыль, ₽");
+    await waitFor("compatible profit measure selection", async () => cdp.evaluate(`(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      const label = [...(dialog?.querySelectorAll("label") ?? [])]
+        .find((item) => item.innerText.includes("Прибыль, ₽"));
+      return label?.querySelector('[role="checkbox"]')?.getAttribute("aria-checked") === "true";
+    })()`));
+  }
   await clickButton("Далее", "dialog");
 
   await waitFor("widget preview", (page) => page.dialog.includes("Форма отображения"));
@@ -203,8 +206,8 @@ async function createComparisonWidget({ name, visualization }) {
     '[data-testid="custom-widget-visualization"]',
     visualization,
     `${visualization} visualization`,
-    visualization === "line" ? "Линейный график" : "Таблица",
-    visualization === "line" ? "Линейный график" : "Таблица",
+    visualization === "line" ? "Линейный график" : visualization === "pie" ? "Круговая диаграмма" : "Таблица",
+    visualization === "line" ? "Линейный график" : visualization === "pie" ? "Круговая диаграмма" : "Таблица",
   );
   if (visualization === "line") {
     await waitFor("preview series, legend, and lines", async () => cdp.evaluate(`(() => {
@@ -217,7 +220,7 @@ async function createComparisonWidget({ name, visualization }) {
         && text.includes("Прибыль, ₽")
         && (lines?.length ?? 0) >= 2);
     })()`));
-  } else {
+  } else if (visualization === "table") {
     await waitFor("preview comparison table", async () => cdp.evaluate(`(() => {
       const dialog = document.querySelector('[role="dialog"]');
       const table = dialog?.querySelector("table");
@@ -231,6 +234,17 @@ async function createComparisonWidget({ name, visualization }) {
         && text.includes(${JSON.stringify(`comparison-basis-b-${suffix}`)})
         && (rows?.length ?? 0) >= 4
       );
+    })()`));
+  } else {
+    await waitFor("preview pie chart and separated legend", async () => cdp.evaluate(`(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      const legend = dialog?.querySelector('[aria-label="Показатели графика"]');
+      const chart = legend?.previousElementSibling;
+      const sectors = dialog?.querySelectorAll(".recharts-sector");
+      return Boolean(legend
+        && chart
+        && legend.getBoundingClientRect().top >= chart.getBoundingClientRect().bottom - 1
+        && (sectors?.length ?? 0) >= 2);
     })()`));
   }
 
@@ -401,6 +415,31 @@ test("browser renders comparison chart and table series and blocks incompatible 
     page.path === "/dashboard" && !page.auth && page.body.includes("Создать новый виджет"), 45_000);
 
   await createComparisonWidget({ name: widgetName, visualization: "line" });
+  await waitFor("automatic dashboard save", (page) => page.body.includes("Сохранено"));
+  const openedCreatedWidget = await cdp.evaluate(`(() => {
+    const title = [...document.querySelectorAll("div")].find((item) =>
+      item.childElementCount === 0 && item.innerText.trim() === ${JSON.stringify(widgetName)}
+    );
+    const card = title?.closest("[data-widget-id]");
+    const button = card?.querySelector('button[aria-label^="Изменить блок: custom-"]');
+    button?.click();
+    return Boolean(button);
+  })()`);
+  assert.equal(openedCreatedWidget, true, "a newly created custom widget should open its editor");
+  await waitFor("newly created widget editor", (page) => page.dialog.includes("Редактировать виджет"));
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+  await waitFor("widget editor close", (page) => !page.dialog);
+  const hasManualDashboardSaveButtons = await cdp.evaluate(`(() => [...document.querySelectorAll("button")]
+    .some((button) => ["Сохранить", "Отменить"].includes(button.innerText.trim())))()`);
+  assert.equal(hasManualDashboardSaveButtons, false, "dashboard changes should save without manual save/cancel buttons");
+  const savedDashboardResponse = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(savedDashboardResponse.status, 200);
+  const savedDashboard = await savedDashboardResponse.json();
+  assert.ok(savedDashboard.widgets.some((item) => item.widgetKey.startsWith("custom-opt-") && item.config));
+
   const savedChartExpression = `(() => {
     const title = [...document.querySelectorAll("div")].find((item) =>
       item.childElementCount === 0 && item.innerText.trim() === ${JSON.stringify(widgetName)}
@@ -448,4 +487,95 @@ test("browser renders comparison chart and table series and blocks incompatible 
   assert.ok(savedTable.text.includes(`comparison-basis-a-${suffix}`), "saved table must retain the first group");
   assert.ok(savedTable.text.includes(`comparison-basis-b-${suffix}`), "saved table must retain the second group");
   assert.ok(savedTable.rowCount >= 4, "saved table must contain each measure for both groups");
+
+  const definitionsResponse = await fetch(new URL("/api/dashboard/widgets/custom", baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(definitionsResponse.status, 200);
+  const definitions = await definitionsResponse.json();
+  const savedLineDefinition = definitions.find((item) => item.name === widgetName);
+  const savedTableDefinition = definitions.find((item) => item.name === tableName);
+  assert.ok(savedLineDefinition && savedTableDefinition, "created widget definitions should be available for editing");
+  const currentDashboardResponse = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  const currentDashboard = await currentDashboardResponse.json();
+  const savedLineWidget = currentDashboard.widgets.find((item) => item.widgetKey === savedLineDefinition.widgetKey);
+  const savedTableWidget = currentDashboard.widgets.find((item) => item.widgetKey === savedTableDefinition.widgetKey);
+  assert.ok(savedLineWidget && savedTableWidget);
+  const moveWidgetDown = await cdp.evaluate(`(() => {
+    const card = document.querySelector('[data-widget-id="${savedLineWidget.id}"]');
+    const button = card?.querySelector('button[aria-label="Переместить блок ниже"]');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(moveWidgetDown, true, "the widget should expose an in-card move control");
+  await waitFor("automatically saved widget order", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    const lineY = configuration.layout.find((item) => item.i === savedLineWidget.id)?.y;
+    const tableY = configuration.layout.find((item) => item.i === savedTableWidget.id)?.y;
+    return typeof lineY === "number" && typeof tableY === "number" && lineY > tableY;
+  });
+  const openSizeOptions = await cdp.evaluate(`(() => {
+    const card = document.querySelector('[data-widget-id="${savedLineWidget.id}"]');
+    const trigger = card?.querySelector('button[aria-label="Размер блока"]');
+    trigger?.click();
+    return Boolean(trigger);
+  })()`);
+  assert.equal(openSizeOptions, true, "the widget should expose an in-card size control");
+  await waitFor("widget size options", async () => cdp.evaluate(`document.querySelectorAll('[role="option"]').length > 0`));
+  const selectedWideSize = await cdp.evaluate(`(() => {
+    const option = [...document.querySelectorAll('[role="option"]')]
+      .find((item) => item.innerText.trim() === "Широкий");
+    option?.click();
+    return Boolean(option);
+  })()`);
+  assert.equal(selectedWideSize, true, "the wide size should be selectable");
+  await waitFor("automatically saved widget size", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    return configuration.layout.find((item) => item.i === savedLineWidget.id)?.w === 12;
+  });
+
+  await createComparisonWidget({ name: pieName, visualization: "pie" });
+  const savedPieExpression = `(() => {
+    const title = [...document.querySelectorAll("div")].find((item) =>
+      item.childElementCount === 0 && item.innerText.trim() === ${JSON.stringify(pieName)}
+    );
+    const card = title?.closest('[class*="rounded-xl"], [class*="rounded-lg"]')
+      ?? title?.parentElement?.parentElement?.parentElement;
+    const legend = card?.querySelector('[aria-label="Показатели графика"]');
+    const chart = legend?.previousElementSibling;
+    const sectors = card?.querySelectorAll(".recharts-sector");
+    return Boolean(legend
+      && chart
+      && legend.getBoundingClientRect().top >= chart.getBoundingClientRect().bottom - 1
+      && (sectors?.length ?? 0) >= 2);
+  })()`;
+  await waitFor("saved pie chart and separated legend", async () => cdp.evaluate(savedPieExpression));
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  await waitFor("mobile pie chart legend layout", async () => cdp.evaluate(`(() => {
+    const title = [...document.querySelectorAll("div")].find((item) =>
+      item.childElementCount === 0 && item.innerText.trim() === ${JSON.stringify(pieName)}
+    );
+    const card = title?.closest('[class*="rounded-xl"], [class*="rounded-lg"]') ?? title?.parentElement?.parentElement?.parentElement;
+    const legend = card?.querySelector('[aria-label="Показатели графика"]');
+    const chart = legend?.previousElementSibling;
+    return Boolean(legend
+      && chart
+      && chart.getBoundingClientRect().width < 390
+      && legend.getBoundingClientRect().top >= chart.getBoundingClientRect().bottom - 1);
+  })()`));
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
 });

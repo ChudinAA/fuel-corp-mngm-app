@@ -505,7 +505,13 @@ export default function CustomizableDashboard() {
               <Plus className="mr-2 h-4 w-4" />
               Все виджеты
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setShowResetDialog(true)}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={saveStatus === "saving"}
+              onClick={() => setShowResetDialog(true)}
+            >
               <RotateCcw className="mr-1.5 h-4 w-4" />
               Шаблон роли
             </Button>
@@ -528,7 +534,7 @@ export default function CustomizableDashboard() {
               {saveStatus === "error" && (
                 <>
                   <span className="text-destructive">Не сохранено</span>
-                  <Button type="button" variant="link" size="sm" className="h-7 px-1" onClick={retryDashboardSave}>
+                  <Button type="button" variant="ghost" size="sm" className="h-7 px-1" onClick={retryDashboardSave}>
                     Повторить
                   </Button>
                 </>
@@ -540,6 +546,7 @@ export default function CustomizableDashboard() {
 
       {activeTab === "main" && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-2">
+          <span className="text-xs font-medium text-muted-foreground">Период</span>
           <MonthPeriodSelector
             selectedMonth={monthKeyToDate(dashboardMonth)}
             onSelect={(from) => setDashboardMonth(dateToMonthKey(from))}
@@ -554,22 +561,25 @@ export default function CustomizableDashboard() {
             type="button"
             variant={compareWithMonth ? "secondary" : "outline"}
             size="sm"
-            className="h-8 px-2 text-xs"
+            className="h-8 min-w-[10rem] px-2 text-xs"
             aria-pressed={compareWithMonth}
             onClick={() => setCompareWithMonth(!compareWithMonth)}
           >
-            Сравнить
+            {compareWithMonth ? "Сравнение включено" : "Сравнить с месяцем"}
           </Button>
           {compareWithMonth && (
-            <MonthPeriodSelector
-              selectedMonth={monthKeyToDate(compareMonth)}
-              onSelect={(from) => setCompareMonth(dateToMonthKey(from))}
-              testIdPrefix="dashboard-compare"
-              compact
-              maxMonth={monthKeyToDate(currentMonth)}
-              quickMonthCount={6}
-              quickMonthsReference={monthKeyToDate(addMonths(dashboardMonth, -1))}
-            />
+            <>
+              <span className="text-xs font-medium text-muted-foreground">Сравнить с</span>
+              <MonthPeriodSelector
+                selectedMonth={monthKeyToDate(compareMonth)}
+                onSelect={(from) => setCompareMonth(dateToMonthKey(from))}
+                testIdPrefix="dashboard-compare"
+                compact
+                maxMonth={monthKeyToDate(currentMonth)}
+                quickMonthCount={6}
+                quickMonthsReference={monthKeyToDate(addMonths(dashboardMonth, -1))}
+              />
+            </>
           )}
         </div>
       )}

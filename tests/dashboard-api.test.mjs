@@ -780,7 +780,7 @@ test("dashboard configurations and templates remain personal and permission-filt
       metricKey: "warehouse.monthly_stock_economics",
       visualization: "line",
       config: {
-        historyFrom: "2026-03-01",
+        historyFrom: "2025-04-01",
         historyTo: "2026-03-31",
         compareFrom: "2026-02-01",
         compareTo: "2026-02-28",
@@ -793,6 +793,9 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(monthlyStockComparison.response.status, 200);
   assert.equal(monthlyStockComparison.body.value, 3);
   assert.equal(monthlyStockComparison.body.previousPeriod.value, 2);
+  assert.equal(monthlyStockComparison.body.series.length, 12, "monthly stock history should provide a full year of points");
+  assert.equal(monthlyStockComparison.body.series[0].label, "2025-04");
+  assert.equal(monthlyStockComparison.body.series.at(-1).label, "2026-03");
   const warehouseEconomics = monthlyStockComparison.body.warehouseEconomySeries.find(
     (item) => item.month === "2026-03" && item.warehouseId === warehouseRows.rows[0].id,
   );
