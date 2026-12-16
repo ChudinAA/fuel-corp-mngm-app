@@ -34,6 +34,7 @@ interface ShareRole {
 interface CustomWidgetLibraryDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  embedded?: boolean;
   onCreated: (widget: WidgetDefinition) => void;
   onUpdated?: (widget: WidgetDefinition) => void;
   onAddToDashboard?: (widget: WidgetDefinition) => void;
@@ -50,6 +51,7 @@ async function readResponse<T>(response: Response): Promise<T> {
 export function CustomWidgetLibraryDialog({
   open,
   onOpenChange,
+  embedded = false,
   onCreated,
   onUpdated,
   onAddToDashboard,
@@ -124,16 +126,23 @@ export function CustomWidgetLibraryDialog({
     setEditingWidget(null);
   };
 
-  return (
+  const panel = (
     <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[85vh] max-w-3xl overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Мои виджеты</DialogTitle>
-            <DialogDescription>
-              Редактируйте свои блоки. Чтобы удалить используемый виджет, сначала уберите его с дашборда или из шаблонов.
-            </DialogDescription>
-          </DialogHeader>
+          {embedded ? (
+            <div>
+              <h3 className="text-base font-semibold">Мои виджеты</h3>
+              <p className="text-sm text-muted-foreground">
+                Добавляйте, изменяйте и публикуйте свои блоки. Используемые виджеты нельзя удалить до снятия с дашборда и шаблонов.
+              </p>
+            </div>
+          ) : (
+            <DialogHeader>
+              <DialogTitle>Мои виджеты</DialogTitle>
+              <DialogDescription>
+                Редактируйте свои блоки. Чтобы удалить используемый виджет, сначала уберите его с дашборда или из шаблонов.
+              </DialogDescription>
+            </DialogHeader>
+          )}
 
           {widgetsQuery.isLoading ? (
             <div className="flex justify-center py-10">
@@ -269,9 +278,18 @@ export function CustomWidgetLibraryDialog({
               У вас пока нет созданных виджетов.
             </div>
           )}
-        </DialogContent>
-      </Dialog>
+    </>
+  );
 
+  return (
+    <>
+      {embedded ? (
+        <div className="max-h-[58vh] space-y-4 overflow-y-auto pr-1">{panel}</div>
+      ) : (
+        <Dialog open={open} onOpenChange={onOpenChange}>
+          <DialogContent className="max-h-[85vh] max-w-3xl overflow-y-auto">{panel}</DialogContent>
+        </Dialog>
+      )}
       <CustomWidgetBuilderDialog
         open={editorOpen}
         onOpenChange={(nextOpen) => {

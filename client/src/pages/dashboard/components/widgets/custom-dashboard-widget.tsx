@@ -17,6 +17,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BarChart3, ChevronDown, ChevronRight } from "lucide-react";
 import { BaseWidget } from "../base-widget";
+import { PlanFactChart, type PlanFactPoint } from "../plan-fact-chart";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -47,6 +48,22 @@ interface CustomWidgetData {
     key: string;
     label: string;
     value: number;
+  }>;
+  warehouseEconomySeries?: Array<{
+    month: string;
+    warehouseId: string;
+    warehouseName: string;
+    allocatedVolumeTonnes: number;
+    limitVolumeTonnes: number | null;
+    limitProductType: "kerosene" | "pvkj" | null;
+    limitExpiresAt: string | null;
+    limitActive: boolean;
+    products: Array<{
+      productType: "kerosene" | "pvkj";
+      stockTonnes: number;
+      averageCostPerTonne: number | null;
+      stockValue: number | null;
+    }>;
   }>;
   series: Array<{
     label: string;
@@ -182,7 +199,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
   const [executionBasisIds, setExecutionBasisIds] = useState<string[]>(
     Array.isArray(config?.basisIds) ? config.basisIds.filter((id: unknown): id is string => typeof id === "string") : [],
   );
-  const [stockSeriesMode, setStockSeriesMode] = useState<"total" | "warehouse_product">("total");
+  const [stockSeriesMode, setStockSeriesMode] = useState<"total" | "warehouse_product">("warehouse_product");
   const [hiddenWarehouseProductSeries, setHiddenWarehouseProductSeries] = useState<string[]>([]);
   const [expandedFleetCarriers, setExpandedFleetCarriers] = useState<Set<string>>(() => new Set());
   const params = new URLSearchParams();
@@ -405,8 +422,14 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                 <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">
                   Выберите объекты, чтобы увидеть план и факт.
                 </p>
+              ) : data.visualization === "bar" && data.series.length ? (
+                <PlanFactChart
+                  series={data.series as PlanFactPoint[]}
+                  mode="warehouse"
+                  height={240}
+                />
               ) : data.series.length ? (
-                <div className="max-h-56 overflow-auto">
+                <div className="overflow-auto">
                   <table className="w-full text-xs">
                     <thead className="sticky top-0 bg-background text-left text-muted-foreground">
                       <tr>
@@ -474,8 +497,14 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                 <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">
                   Выберите аэропорты, чтобы увидеть исполнение плана.
                 </p>
+              ) : data.visualization === "bar" && data.series.length ? (
+                <PlanFactChart
+                  series={data.series as PlanFactPoint[]}
+                  mode="expense"
+                  height={240}
+                />
               ) : data.series.length ? (
-                <div className="max-h-52 overflow-auto">
+                <div className="overflow-auto">
                   <table className="w-full text-sm">
                     <thead className="sticky top-0 bg-background text-left text-muted-foreground">
                       <tr>
@@ -536,7 +565,7 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                   <p>Загрузка за период дашборда: {data.startDate} — {data.endDate}</p>
                   <p>Пересекающиеся маршруты учитываются один раз. Ремонт, ТО и другие ограничения вычитаются из доступного времени и вместимости.</p>
                 </div>
-                <div className="max-h-56 overflow-auto">
+                <div className="overflow-x-auto">
                   <table className="w-full min-w-[720px] text-xs">
                     <thead className="sticky top-0 bg-background text-left text-muted-foreground">
                       <tr>
@@ -690,8 +719,8 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                 <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Режим графика остатков">
                   <span className="text-xs text-muted-foreground">График:</span>
                   {([
-                    ["total", "Общая сумма"],
                     ["warehouse_product", "По складам и продуктам"],
+                    ["total", "Общая сумма"],
                   ] as const).map(([mode, label]) => (
                     <button
                       key={mode}
@@ -841,6 +870,63 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                     </tbody>
                   </table>
                 </div>
+                {data.warehouseEconomySeries?.length ? (
+                  <div className="space-y-2">
+                    <h4 className="text-sm font-medium">Остаток и условия по каждому складу</h4>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[850px] text-xs">
+                        <thead className="bg-background text-left text-muted-foreground">
+                          <tr>
+                            <th className="p-2 font-medium">Склад</th>
+                            <th className="p-2 font-medium">Месяц</th>
+                            <th className="p-2 font-medium">Продукт</th>
+                            <th className="p-2 text-right font-medium">Остаток, т</th>
+                            <th className="p-2 text-right font-medium">Себестоимость, ₽/т</th>
+                            <th className="p-2 text-right font-medium">Стоимость, ₽</th>
+                            <th className="p-2 text-right font-medium">Выделено, т</th>
+                            <th className="p-2 text-right font-medium">Лимит, т</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.warehouseEconomySeries.map((warehouse) => (
+                            warehouse.products.map((product, index) => {
+                              const hasLimit = warehouse.limitProductType === product.productType
+                                && warehouse.limitVolumeTonnes != null;
+                              return (
+                                <tr key={`${warehouse.month}:${warehouse.warehouseId}:${product.productType}`} className="border-t">
+                                  <td className="p-2">{warehouse.warehouseName}</td>
+                                  <td className="p-2">{warehouse.month}</td>
+                                  <td className="p-2">{getProductTypeLabel(product.productType)}</td>
+                                  <td className="p-2 text-right tabular-nums">{formatValue(product.stockTonnes, "т")}</td>
+                                  <td className="p-2 text-right tabular-nums">
+                                    {product.averageCostPerTonne == null ? "—" : formatValue(product.averageCostPerTonne, "₽/т")}
+                                  </td>
+                                  <td className="p-2 text-right tabular-nums">
+                                    {product.stockValue == null ? "—" : formatValue(product.stockValue, "₽")}
+                                  </td>
+                                  <td className="p-2 text-right tabular-nums">
+                                    {index === 0 ? formatValue(warehouse.allocatedVolumeTonnes, "т") : "—"}
+                                  </td>
+                                  <td className="p-2 text-right tabular-nums">
+                                    {!hasLimit ? "—" : (
+                                      <span title={warehouse.limitExpiresAt ? `Срок действия до ${warehouse.limitExpiresAt}` : undefined}>
+                                        {formatValue(warehouse.limitVolumeTonnes!, "т")}
+                                        {warehouse.limitActive ? "" : " · истёк"}
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Выделенный объём показан один раз на склад. Лимит относится к указанному продукту и отражает текущее состояние, а не историю за выбранный месяц; просроченный лимит отмечен отдельно.
+                    </p>
+                  </div>
+                ) : null}
                 <p className="text-xs text-muted-foreground">
                   Остаток, себестоимость и стоимость рассчитаны по продуктам: {getProductLabels(data.stockProductTypes)}.
                   План и факт показаны отдельно по каждому продукту; незаклассифицированный факт вынесен в строку «Без продукта».

@@ -16,7 +16,7 @@ import {
   rectSortingStrategy,
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
-import { Loader2, Plus, RotateCcw, Save, Settings2, X } from "lucide-react";
+import { Loader2, Plus, RotateCcw, Save, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -30,17 +30,15 @@ import { useErrorModal } from "@/hooks/use-error-modal";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { useUserPersistedState } from "@/hooks/use-user-persisted-state";
+import { MonthPeriodSelector } from "@/components/month-period-selector";
 import { SortableDashboardWidget } from "./components/sortable-dashboard-widget";
 import { TemplateManager } from "./components/template-manager";
 import { WidgetSelector } from "./components/widget-selector";
 import { CustomWidgetBuilderDialog } from "./components/custom-widget-builder-dialog";
-import { CustomWidgetLibraryDialog } from "./components/custom-widget-library-dialog";
 import {
   addMonths,
-  formatMonthLabel,
   getCurrentMonthKey,
   getDashboardMonthPeriod,
-  getRecentMonthKeys,
   isMonthKey,
   normalizeDashboardMonthState,
   type PersistedDashboardMonthState,
@@ -65,6 +63,15 @@ type OwnedCustomWidget = WidgetDefinition & {
   canEdit: boolean;
   sharedRoleId?: string | null;
 };
+
+function monthKeyToDate(monthKey: string) {
+  const [year, month] = monthKey.split("-").map(Number);
+  return new Date(year, month - 1, 1);
+}
+
+function dateToMonthKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
 
 function createDefaultDashboardViewState(): DashboardViewState {
   const dashboardMonth = getCurrentMonthKey();
@@ -100,7 +107,6 @@ export default function CustomizableDashboard() {
   const compareMonth = normalizedViewState.compareMonth;
   const compareWithMonth = normalizedViewState.compareWithMonth;
   const currentMonth = getCurrentMonthKey();
-  const recentMonths = getRecentMonthKeys(currentMonth, 6);
   const [activeTab, setActiveTabState] = useState<"main" | "templates">("main");
   useEffect(() => {
     const isAlreadyNormalized = viewState.dashboardMonth === normalizedViewState.dashboardMonth
@@ -148,7 +154,6 @@ export default function CustomizableDashboard() {
   };
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const [showWidgetSelector, setShowWidgetSelector] = useState(false);
-  const [showCustomWidgetLibrary, setShowCustomWidgetLibrary] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [showCreateTemplateDialog, setShowCreateTemplateDialog] = useState(false);
@@ -292,11 +297,6 @@ export default function CustomizableDashboard() {
     setIsEditing(true);
   };
 
-  const startEditingAndAdd = () => {
-    startEditing();
-    setShowWidgetSelector(true);
-  };
-
   const openCustomWidgetBuilder = () => {
     setEditingCustomWidget(null);
     setShowInlineWidgetEditor(true);
@@ -364,6 +364,7 @@ export default function CustomizableDashboard() {
   const removeWidget = (widgetId: string) => {
     setWidgets((current) => current.filter((widget) => widget.id !== widgetId));
     setHasUnsavedChanges(true);
+    setIsEditing(true);
   };
 
   const addWidget = (widgetDefinition: WidgetDefinition) => {
@@ -378,10 +379,13 @@ export default function CustomizableDashboard() {
         ? { config: widgetDefinition.defaultConfig }
         : {}),
     };
-    setWidgets((current) => [...current, widget]);
+    const nextWidgets = [...widgets, widget];
+    setWidgets(nextWidgets);
     setShowWidgetSelector(false);
     setHasUnsavedChanges(true);
-    toast({ title: "Блок добавлен", description: `${widgetDefinition.name} добавлен в конец дашборда.` });
+    setIsEditing(true);
+    saveMutation.mutate(buildDashboardConfiguration(nextWidgets));
+    toast({ title: "Блок добавлен", description: `${widgetDefinition.name} добавлен и сохранён на дашборде.` });
   };
 
   const moveWidget = (widgetId: string, direction: -1 | 1) => {
@@ -390,6 +394,7 @@ export default function CustomizableDashboard() {
     if (fromIndex < 0 || toIndex < 0 || toIndex >= widgets.length) return;
     setWidgets((current) => arrayMove(current, fromIndex, toIndex));
     setHasUnsavedChanges(true);
+    setIsEditing(true);
   };
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
@@ -399,6 +404,7 @@ export default function CustomizableDashboard() {
     if (fromIndex < 0 || toIndex < 0) return;
     setWidgets((current) => arrayMove(current, fromIndex, toIndex));
     setHasUnsavedChanges(true);
+    setIsEditing(true);
   };
 
   const resizeWidget = (widgetId: string, size: DashboardWidgetSize) => {
@@ -406,6 +412,7 @@ export default function CustomizableDashboard() {
       widget.id === widgetId ? resizeDashboardWidget(widget, size) : widget,
     ));
     setHasUnsavedChanges(true);
+    setIsEditing(true);
   };
 
   const updateWidgetConfig = (widgetId: string, nextConfig: Record<string, unknown>) => {
@@ -413,6 +420,7 @@ export default function CustomizableDashboard() {
       widget.id === widgetId ? { ...widget, config: nextConfig } : widget,
     ));
     setHasUnsavedChanges(true);
+    setIsEditing(true);
   };
 
   const createTemplate = () => {
@@ -450,127 +458,87 @@ export default function CustomizableDashboard() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-3xl font-bold">{isEditing ? "Настройка дашборда" : "Дашборд"}</h1>
-          <p className="text-muted-foreground">
-            {isEditing
-              ? "Добавляйте блоки, меняйте их размер и порядок, затем сохраните изменения."
-              : "Ваши показатели и разделы, выбранные для быстрого доступа."}
-          </p>
+          <h1 className="text-3xl font-bold">Дашборд</h1>
+          <p className="text-muted-foreground">Ваши показатели и разделы, выбранные для быстрого доступа.</p>
         </div>
-        {activeTab === "main" && !isEditing && (
-          <div className="grid gap-3 rounded-md border bg-card p-3">
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="grid gap-1">
-                <Label htmlFor="dashboard-month">Месяц</Label>
-                <Input
-                  id="dashboard-month"
-                  type="month"
-                  max={currentMonth}
-                  value={dashboardMonth}
-                  onChange={(event) => setDashboardMonth(event.target.value || dashboardMonth)}
-                  className="w-48"
-                />
-              </div>
-              <div className="flex flex-wrap gap-1.5" aria-label="Быстрый выбор месяца">
-                {recentMonths.map((month) => (
-                  <Button
-                    key={month}
-                    type="button"
-                    size="sm"
-                    variant={dashboardMonth === month ? "default" : "outline"}
-                    aria-pressed={dashboardMonth === month}
-                    onClick={() => setDashboardMonth(month)}
-                  >
-                    {formatMonthLabel(month, { year: true })}
-                  </Button>
-                ))}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={compareWithMonth}
-                  onChange={(event) => setCompareWithMonth(event.target.checked)}
-                />
-                Сравнить с другим месяцем
-              </label>
-              {compareWithMonth && (
-                <div className="flex flex-wrap items-end gap-2">
-                  <div className="grid gap-1">
-                    <Label htmlFor="dashboard-compare-month">Месяц сравнения</Label>
-                    <Input
-                      id="dashboard-compare-month"
-                      type="month"
-                      max={currentMonth}
-                      value={compareMonth}
-                      onChange={(event) => setCompareMonth(event.target.value || compareMonth)}
-                      className="w-48"
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setCompareMonth(addMonths(dashboardMonth, -1))}
-                  >
-                    Предыдущий месяц
-                  </Button>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-        {activeTab === "main" && !isEditing && (
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={() => setShowResetDialog(true)}>
-              <RotateCcw className="mr-2 h-4 w-4" />
+        {activeTab === "main" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" onClick={openCustomWidgetBuilder}>
+              <Plus className="mr-2 h-4 w-4" />
+              Создать новый виджет
+            </Button>
+            <Button type="button" onClick={() => setShowWidgetSelector(true)}>
+              <Plus className="mr-2 h-4 w-4" />
+              Все виджеты
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setShowResetDialog(true)}>
+              <RotateCcw className="mr-1.5 h-4 w-4" />
               Шаблон роли
             </Button>
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
+              size="sm"
               disabled={!widgets.length}
               onClick={() => setShowCreateTemplateDialog(true)}
             >
-              <Save className="mr-2 h-4 w-4" />
-              Сохранить как шаблон
+              <Save className="mr-1.5 h-4 w-4" />
+              Сохранить шаблон
             </Button>
-            <Button type="button" onClick={startEditing}>
-              <Settings2 className="mr-2 h-4 w-4" />
-              Настроить
-            </Button>
-          </div>
-        )}
-        {activeTab === "main" && isEditing && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={hasUnsavedChanges ? "secondary" : "outline"}>
-              {hasUnsavedChanges ? "Есть несохранённые изменения" : "Изменений пока нет"}
-            </Badge>
-            <Button type="button" variant="outline" onClick={openCustomWidgetBuilder}>
-              <Plus className="mr-2 h-4 w-4" />
-              Создать виджет
-            </Button>
-            <Button type="button" variant="outline" onClick={() => setShowCustomWidgetLibrary(true)}>
-              Мои виджеты
-            </Button>
-            <Button type="button" variant="outline" onClick={() => setShowWidgetSelector(true)}>
-              <Plus className="mr-2 h-4 w-4" />
-              Добавить блок
-            </Button>
-            <Button type="button" variant="outline" onClick={cancelEditing} disabled={saveMutation.isPending}>
-              <X className="mr-2 h-4 w-4" />
-              Отменить
-            </Button>
-            <Button type="button" onClick={saveDashboard} disabled={!hasUnsavedChanges || saveMutation.isPending}>
-              {saveMutation.isPending
-                ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                : <Save className="mr-2 h-4 w-4" />}
-              Сохранить
-            </Button>
+            {hasUnsavedChanges && (
+              <>
+                <Badge variant="secondary">Есть несохранённые изменения</Badge>
+                <Button type="button" variant="outline" onClick={cancelEditing} disabled={saveMutation.isPending}>
+                  <X className="mr-2 h-4 w-4" />
+                  Отменить
+                </Button>
+                <Button type="button" onClick={saveDashboard} disabled={saveMutation.isPending}>
+                  {saveMutation.isPending
+                    ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    : <Save className="mr-2 h-4 w-4" />}
+                  Сохранить
+                </Button>
+              </>
+            )}
           </div>
         )}
       </div>
+
+      {activeTab === "main" && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-2">
+          <MonthPeriodSelector
+            selectedMonth={monthKeyToDate(dashboardMonth)}
+            onSelect={(from) => setDashboardMonth(dateToMonthKey(from))}
+            testIdPrefix="dashboard"
+            compact
+            maxMonth={monthKeyToDate(currentMonth)}
+            quickMonthCount={6}
+            quickMonthsReference={monthKeyToDate(currentMonth)}
+          />
+          <span className="h-5 border-l" aria-hidden="true" />
+          <Button
+            type="button"
+            variant={compareWithMonth ? "secondary" : "outline"}
+            size="sm"
+            className="h-8 px-2 text-xs"
+            aria-pressed={compareWithMonth}
+            onClick={() => setCompareWithMonth(!compareWithMonth)}
+          >
+            Сравнить
+          </Button>
+          {compareWithMonth && (
+            <MonthPeriodSelector
+              selectedMonth={monthKeyToDate(compareMonth)}
+              onSelect={(from) => setCompareMonth(dateToMonthKey(from))}
+              testIdPrefix="dashboard-compare"
+              compact
+              maxMonth={monthKeyToDate(currentMonth)}
+              quickMonthCount={6}
+              quickMonthsReference={monthKeyToDate(addMonths(dashboardMonth, -1))}
+            />
+          )}
+        </div>
+      )}
 
       <Tabs
         value={activeTab}
@@ -579,7 +547,7 @@ export default function CustomizableDashboard() {
       >
         <TabsList>
           <TabsTrigger value="main">Мой дашборд</TabsTrigger>
-          <TabsTrigger value="templates" disabled={isEditing}>Шаблоны</TabsTrigger>
+          <TabsTrigger value="templates" disabled={hasUnsavedChanges}>Шаблоны</TabsTrigger>
         </TabsList>
 
         <TabsContent value="main" className="mt-6">
@@ -612,29 +580,27 @@ export default function CustomizableDashboard() {
               </DndContext>
             ) : (
               <Card className="p-8 text-center md:p-12">
-                <p className="mb-2 text-lg font-medium">
-                  {isEditing ? "Добавьте первый блок" : "На дашборде пока нет блоков"}
-                </p>
+                <p className="mb-2 text-lg font-medium">На дашборде пока нет блоков</p>
                 <p className="mx-auto mb-4 max-w-xl text-sm text-muted-foreground">
                   Доступные блоки зависят от ваших прав. Выберите показатели и разделы для быстрого доступа, а позже их можно будет изменить.
                 </p>
-                <Button type="button" onClick={isEditing ? () => setShowWidgetSelector(true) : startEditingAndAdd}>
+                <Button type="button" onClick={() => setShowWidgetSelector(true)}>
                   <Plus className="mr-2 h-4 w-4" />
-                  Добавить блок
+                  Все виджеты
                 </Button>
               </Card>
             )}
           </div>
 
-          {isEditing && (
-            <WidgetSelector
-              open={showWidgetSelector}
-              onOpenChange={setShowWidgetSelector}
-              onAddWidget={addWidget}
-              currentWidgets={widgets.map((widget) => widget.widgetKey)}
-              dashboardPeriod={getDashboardPeriod()}
-            />
-          )}
+          <WidgetSelector
+            open={showWidgetSelector}
+            onOpenChange={setShowWidgetSelector}
+            onAddWidget={addWidget}
+            onCreated={addWidget}
+            onUpdated={handleInlineWidgetUpdated}
+            currentWidgets={widgets.map((widget) => widget.widgetKey)}
+            dashboardPeriod={getDashboardPeriod()}
+          />
         </TabsContent>
 
         <TabsContent value="templates" className="mt-6">
@@ -652,16 +618,6 @@ export default function CustomizableDashboard() {
         dashboardPeriod={getDashboardPeriod()}
         onCreated={addWidget}
         onUpdated={handleInlineWidgetUpdated}
-      />
-
-      <CustomWidgetLibraryDialog
-        open={showCustomWidgetLibrary}
-        onOpenChange={setShowCustomWidgetLibrary}
-        onCreated={addWidget}
-        onUpdated={handleInlineWidgetUpdated}
-        onAddToDashboard={addWidget}
-        currentWidgetKeys={widgets.map((widget) => widget.widgetKey)}
-        dashboardPeriod={getDashboardPeriod()}
       />
 
       <Dialog open={showCreateTemplateDialog} onOpenChange={setShowCreateTemplateDialog}>

@@ -21,7 +21,7 @@ import {
   getCustomWidgetMetric,
   getCustomWidgetRecordSource,
 } from "./custom-widget-contract";
-import { planEntries } from "../planning/entities/planning";
+import { freeVolumeAllocations, planEntries } from "../planning/entities/planning";
 import { PlanningStorage } from "../planning/storage/planning-storage";
 import {
   logisticsMonthlySyncs,
@@ -1203,7 +1203,13 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         )
         : undefined;
     if (metric.key === "warehouse.monthly_stock_economics") {
-      const authorizedWarehouses = await db.select({ id: warehouses.id })
+      const authorizedWarehouses = await db.select({
+        id: warehouses.id,
+        name: warehouses.name,
+        limitVolumeTonnes: warehouses.limitVolumeTonnes,
+        limitProductType: warehouses.limitProductType,
+        limitExpiresAt: warehouses.limitExpiresAt,
+      })
         .from(warehouses)
         .where(and(
           eq(warehouses.isActive, true),
@@ -1298,7 +1304,12 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
             selected_warehouses.id::text AS warehouse_id,
             selected_warehouses.name AS warehouse_name,
             product_series.product_type,
-            COALESCE(latest.balance_after_tonnes::numeric, 0)::text AS balance_tonnes
+            COALESCE(latest.balance_after_tonnes::numeric, 0)::text AS balance_tonnes,
+            latest.average_cost_after_per_tonne::text AS average_cost_per_tonne,
+            CASE
+              WHEN latest.balance_after_tonnes IS NULL OR latest.average_cost_after_per_tonne IS NULL THEN NULL
+              ELSE (latest.balance_after_tonnes::numeric * latest.average_cost_after_per_tonne::numeric)::text
+            END AS stock_value
           FROM month_series
           CROSS JOIN (
             SELECT id, name
@@ -1307,7 +1318,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           ) selected_warehouses
           CROSS JOIN product_series
           LEFT JOIN LATERAL (
-            SELECT wt.balance_after_tonnes
+            SELECT wt.balance_after_tonnes, wt.average_cost_after_per_tonne
             FROM warehouse_transactions wt
             WHERE wt.warehouse_id = selected_warehouses.id
               AND wt.product_type = product_series.product_type
@@ -1333,7 +1344,26 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         warehouse_name: string;
         product_type: "kerosene" | "pvkj";
         balance_tonnes: string;
+        average_cost_per_tonne: string | null;
+        stock_value: string | null;
       }>;
+      const allocationRows = await db.select({
+        month: sql<string>`to_char(date_trunc('month', ${freeVolumeAllocations.date}::timestamp), 'YYYY-MM')`,
+        warehouseId: freeVolumeAllocations.warehouseId,
+        tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${freeVolumeAllocations.volumeTonnes} AS NUMERIC))), 0)::text`,
+      })
+        .from(freeVolumeAllocations)
+        .where(and(
+          isNull(freeVolumeAllocations.deletedAt),
+          isNull(freeVolumeAllocations.scenarioId),
+          inArray(freeVolumeAllocations.warehouseId, warehouseIds),
+          gte(freeVolumeAllocations.date, startDate),
+          lt(freeVolumeAllocations.date, new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000).toISOString().slice(0, 10)),
+        ))
+        .groupBy(
+          sql`date_trunc('month', ${freeVolumeAllocations.date}::timestamp)`,
+          freeVolumeAllocations.warehouseId,
+        );
       const monthlyPlanning = await planningStorage.getMonthlyWarehouseEconomics(
         startDate,
         endDate,
@@ -1341,6 +1371,60 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         productTypes,
       );
       const planningByMonth = new Map(monthlyPlanning.map((row) => [row.month, row]));
+      const allocationsByWarehouseMonth = new Map(
+        allocationRows.map((row) => [`${row.month}:${row.warehouseId}`, Number(row.tonnes ?? 0)]),
+      );
+      const warehouseById = new Map(authorizedWarehouses.map((warehouse) => [warehouse.id, warehouse]));
+      const warehouseEconomicsByKey = new Map<string, {
+        month: string;
+        warehouseId: string;
+        warehouseName: string;
+        allocatedVolumeTonnes: number;
+        limitVolumeTonnes: number | null;
+        limitProductType: "kerosene" | "pvkj" | null;
+        limitExpiresAt: string | null;
+        limitActive: boolean;
+        products: Array<{
+          productType: "kerosene" | "pvkj";
+          stockTonnes: number;
+          averageCostPerTonne: number | null;
+          stockValue: number | null;
+        }>;
+      }>();
+      const today = new Date().toISOString().slice(0, 10);
+      for (const row of warehouseProductRows) {
+        const key = `${row.month}:${row.warehouse_id}`;
+        const warehouse = warehouseById.get(row.warehouse_id);
+        if (!warehouse) continue;
+        const limitProductType = warehouse.limitProductType === "kerosene" || warehouse.limitProductType === "pvkj"
+          ? warehouse.limitProductType
+          : null;
+        const limitExpiresAt = warehouse.limitExpiresAt ?? null;
+        const limitActive = Boolean(
+          warehouse.limitVolumeTonnes != null
+          && limitProductType
+          && limitExpiresAt
+          && limitExpiresAt >= today,
+        );
+        const current = warehouseEconomicsByKey.get(key) ?? {
+          month: row.month,
+          warehouseId: row.warehouse_id,
+          warehouseName: row.warehouse_name,
+          allocatedVolumeTonnes: allocationsByWarehouseMonth.get(key) ?? 0,
+          limitVolumeTonnes: warehouse.limitVolumeTonnes == null ? null : Number(warehouse.limitVolumeTonnes),
+          limitProductType,
+          limitExpiresAt,
+          limitActive,
+          products: [],
+        };
+        current.products.push({
+          productType: row.product_type,
+          stockTonnes: Number(row.balance_tonnes ?? 0),
+          averageCostPerTonne: row.average_cost_per_tonne == null ? null : Number(row.average_cost_per_tonne),
+          stockValue: row.stock_value == null ? null : Number(row.stock_value),
+        });
+        warehouseEconomicsByKey.set(key, current);
+      }
       return {
         metric,
         startDate,
@@ -1353,6 +1437,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
             label: `${row.warehouse_name} · ${row.product_type === "kerosene" ? "Керосин" : "ПВКЖ"}`,
             value: Number(row.balance_tonnes ?? 0),
           })),
+          warehouseEconomySeries: [...warehouseEconomicsByKey.values()],
         } : {}),
         planningScope: "warehouse" as const,
         series: snapshots.map((row) => {

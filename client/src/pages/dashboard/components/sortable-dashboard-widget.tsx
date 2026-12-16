@@ -2,12 +2,15 @@ import { Suspense } from "react";
 import type { ComponentType } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
+import { ArrowDown, ArrowUp, GripVertical, Pencil, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { DASHBOARD_SIZE_OPTIONS, getDashboardWidgetSize, type DashboardWidgetSize } from "../dashboard-layout";
 import { getWidgetComponent } from "./widget-registry";
+import { DashboardWidgetToolbarContext } from "./base-widget";
 import type { DashboardPeriod, DashboardWidget, WidgetProps } from "../types";
 
 interface SortableDashboardWidgetProps {
@@ -48,9 +51,81 @@ export function SortableDashboardWidget({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: widget.id, disabled: !isEditing });
+  } = useSortable({ id: widget.id });
   const size = getDashboardWidgetSize(widget);
   const WidgetComponent = getWidgetComponent(widget.widgetKey) as ComponentType<WidgetProps> | null;
+  const toolbar = (
+    <div className="flex max-w-full flex-wrap items-center justify-end gap-0.5" data-dashboard-widget-controls>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="h-7 w-7 touch-none cursor-grab active:cursor-grabbing"
+        aria-label={`Переместить блок ${index + 1}: ${widget.widgetKey}`}
+        title="Перетащите блок; клавиатурой используйте стрелки"
+        {...attributes}
+        {...listeners}
+      >
+        <GripVertical className="h-4 w-4" />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="h-7 w-7"
+        aria-label="Переместить блок выше"
+        title="Переместить выше"
+        disabled={index === 0}
+        onClick={() => onMove(widget.id, -1)}
+      >
+        <ArrowUp className="h-3.5 w-3.5" />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="h-7 w-7"
+        aria-label="Переместить блок ниже"
+        title="Переместить ниже"
+        disabled={index === total - 1}
+        onClick={() => onMove(widget.id, 1)}
+      >
+        <ArrowDown className="h-3.5 w-3.5" />
+      </Button>
+      <Select value={size} onValueChange={(value: DashboardWidgetSize) => onResize(widget.id, value)}>
+        <SelectTrigger className="h-7 w-[122px] px-2 text-xs" aria-label="Размер блока">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {DASHBOARD_SIZE_OPTIONS.map((option) => (
+            <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="h-7 w-7"
+        aria-label={`Изменить блок: ${widget.widgetKey}`}
+        title="Изменить блок"
+        onClick={() => onEdit(widget)}
+      >
+        <Pencil className="h-3.5 w-3.5" />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="h-7 w-7 hover:bg-destructive hover:text-destructive-foreground"
+        aria-label={`Удалить блок ${index + 1}`}
+        title="Удалить блок"
+        onClick={() => onRemove(widget.id)}
+      >
+        <X className="h-3.5 w-3.5" />
+      </Button>
+    </div>
+  );
 
   return (
     <div
@@ -67,77 +142,28 @@ export function SortableDashboardWidget({
       data-widget-id={widget.id}
       data-widget-size={size}
     >
-      {isEditing && (
-        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="touch-none cursor-grab active:cursor-grabbing"
-            aria-label={`Переместить блок ${index + 1}: ${widget.widgetKey}`}
-            title="Перетащите или используйте клавиши со стрелками"
-            {...attributes}
-            {...listeners}
-          >
-            <GripVertical className="h-4 w-4" />
-          </Button>
-          <div className="flex flex-wrap gap-1" role="group" aria-label="Размер блока">
-            {DASHBOARD_SIZE_OPTIONS.map((option) => (
-              <Button
-                key={option.value}
-                type="button"
-                size="sm"
-                variant={size === option.value ? "default" : "outline"}
-                aria-pressed={size === option.value}
-                onClick={() => onResize(widget.id, option.value)}
-              >
-                {option.label}
-              </Button>
-            ))}
-          </div>
-          <div className="ml-auto flex gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label="Переместить блок выше"
-              title="Переместить выше"
-              disabled={index === 0}
-              onClick={() => onMove(widget.id, -1)}
-            >
-              <ArrowUp className="h-4 w-4" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label="Переместить блок ниже"
-              title="Переместить ниже"
-              disabled={index === total - 1}
-              onClick={() => onMove(widget.id, 1)}
-            >
-              <ArrowDown className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-      )}
       <div className="h-full">
         {WidgetComponent ? (
           <Suspense fallback={<Skeleton className="h-48 w-full" />}>
-            <WidgetComponent
-              widgetKey={widget.widgetKey}
-              config={widget.config}
-              dashboardPeriod={dashboardPeriod}
-              isEditMode={isEditing}
-              onEdit={() => onEdit(widget)}
-              onRemove={() => onRemove(widget.id)}
-              onConfigChange={(config) => onConfigChange(widget.id, config)}
-            />
+            <DashboardWidgetToolbarContext.Provider value={toolbar}>
+              <WidgetComponent
+                widgetKey={widget.widgetKey}
+                config={widget.config}
+                dashboardPeriod={dashboardPeriod}
+                isEditMode={isEditing}
+                onEdit={() => onEdit(widget)}
+                onRemove={() => onRemove(widget.id)}
+                onConfigChange={(config) => onConfigChange(widget.id, config)}
+              />
+            </DashboardWidgetToolbarContext.Provider>
           </Suspense>
         ) : (
-          <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-            Этот блок больше не зарегистрирован. Удалите его из личного дашборда.
-          </div>
+          <Card className="h-full">
+            <div className="flex min-h-12 items-center justify-end border-b px-2">{toolbar}</div>
+            <div className="p-4 text-sm text-muted-foreground">
+              Этот блок больше не зарегистрирован. Удалите его из личного дашборда.
+            </div>
+          </Card>
         )}
       </div>
     </div>

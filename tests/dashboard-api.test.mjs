@@ -170,6 +170,19 @@ test("dashboard configurations and templates remain personal and permission-filt
     [warehouseRows.rows[0].id],
   );
   await pool.query(
+    `UPDATE warehouses
+        SET limit_volume_tonnes = 20,
+            limit_product_type = 'kerosene',
+            limit_expires_at = '2099-12-31'
+      WHERE id = $1`,
+    [warehouseRows.rows[0].id],
+  );
+  await pool.query(
+    `INSERT INTO free_volume_allocations (warehouse_id, date, volume_tonnes)
+     VALUES ($1, '2026-03-15', 7)`,
+    [warehouseRows.rows[0].id],
+  );
+  await pool.query(
     `INSERT INTO plan_entries (warehouse_id, date, type, volume_tonnes, basis_id)
      VALUES ($1, '2026-01-15', 'income', 5, $2),
             ($1, '2026-01-16', 'expense', 3, $2),
@@ -678,12 +691,30 @@ test("dashboard configurations and templates remain personal and permission-filt
         compareTo: "2026-02-28",
         warehouseIds: [warehouseRows.rows[0].id],
         productTypes: ["kerosene"],
+        stockSeriesMode: "warehouse_product",
       },
     }),
   });
   assert.equal(monthlyStockComparison.response.status, 200);
   assert.equal(monthlyStockComparison.body.value, 3);
   assert.equal(monthlyStockComparison.body.previousPeriod.value, 2);
+  const warehouseEconomics = monthlyStockComparison.body.warehouseEconomySeries.find(
+    (item) => item.month === "2026-03" && item.warehouseId === warehouseRows.rows[0].id,
+  );
+  assert.ok(warehouseEconomics, "monthly stock mode should include per-warehouse economics");
+  assert.equal(warehouseEconomics.allocatedVolumeTonnes, 7);
+  assert.equal(warehouseEconomics.limitVolumeTonnes, 20);
+  assert.equal(warehouseEconomics.limitActive, true);
+  assert.equal(warehouseEconomics.limitProductType, "kerosene");
+  assert.deepEqual(
+    warehouseEconomics.products.find((product) => product.productType === "kerosene"),
+    {
+      productType: "kerosene",
+      stockTonnes: 3,
+      averageCostPerTonne: 150,
+      stockValue: 450,
+    },
+  );
   const selectedWarehouseWidget = await api("/api/dashboard/widgets/custom", {
     method: "POST",
     body: JSON.stringify({

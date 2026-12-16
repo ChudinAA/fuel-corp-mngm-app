@@ -13,6 +13,22 @@ import { skipFirstRunOnboarding } from "./helpers/skip-first-run-onboarding.mjs"
 const { Pool } = pg;
 const baseUrl = process.env.E2E_BASE_URL;
 const runId = randomUUID();
+const currentMonthKey = (() => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+})();
+const offsetMonthKey = (monthKey, offset) => {
+  const [year, month] = monthKey.split("-").map(Number);
+  const date = new Date(year, month - 1 + offset, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+};
+const testLateRouteMonth = offsetMonthKey(currentMonthKey, -2);
+const testNextRouteMonth = offsetMonthKey(currentMonthKey, -1);
+const monthDate = (monthKey, day) => `${monthKey}-${String(day).padStart(2, "0")}`;
+const monthEndDate = (monthKey) => {
+  const [year, month] = monthKey.split("-").map(Number);
+  return monthDate(monthKey, new Date(year, month, 0).getDate());
+};
 const fixtures = {
   baseName: `ui-smoke-base-${runId}`,
   wholesaleBaseName: `ui-wholesale-base-${runId}`,
@@ -777,9 +793,16 @@ async function seedUiFixtures() {
        (type, status, from_entity_name, to_entity_name, date_start, date_end,
         is_unplanned, is_late)
      VALUES
-       ('route', 'manual', $1, 'Назначение тестового маршрута', '2098-05-12', '2098-05-15', true, true),
-       ('route', 'manual', $2, 'Назначение тестового маршрута', '2098-06-12', '2098-06-15', true, false)`,
-    [fixtures.unplannedRouteLateName, fixtures.unplannedRouteNextName],
+       ('route', 'manual', $1, 'Назначение тестового маршрута', $3, $4, true, true),
+       ('route', 'manual', $2, 'Назначение тестового маршрута', $5, $6, true, false)`,
+    [
+      fixtures.unplannedRouteLateName,
+      fixtures.unplannedRouteNextName,
+      monthDate(testLateRouteMonth, 12),
+      monthDate(testLateRouteMonth, 15),
+      monthDate(testNextRouteMonth, 12),
+      monthDate(testNextRouteMonth, 15),
+    ],
   );
 }
 
@@ -1146,43 +1169,14 @@ async function waitForExpression(cdp, expression, label, timeoutMs = 12_000) {
 }
 
 async function setDashboardPeriod(cdp, from, to) {
-  const customPeriodEnabled = await cdp.evaluate(
-    `!!document.querySelector("#dashboard-from")`,
-  );
-  if (!customPeriodEnabled) {
-    const enabled = await cdp.evaluate(`(() => {
-      const label = [...document.querySelectorAll("label")]
-        .find((element) => element.innerText.includes("Произвольный период"));
-      const checkbox = label?.querySelector('input[type="checkbox"]');
-      if (!checkbox) return false;
-      checkbox.click();
-      return true;
-    })()`);
-    assert.equal(enabled, true, "dashboard should allow selecting a custom period");
-    await waitForExpression(
-      cdp,
-      `!!document.querySelector("#dashboard-from") && !!document.querySelector("#dashboard-to")`,
-      "the dashboard custom-period date fields",
-    );
-  }
-
-  const values = await cdp.evaluate(`(() => {
-    const setValue = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    ).set;
-    const fromInput = document.querySelector("#dashboard-from");
-    const toInput = document.querySelector("#dashboard-to");
-    if (!fromInput || !toInput) return null;
-    setValue.call(fromInput, ${JSON.stringify(from)});
-    fromInput.dispatchEvent(new Event("input", { bubbles: true }));
-    fromInput.dispatchEvent(new Event("change", { bubbles: true }));
-    setValue.call(toInput, ${JSON.stringify(to)});
-    toInput.dispatchEvent(new Event("input", { bubbles: true }));
-    toInput.dispatchEvent(new Event("change", { bubbles: true }));
-    return { from: fromInput.value, to: toInput.value };
+  const monthKey = from.slice(0, 7);
+  const selected = await cdp.evaluate(`(() => {
+    const button = document.querySelector('[data-month-key="${monthKey}"]');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
   })()`);
-  assert.deepEqual(values, { from, to });
+  assert.equal(selected, true, `dashboard should offer the month ${monthKey}`);
 }
 
 async function clickExactButton(cdp, label) {
@@ -1243,16 +1237,12 @@ async function verifyDashboardEditorCancel(cdp) {
   }[changedSize];
   const widthBySize = { compact: 4, standard: 6, wide: 12 };
   const chooseSize = async () => {
-    const selected = await cdp.evaluate(`(() => {
-      const widget = [...document.querySelectorAll(".dashboard-sortable-widget")]
-        .find((element) => element.getAttribute("data-widget-id") === ${JSON.stringify(targetWidget.id)});
-      const button = [...(widget?.querySelectorAll("button") ?? [])]
-        .find((element) => element.textContent?.trim() === ${JSON.stringify(sizeLabel)});
-      if (!button) return false;
-      button.click();
-      return true;
-    })()`);
-    assert.equal(selected, true, "each block should have explicit size presets");
+    await selectComboboxOptionBySelector(
+      cdp,
+      `[data-widget-id="${targetWidget.id}"] [aria-label="Размер блока"]`,
+      "widget size",
+      sizeLabel,
+    );
     await waitForExpression(
       cdp,
       `document.querySelector('[data-widget-id="${targetWidget.id}"]')?.getAttribute("data-widget-size") === "${changedSize}"`,
@@ -1260,15 +1250,13 @@ async function verifyDashboardEditorCancel(cdp) {
     );
   };
 
-  await clickExactButton(cdp, "Настроить");
   const quickActions = await cdp.evaluate(`(() => [...document.querySelectorAll("button")]
     .map((button) => button.textContent?.trim())
-    .filter((label) => ["Создать виджет", "Мои виджеты", "Добавить блок"].includes(label)))()`);
-  assert.deepEqual(
-    quickActions,
-    ["Создать виджет", "Мои виджеты", "Добавить блок"],
-    "the editor should expose the main widget actions without opening another menu",
-  );
+    .filter((label) => ["Создать новый виджет", "Все виджеты"].includes(label)))()`);
+  assert.deepEqual(quickActions, ["Создать новый виджет", "Все виджеты"]);
+  const configureButtonPresent = await cdp.evaluate(`([...document.querySelectorAll("button")]
+    .some((button) => button.textContent?.trim() === "Настроить"))`);
+  assert.equal(configureButtonPresent, false, "dashboard controls should not require a settings mode");
   await chooseSize();
   await clickExactButton(cdp, "Отменить");
   const restored = await waitForExpression(
@@ -1285,14 +1273,12 @@ async function verifyDashboardEditorCancel(cdp) {
   );
   assert.deepEqual(restored, initial.widgets, "cancel should discard all draft changes");
 
-  await clickExactButton(cdp, "Настроить");
   await chooseSize();
   await clickExactButton(cdp, "Сохранить");
   await waitForExpression(
     cdp,
-    `(() => [...document.querySelectorAll("button")]
-      .some((button) => button.textContent?.trim() === "Настроить"))()`,
-    "the saved dashboard view",
+    `!document.querySelector("main")?.innerText.includes("Есть несохранённые изменения")`,
+    "the dashboard after saving",
   );
   const persisted = await cdp.evaluate(`fetch("/api/dashboard/configuration", { credentials: "include" })
     .then(async (response) => ({ status: response.status, body: await response.json() }))`);
@@ -2557,15 +2543,19 @@ test("authenticated browser can load the core business pages", async () => {
       await delay(500);
 
       if (route === "/dashboard") {
-        await setDashboardPeriod(cdp, "2098-05-01", "2098-05-31");
+        await setDashboardPeriod(cdp, `${testLateRouteMonth}-01`, monthEndDate(testLateRouteMonth));
+        const lateRouteStart = `${testLateRouteMonth}-01`;
+        const lateRouteEnd = monthEndDate(testLateRouteMonth);
+        const lateRouteDayStart = monthDate(testLateRouteMonth, 12);
+        const lateRouteDayEnd = monthDate(testLateRouteMonth, 15);
         const lateRouteState = await waitForExpression(
           cdp,
           `(() => {
             const text = document.querySelector("main")?.innerText || "";
             return text.includes(${JSON.stringify(fixtures.unplannedRouteLateName)})
-              && text.includes("2098-05-12 — 2098-05-15")
+              && text.includes(${JSON.stringify(`${lateRouteDayStart} — ${lateRouteDayEnd}`)})
               && text.includes("Просрочен")
-              && text.includes("Маршруты без расписания · 2098-05-01 — 2098-05-31")
+              && text.includes(${JSON.stringify(`Маршруты без расписания · ${lateRouteStart} — ${lateRouteEnd}`)})
               ? text
               : null;
           })()`,
@@ -2573,21 +2563,23 @@ test("authenticated browser can load the core business pages", async () => {
         );
         assert.ok(lateRouteState.includes(fixtures.unplannedRouteLateName));
 
-        await setDashboardPeriod(cdp, "2098-06-01", "2098-06-30");
+        await setDashboardPeriod(cdp, `${testNextRouteMonth}-01`, monthEndDate(testNextRouteMonth));
+        const nextRouteStart = `${testNextRouteMonth}-01`;
+        const nextRouteEnd = monthEndDate(testNextRouteMonth);
         await waitForExpression(
           cdp,
           `(() => {
             const text = document.querySelector("main")?.innerText || "";
             return text.includes(${JSON.stringify(fixtures.unplannedRouteNextName)})
               && !text.includes(${JSON.stringify(fixtures.unplannedRouteLateName)})
-              && text.includes("Маршруты без расписания · 2098-06-01 — 2098-06-30")
+              && text.includes(${JSON.stringify(`Маршруты без расписания · ${nextRouteStart} — ${nextRouteEnd}`)})
               ? text
               : null;
           })()`,
           "the refreshed route list after changing the dashboard period",
         );
 
-        await setDashboardPeriod(cdp, "2098-07-01", "2098-07-31");
+        await setDashboardPeriod(cdp, `${currentMonthKey}-01`, monthEndDate(currentMonthKey));
         await waitForExpression(
           cdp,
           `(() => {
@@ -2602,10 +2594,8 @@ test("authenticated browser can load the core business pages", async () => {
         );
 
         await verifyDashboardEditorCancel(cdp);
-        const today = new Date().toISOString().slice(0, 10);
-        await setDashboardPeriod(cdp, `${today.slice(0, 7)}-01`, today);
-        await clickExactButton(cdp, "Настроить");
-        await clickExactButton(cdp, "Создать виджет");
+        await setDashboardPeriod(cdp, `${currentMonthKey}-01`, monthEndDate(currentMonthKey));
+        await clickExactButton(cdp, "Создать новый виджет");
         await waitForExpression(
           cdp,
           `document.querySelector('[role="dialog"][data-state="open"]')
@@ -2694,7 +2684,6 @@ test("authenticated browser can load the core business pages", async () => {
         await clickExactButton(cdp, "Назад");
         await previewForDimension("buyer", "Покупатель");
         await closeActiveDialog(cdp, "custom widget builder");
-        await clickExactButton(cdp, "Отменить");
 
         const focusedTemplatesTab = await cdp.evaluate(`(() => {
           const tab = [...document.querySelectorAll('[role="tab"]')]

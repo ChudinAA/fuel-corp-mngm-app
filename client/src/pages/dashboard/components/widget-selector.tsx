@@ -23,6 +23,8 @@ interface WidgetSelectorProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onAddWidget: (widget: WidgetDefinition) => void;
+  onCreated: (widget: WidgetDefinition) => void;
+  onUpdated?: (widget: WidgetDefinition) => void;
   currentWidgets: string[];
   dashboardPeriod?: DashboardPeriod;
 }
@@ -31,13 +33,15 @@ export function WidgetSelector({
   open,
   onOpenChange,
   onAddWidget,
+  onCreated,
+  onUpdated,
   currentWidgets,
   dashboardPeriod,
 }: WidgetSelectorProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [activeTab, setActiveTab] = useState<"catalog" | "mine">("catalog");
   const [showCustomWidgetBuilder, setShowCustomWidgetBuilder] = useState(false);
-  const [showCustomWidgetLibrary, setShowCustomWidgetLibrary] = useState(false);
 
   const { data: widgets, isLoading, isError, refetch } = useQuery<WidgetDefinition[]>({
     queryKey: ["/api/dashboard/widgets/available"],
@@ -105,16 +109,20 @@ export function WidgetSelector({
             </DialogDescription>
           </DialogHeader>
           <div className="flex gap-2">
-            <Button type="button" variant="outline" onClick={() => setShowCustomWidgetLibrary(true)}>
-              Мои виджеты
-            </Button>
             <Button type="button" variant="outline" onClick={() => setShowCustomWidgetBuilder(true)}>
               <WandSparkles className="mr-2 h-4 w-4" />
-              Создать виджет
+              Создать новый виджет
             </Button>
           </div>
         </div>
 
+        <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "catalog" | "mine")}>
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="catalog">Готовые виджеты</TabsTrigger>
+            <TabsTrigger value="mine">Мои виджеты</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="catalog" className="mt-4">
         <div className="relative mb-4">
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
@@ -228,27 +236,35 @@ export function WidgetSelector({
             </ScrollArea>
           </TabsContent>
         </Tabs>
+          </TabsContent>
+          <TabsContent value="mine" className="mt-4">
+            <CustomWidgetLibraryDialog
+              open={open && activeTab === "mine"}
+              onOpenChange={(nextOpen) => {
+                if (!nextOpen) onOpenChange(false);
+              }}
+              embedded
+              dashboardPeriod={dashboardPeriod}
+              currentWidgetKeys={currentWidgets}
+              onAddToDashboard={(widget) => {
+                onAddWidget(widget);
+                onOpenChange(false);
+              }}
+              onCreated={(widget) => {
+                onCreated(widget);
+                onOpenChange(false);
+              }}
+              onUpdated={onUpdated}
+            />
+          </TabsContent>
+        </Tabs>
       </DialogContent>
       <CustomWidgetBuilderDialog
         open={showCustomWidgetBuilder}
         onOpenChange={setShowCustomWidgetBuilder}
         dashboardPeriod={dashboardPeriod}
         onCreated={(widget) => {
-          onAddWidget(widget);
-          onOpenChange(false);
-        }}
-      />
-      <CustomWidgetLibraryDialog
-        open={showCustomWidgetLibrary}
-        onOpenChange={setShowCustomWidgetLibrary}
-        dashboardPeriod={dashboardPeriod}
-        currentWidgetKeys={currentWidgets}
-        onAddToDashboard={(widget) => {
-          onAddWidget(widget);
-          onOpenChange(false);
-        }}
-        onCreated={(widget) => {
-          onAddWidget(widget);
+          onCreated(widget);
           onOpenChange(false);
         }}
       />

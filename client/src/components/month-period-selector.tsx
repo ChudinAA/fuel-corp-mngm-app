@@ -12,12 +12,20 @@ interface MonthPeriodSelectorProps {
   selectedMonth: Date;
   onSelect: (from: Date, to: Date) => void;
   testIdPrefix: string;
+  compact?: boolean;
+  maxMonth?: Date;
+  quickMonthCount?: number;
+  quickMonthsReference?: Date;
 }
 
 export function MonthPeriodSelector({
   selectedMonth,
   onSelect,
   testIdPrefix,
+  compact = false,
+  maxMonth,
+  quickMonthCount = 13,
+  quickMonthsReference,
 }: MonthPeriodSelectorProps) {
   const [open, setOpen] = useState(false);
   const [draftMonth, setDraftMonth] = useState(String(selectedMonth.getMonth() + 1));
@@ -28,14 +36,17 @@ export function MonthPeriodSelector({
     setDraftYear(String(selectedMonth.getFullYear()));
   }, [selectedMonth]);
 
-  const quickMonths = Array.from({ length: 13 }, (_, index) => {
-    const date = addMonths(new Date(), index - 6);
+  const quickMonths = Array.from({ length: compact ? quickMonthCount : 13 }, (_, index) => {
+    const referenceMonth = quickMonthsReference ?? maxMonth ?? new Date();
+    const date = compact
+      ? addMonths(referenceMonth, -index)
+      : addMonths(new Date(), index - 6);
     return {
       label: format(date, "LLL yy", { locale: ru }),
       from: startOfMonth(date),
       to: endOfMonth(date),
     };
-  });
+  }).filter((month) => !maxMonth || format(month.from, "yyyy-MM") <= format(maxMonth, "yyyy-MM"));
 
   const monthNumber = Number(draftMonth);
   const yearNumber = Number(draftYear);
@@ -45,7 +56,10 @@ export function MonthPeriodSelector({
     monthNumber <= 12 &&
     Number.isInteger(yearNumber) &&
     yearNumber >= 1 &&
-    yearNumber <= 9999;
+    yearNumber <= (maxMonth?.getFullYear() ?? 9999) &&
+    (!maxMonth
+      || yearNumber < maxMonth.getFullYear()
+      || monthNumber <= maxMonth.getMonth() + 1);
 
   const applyMonth = () => {
     if (!isValidSelection) return;
@@ -57,7 +71,7 @@ export function MonthPeriodSelector({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className={`flex flex-wrap items-center gap-2 ${compact ? "min-w-0" : ""}`}>
       {quickMonths.map((month) => {
         const isSelected = format(month.from, "yyyy-MM") === format(selectedMonth, "yyyy-MM");
         return (
@@ -65,7 +79,9 @@ export function MonthPeriodSelector({
             key={format(month.from, "yyyy-MM")}
             variant={isSelected ? "default" : "outline"}
             size="sm"
+            className={compact ? "h-8 px-2 text-xs" : undefined}
             onClick={() => onSelect(month.from, month.to)}
+            data-month-key={format(month.from, "yyyy-MM")}
             data-testid={`button-month-${month.label}`}
           >
             {month.label}
@@ -87,10 +103,11 @@ export function MonthPeriodSelector({
           <Button
             variant="outline"
             size="sm"
+            className={compact ? "h-8 px-2 text-xs" : undefined}
             data-testid={`button-${testIdPrefix}-custom-month`}
           >
-            <CalendarDays className="mr-2 h-4 w-4" />
-            Другой месяц
+            <CalendarDays className={compact ? "mr-1.5 h-3.5 w-3.5" : "mr-2 h-4 w-4"} />
+            {compact ? "Другой" : "Другой месяц"}
           </Button>
         </PopoverTrigger>
         <PopoverContent
@@ -125,6 +142,11 @@ export function MonthPeriodSelector({
                     <SelectItem
                       key={month}
                       value={String(index + 1)}
+                      disabled={Boolean(
+                        maxMonth
+                        && yearNumber === maxMonth.getFullYear()
+                        && index + 1 > maxMonth.getMonth() + 1,
+                      )}
                       data-testid={`option-${testIdPrefix}-month-${index + 1}`}
                     >
                       {month}
@@ -141,7 +163,7 @@ export function MonthPeriodSelector({
                 id={`${testIdPrefix}-year`}
                 type="number"
                 min={1}
-                max={9999}
+                max={maxMonth?.getFullYear() ?? 9999}
                 step={1}
                 value={draftYear}
                 onChange={(event) => setDraftYear(event.target.value)}
@@ -163,7 +185,7 @@ export function MonthPeriodSelector({
         </PopoverContent>
       </Popover>
       <span
-        className="text-xs text-muted-foreground"
+        className={`text-xs text-muted-foreground ${compact ? "sr-only sm:not-sr-only" : ""}`}
         data-testid={`text-${testIdPrefix}-selected-month`}
       >
         Выбран: {format(selectedMonth, "LLLL yyyy", { locale: ru })}

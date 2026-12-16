@@ -480,6 +480,7 @@ export class DashboardStorage implements IDashboardStorage {
       breakdownBy?: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty";
       warehouseIds?: string[];
       productTypes?: Array<"kerosene" | "pvkj">;
+      stockSeriesMode?: "total" | "warehouse_product";
     },
     userId?: string,
   ) {
@@ -544,6 +545,12 @@ export class DashboardStorage implements IDashboardStorage {
       endDate: result.endDate,
       value,
       series: result.series,
+      ...("stockProductTypes" in result ? {
+        stockProductTypes: result.stockProductTypes,
+        planningScope: result.planningScope,
+        warehouseProductSeries: result.warehouseProductSeries,
+        warehouseEconomySeries: result.warehouseEconomySeries,
+      } : {}),
       ...("columns" in result ? { columns: result.columns, records: result.records } : {}),
       ...(previousPeriod ? {
         previousPeriod,
