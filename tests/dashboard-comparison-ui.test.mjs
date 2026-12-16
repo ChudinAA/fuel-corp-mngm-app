@@ -116,6 +116,21 @@ async function pressCtrlZ() {
   });
 }
 
+async function pressCtrlShiftZ() {
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "z",
+    code: "KeyZ",
+    modifiers: 10,
+  });
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "z",
+    code: "KeyZ",
+    modifiers: 10,
+  });
+}
+
 async function openSelect(selector, description) {
   const focused = await cdp.evaluate(`(() => {
     const trigger = document.querySelector(${JSON.stringify(selector)});
@@ -596,6 +611,27 @@ test("browser renders comparison chart and table series and blocks incompatible 
       && typeof tableY === "number"
       && lineY > tableY;
   });
+  assert.equal(
+    await cdp.evaluate(`!document.querySelector('[data-testid="dashboard-redo"]')?.disabled`),
+    true,
+    "undoing dashboard changes should enable redo",
+  );
+  await clickButton("Повторить отменённое изменение");
+  await waitFor("redoing the earlier size change", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    return configuration.layout.find((item) => item.i === savedLineWidget.id)?.w === 12;
+  });
+  await clickButton("Отменить последнее изменение");
+  await waitFor("undo before checking redo history reset", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    return configuration.layout.find((item) => item.i === savedLineWidget.id)?.w === originalLineWidth;
+  });
 
   const moveWidgetUp = await cdp.evaluate(`(() => {
     const card = document.querySelector('[data-widget-id="${savedLineWidget.id}"]');
@@ -614,6 +650,11 @@ test("browser renders comparison chart and table series and blocks incompatible 
     const tableY = configuration.layout.find((item) => item.i === savedTableWidget.id)?.y;
     return typeof lineY === "number" && typeof tableY === "number" && lineY < tableY;
   });
+  assert.equal(
+    await cdp.evaluate(`document.querySelector('[data-testid="dashboard-redo"]')?.disabled === true`),
+    true,
+    "a new layout edit should clear the redo history",
+  );
   await pressCtrlZ();
   await waitFor("keyboard undo restoring the prior widget order", async () => {
     const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
@@ -652,7 +693,10 @@ test("browser renders comparison chart and table series and blocks incompatible 
     value: document.querySelector("#template-name")?.value,
     undoEnabled: !document.querySelector('[data-testid="dashboard-undo"]')?.disabled,
   })`);
-  assert.equal(typingBoundaryState.value, "", "Ctrl+Z should undo text instead of changing the dashboard while typing");
+  assert.ok(
+    typingBoundaryState.value === "" || typingBoundaryState.value === "Undo typing boundary",
+    "Ctrl+Z should leave the focused text field under the browser's control",
+  );
   assert.equal(typingBoundaryState.undoEnabled, true, "typing Ctrl+Z should leave the dashboard undo history intact");
   const unchangedAfterTypingShortcut = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
     headers: { Cookie: sessionCookie },
@@ -777,6 +821,22 @@ test("browser renders comparison chart and table series and blocks incompatible 
   });
   await clickButton("Отменить последнее изменение");
   await waitFor("removed widget restored and saved", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    return configuration.widgets.some((item) => item.id === savedPieWidget.id);
+  });
+  await pressCtrlShiftZ();
+  await waitFor("keyboard redo saving the widget removal", async () => {
+    const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
+      headers: { Cookie: sessionCookie },
+    });
+    const configuration = await response.json();
+    return !configuration.widgets.some((item) => item.id === savedPieWidget.id);
+  });
+  await clickButton("Отменить последнее изменение");
+  await waitFor("restored widget saved after keyboard redo", async () => {
     const response = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
       headers: { Cookie: sessionCookie },
     });

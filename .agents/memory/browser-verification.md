@@ -63,6 +63,12 @@ For Radix Select controls, focus the trigger and send Enter through the browser 
 
 **How to apply:** use keyboard activation for Select triggers, then assert or choose the visible option; do not assume a DOM click opened the list.
 
+CDP `Input.insertText` does not reliably create native browser undo history.
+
+**Why:** a headless Chromium test expected Ctrl+Z to erase text inserted through `Input.insertText`, but the field value remained even though the application correctly left its own undo history untouched.
+
+**How to apply:** when testing shortcut boundaries around text fields, assert that the application state did not change; do not require native text undo unless the text was entered through real keyboard events.
+
 After triggering a UI mutation, do not immediately query the same record once and treat a missing result as a product failure; the save request may still be in flight.
 
 **Why:** the planning comment test occasionally fetched before its POST completed, although the comment appeared in the database moments later.

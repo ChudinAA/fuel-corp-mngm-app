@@ -16,7 +16,7 @@ import {
   rectSortingStrategy,
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
-import { Check, Loader2, Plus, RotateCcw, Save, Undo2 } from "lucide-react";
+import { Check, Loader2, Plus, Redo2, RotateCcw, Save, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -155,10 +155,12 @@ export default function CustomizableDashboard() {
   const [widgets, setWidgets] = useState<DashboardWidget[]>([]);
   const latestWidgetsRef = useRef<DashboardWidget[]>([]);
   const dashboardUndoHistoryRef = useRef<DashboardWidget[][]>([]);
+  const dashboardRedoHistoryRef = useRef<DashboardWidget[][]>([]);
   const saveVersionRef = useRef(0);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [saveStatus, setSaveStatus] = useState<DashboardSaveStatus>("idle");
   const [canUndoDashboardChange, setCanUndoDashboardChange] = useState(false);
+  const [canRedoDashboardChange, setCanRedoDashboardChange] = useState(false);
   const [showWidgetSelector, setShowWidgetSelector] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -261,28 +263,44 @@ export default function CustomizableDashboard() {
   const updateDashboardWidgets = (nextWidgets: DashboardWidget[]) => {
     dashboardUndoHistoryRef.current.push(latestWidgetsRef.current);
     if (dashboardUndoHistoryRef.current.length > 20) dashboardUndoHistoryRef.current.shift();
+    dashboardRedoHistoryRef.current = [];
     setCanUndoDashboardChange(true);
+    setCanRedoDashboardChange(false);
     saveDashboardWidgets(nextWidgets);
   };
 
   const undoDashboardChange = () => {
     const previousWidgets = dashboardUndoHistoryRef.current.pop();
     if (!previousWidgets) return;
+    dashboardRedoHistoryRef.current.push(latestWidgetsRef.current);
+    if (dashboardRedoHistoryRef.current.length > 20) dashboardRedoHistoryRef.current.shift();
     setCanUndoDashboardChange(dashboardUndoHistoryRef.current.length > 0);
+    setCanRedoDashboardChange(true);
     saveDashboardWidgets(previousWidgets);
   };
 
+  const redoDashboardChange = () => {
+    const nextWidgets = dashboardRedoHistoryRef.current.pop();
+    if (!nextWidgets) return;
+    dashboardUndoHistoryRef.current.push(latestWidgetsRef.current);
+    if (dashboardUndoHistoryRef.current.length > 20) dashboardUndoHistoryRef.current.shift();
+    setCanUndoDashboardChange(true);
+    setCanRedoDashboardChange(dashboardRedoHistoryRef.current.length > 0);
+    saveDashboardWidgets(nextWidgets);
+  };
+
   useEffect(() => {
-    const handleDashboardUndoShortcut = (event: KeyboardEvent) => {
+    const handleDashboardHistoryShortcut = (event: KeyboardEvent) => {
       if (
         !event.ctrlKey
         || event.metaKey
         || event.altKey
-        || event.shiftKey
         || event.key.toLowerCase() !== "z"
         || event.defaultPrevented
         || activeTab !== "main"
-        || dashboardUndoHistoryRef.current.length === 0
+        || (event.shiftKey
+          ? dashboardRedoHistoryRef.current.length === 0
+          : dashboardUndoHistoryRef.current.length === 0)
       ) {
         return;
       }
@@ -296,11 +314,15 @@ export default function CustomizableDashboard() {
       }
 
       event.preventDefault();
-      undoDashboardChange();
+      if (event.shiftKey) {
+        redoDashboardChange();
+      } else {
+        undoDashboardChange();
+      }
     };
 
-    window.addEventListener("keydown", handleDashboardUndoShortcut);
-    return () => window.removeEventListener("keydown", handleDashboardUndoShortcut);
+    window.addEventListener("keydown", handleDashboardHistoryShortcut);
+    return () => window.removeEventListener("keydown", handleDashboardHistoryShortcut);
   }, [activeTab]);
 
   const createTemplateMutation = useMutation({
@@ -353,7 +375,9 @@ export default function CustomizableDashboard() {
       latestWidgetsRef.current = nextWidgets;
       setWidgets(nextWidgets);
       dashboardUndoHistoryRef.current = [];
+      dashboardRedoHistoryRef.current = [];
       setCanUndoDashboardChange(false);
+      setCanRedoDashboardChange(false);
       setShowResetDialog(false);
       setActiveTab("main");
       setIsEditing(false);
@@ -565,6 +589,18 @@ export default function CustomizableDashboard() {
             >
               <Undo2 className="mr-1.5 h-4 w-4" />
               Отменить последнее изменение
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Повторить отменённое изменение макета"
+              data-testid="dashboard-redo"
+              disabled={!canRedoDashboardChange}
+              onClick={redoDashboardChange}
+            >
+              <Redo2 className="mr-1.5 h-4 w-4" />
+              Повторить отменённое изменение
             </Button>
             <Button
               type="button"
