@@ -926,8 +926,15 @@ export const customWidgetConfigSchema = z.object({
     filters: z.array(z.object({
       field: z.string().min(1).max(40),
       operator: z.enum(["eq", "neq", "contains", "gt", "gte", "lt", "lte"]),
-      value: z.string().min(1).max(100),
-    }).strict()).max(8),
+      value: z.string().min(1).max(100).optional(),
+      values: z.array(z.string().min(1).max(100)).min(1).max(100).optional(),
+    }).strict().refine(
+      (filter) => Boolean(filter.value) !== Boolean(filter.values),
+      "Укажите одно значение или список значений",
+    ).refine(
+      (filter) => !filter.values || new Set(filter.values).size === filter.values.length,
+      "Значения фильтра не должны повторяться",
+    )).max(8),
   }).strict().optional(),
   basisIds: z.preprocess(
     (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
@@ -1030,18 +1037,25 @@ export function customWidgetSupportsConfig(
       && !builderSource.allowedAggregations.includes(query.aggregation as never)) return false;
     if (metric.key === "builder.prices" && query.aggregation === "average") {
       const hasExactFilter = (field: string) => query.filters.some((filter) =>
-        filter.field === field && filter.operator === "eq" && filter.value.trim());
+        filter.field === field && filter.operator === "eq" && filter.value?.trim());
       if ((query.dimension !== "currency" && !hasExactFilter("currency"))
         || (query.dimension !== "priceUnit" && !hasExactFilter("priceUnit"))) return false;
     }
     return query.filters.every((filter) => {
       const field = builderSource.fields.find((candidate) => candidate.key === filter.field);
       if (!field) return false;
+      if (filter.values) {
+        return metric.key === "builder.prices"
+          && ["supplier", "buyer"].includes(filter.field)
+          && filter.operator === "eq";
+      }
+      const value = filter.value;
+      if (!value) return false;
       if (filter.operator === "contains") return field.kind === "dimension";
-      if (field.kind === "measure" && !/^-?\d+(?:\.\d+)?$/.test(filter.value)) return false;
+      if (field.kind === "measure" && !/^-?\d+(?:\.\d+)?$/.test(value)) return false;
       if (field.kind === "date") {
-        const parsed = Date.parse(`${filter.value}T00:00:00.000Z`);
-        if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== filter.value) return false;
+        const parsed = Date.parse(`${value}T00:00:00.000Z`);
+        if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== value) return false;
       }
       if (["gt", "gte", "lt", "lte"].includes(filter.operator)) {
         if (field.kind === "dimension") return false;

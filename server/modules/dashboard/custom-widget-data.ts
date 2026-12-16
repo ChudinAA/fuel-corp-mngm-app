@@ -43,6 +43,28 @@ import { equipmentTransactions, equipments, warehousesEquipment } from "../wareh
 
 const planningStorage = new PlanningStorage();
 
+export async function getPriceBuilderCounterpartyOptions() {
+  const [supplierRows, buyerRows] = await Promise.all([
+    db.selectDistinct({ id: prices.counterpartyId, name: suppliers.name })
+      .from(prices)
+      .innerJoin(suppliers, and(
+        eq(prices.counterpartyRole, "supplier"),
+        eq(prices.counterpartyId, suppliers.id),
+      ))
+      .where(and(isNull(prices.deletedAt), eq(prices.isActive, true), isNull(suppliers.deletedAt), eq(suppliers.isActive, true)))
+      .orderBy(suppliers.name),
+    db.selectDistinct({ id: prices.counterpartyId, name: customers.name })
+      .from(prices)
+      .innerJoin(customers, and(
+        eq(prices.counterpartyRole, "buyer"),
+        eq(prices.counterpartyId, customers.id),
+      ))
+      .where(and(isNull(prices.deletedAt), eq(prices.isActive, true), isNull(customers.deletedAt), eq(customers.isActive, true)))
+      .orderBy(customers.name),
+  ]);
+  return { suppliers: supplierRows, buyers: buyerRows };
+}
+
 type CustomWidgetConfig = {
   rowLimit?: number;
   visibleFields?: string[];
@@ -67,7 +89,8 @@ type CustomWidgetConfig = {
     filters: Array<{
       field: string;
       operator: "eq" | "neq" | "contains" | "gt" | "gte" | "lt" | "lte";
-      value: string;
+      value?: string;
+      values?: string[];
     }>;
   };
 };
@@ -307,7 +330,7 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
     && !source.allowedAggregations.includes(builder.aggregation as never)) return null;
   if (metricKey === "builder.prices" && builder.aggregation === "average") {
     const hasExactFilter = (field: string) => builder.filters.some((filter) =>
-      filter.field === field && filter.operator === "eq" && filter.value.trim());
+      filter.field === field && filter.operator === "eq" && filter.value?.trim());
     if ((builder.dimension !== "currency" && !hasExactFilter("currency"))
       || (builder.dimension !== "priceUnit" && !hasExactFilter("priceUnit"))) return null;
   }
@@ -318,13 +341,22 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
   if (builder.measure && !measureExpression) return null;
   if (builder.filters.some(({ field }) => !source.fields.some((definition) => definition.key === field)
     || !expressions[field])) return null;
+  if (builder.filters.some(({ field, operator, values }) => values
+    && (metricKey !== "builder.prices" || !["supplier", "buyer"].includes(field) || operator !== "eq"))) return null;
   const aggregateExpression = builder.aggregation === "count"
     ? sql`COUNT(*)`
     : builder.aggregation === "average"
       ? sql`COALESCE(AVG(CAST(${measureExpression ?? sql`0`} AS NUMERIC)), 0)`
       : sql`COALESCE(SUM(CAST(${measureExpression ?? sql`0`} AS NUMERIC)), 0)`;
-  const filterConditions = builder.filters.map(({ field, operator, value }) => {
+  const filterConditions = builder.filters.map(({ field, operator, value, values }) => {
     const expression = expressions[field];
+    if (values && sourceKind === "prices") {
+      return and(
+        eq(prices.counterpartyRole, field === "supplier" ? "supplier" : "buyer"),
+        inArray(prices.counterpartyId, values),
+      );
+    }
+    if (value === undefined) return undefined;
     switch (operator) {
       case "contains": return sql`${expression} ILIKE ${`%${value}%`}`;
       case "neq": return sql`${expression} <> ${value}`;

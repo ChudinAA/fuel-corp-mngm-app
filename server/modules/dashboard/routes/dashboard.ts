@@ -19,6 +19,7 @@ import {
   getCustomWidgetKey,
   getCustomWidgetMetric,
 } from "../custom-widget-contract";
+import { getPriceBuilderCounterpartyOptions } from "../custom-widget-data";
 
 const RETIRED_LEGACY_SYSTEM_TEMPLATE_NAMES = new Set([
   "Основной дашборд",
@@ -288,6 +289,20 @@ export function registerDashboardRoutes(app: Express) {
     } catch (error) {
       console.error("Error loading custom widget catalog:", error);
       res.status(500).json({ message: "Не удалось загрузить каталог показателей" });
+    }
+  });
+
+  app.get("/api/dashboard/widgets/custom/prices-counterparties", requireAuth, async (req, res) => {
+    try {
+      const access = await dashboardAccess(req.session.userId!);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      if (!hasWidgetPermissions(["prices.view"], access.permissions, access.isSuperuser)) {
+        return res.status(403).json({ message: "Недостаточно прав для цен" });
+      }
+      res.json(await getPriceBuilderCounterpartyOptions());
+    } catch (error) {
+      console.error("Error loading price builder counterparties:", error);
+      res.status(500).json({ message: "Не удалось загрузить контрагентов для графика цен" });
     }
   });
 

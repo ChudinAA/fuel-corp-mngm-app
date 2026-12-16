@@ -30,7 +30,8 @@ interface CustomMetricOption {
 interface CustomWidgetBuilderFilter {
   field: string;
   operator: "eq" | "neq" | "contains" | "gt" | "gte" | "lt" | "lte";
-  value: string;
+  value?: string;
+  values?: string[];
 }
 
 interface CustomWidgetWarehouseOption {
@@ -42,6 +43,11 @@ interface CustomWidgetWarehouseOption {
 interface CustomWidgetBasisOption {
   id: string;
   name: string;
+}
+
+interface CustomWidgetPriceCounterpartyOptions {
+  suppliers: Array<{ id: string; name: string }>;
+  buyers: Array<{ id: string; name: string }>;
 }
 
 const EXPENSE_EXECUTION_METRIC = "planning.expense_execution_by_basis";
@@ -187,6 +193,14 @@ export function CustomWidgetBuilderDialog({
       { credentials: "include" },
     )),
     enabled: open && [EXPENSE_EXECUTION_METRIC, BASIS_PLAN_FACT_METRIC].includes(metricKey),
+  });
+  const priceCounterpartiesQuery = useQuery<CustomWidgetPriceCounterpartyOptions>({
+    queryKey: ["/api/dashboard/widgets/custom/prices-counterparties"],
+    queryFn: async () => readResponse(await fetch(
+      "/api/dashboard/widgets/custom/prices-counterparties",
+      { credentials: "include" },
+    )),
+    enabled: open && metricKey === "builder.prices",
   });
   const selectedMetric = catalogQuery.data?.find((metric) => metric.key === metricKey);
   const isBuilderSource = metricKey.startsWith("builder.");
@@ -342,11 +356,11 @@ export function CustomWidgetBuilderDialog({
   const priceAverageIsScoped = metricKey !== "builder.prices"
     || builderAggregation !== "average"
     || ["currency", "priceUnit"].every((field) => builderDimension === field
-      || builderFilters.some((filter) => filter.field === field && filter.operator === "eq" && filter.value.trim()));
+      || builderFilters.some((filter) => filter.field === field && filter.operator === "eq" && filter.value?.trim()));
   const canPreview = Boolean(selectedMetric)
     && (!isBuilderSource || (Boolean(builderDimension && builderAggregations.includes(builderAggregation) && (
       builderAggregation === "count" || builderMeasure
-    )) && builderFilters.every((filter) => filter.value.trim())))
+    )) && builderFilters.every((filter) => filter.values ? filter.values.length > 0 : Boolean(filter.value?.trim()))))
     && priceAverageIsScoped
     && (selectedMetric?.periodType !== "records" || visibleFields.length > 0);
 
@@ -605,6 +619,19 @@ export function CustomWidgetBuilderDialog({
                       {!builderFilters.length && <p className="text-xs text-muted-foreground">Необязательно. Можно добавить до 8 условий.</p>}
                       {builderFilters.map((filter, index) => {
                         const field = selectedMetric?.fields?.find((item) => item.key === filter.field);
+                        const isPriceCounterpartyFilter = metricKey === "builder.prices"
+                          && ["supplier", "buyer"].includes(filter.field)
+                          && filter.operator === "eq";
+                        const counterpartyOptions = filter.field === "supplier"
+                          ? priceCounterpartiesQuery.data?.suppliers ?? []
+                          : priceCounterpartiesQuery.data?.buyers ?? [];
+                        const legacyCounterpartyMatch = filter.value
+                          ? counterpartyOptions.find((option) => option.name === filter.value)
+                          : undefined;
+                        const showCounterpartySelector = isPriceCounterpartyFilter
+                          && (filter.values !== undefined || !filter.value);
+                        const selectedCounterpartyIds = filter.values
+                          ?? (legacyCounterpartyMatch ? [legacyCounterpartyMatch.id] : []);
                         const operators = field?.kind === "dimension"
                           ? [["eq", "равно"], ["neq", "не равно"], ["contains", "содержит"]]
                           : [["eq", "равно"], ["neq", "не равно"], ["gt", "больше"], ["gte", "не меньше"], ["lt", "меньше"], ["lte", "не больше"]];
@@ -612,7 +639,7 @@ export function CustomWidgetBuilderDialog({
                           <div key={index} className="grid gap-2 rounded-md border p-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
                             <Select value={filter.field} onValueChange={(value) => {
                               setBuilderFilters((current) => current.map((item, itemIndex) => itemIndex === index
-                                ? { ...item, field: value, operator: "eq" } : item));
+                                ? { ...item, field: value, operator: "eq", value: "", values: undefined } : item));
                               setPreview(null);
                             }}>
                               <SelectTrigger aria-label={`Поле фильтра ${index + 1}`}><SelectValue /></SelectTrigger>
@@ -630,19 +657,75 @@ export function CustomWidgetBuilderDialog({
                                 <SelectItem key={value} value={value}>{label}</SelectItem>
                               ))}</SelectContent>
                             </Select>
-                            <Input
-                              aria-label={`Значение фильтра ${index + 1}`}
-                              type={field?.kind === "date" ? "date" : field?.kind === "measure" ? "number" : "text"}
-                              step={field?.kind === "measure" ? "any" : undefined}
-                              value={filter.value}
-                              maxLength={100}
-                              placeholder="Значение"
-                              onChange={(event) => {
-                                setBuilderFilters((current) => current.map((item, itemIndex) => itemIndex === index
-                                  ? { ...item, value: event.target.value } : item));
-                                setPreview(null);
-                              }}
-                            />
+                            {showCounterpartySelector ? (
+                              <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border p-2">
+                                {counterpartyOptions.length ? counterpartyOptions.map((option) => (
+                                  <label key={option.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
+                                    <Checkbox
+                                      checked={selectedCounterpartyIds.includes(option.id)}
+                                      onCheckedChange={(checked) => {
+                                        setBuilderFilters((current) => current.map((item, itemIndex) => {
+                                          if (itemIndex !== index) return item;
+                                          const values = item.values
+                                            ?? (legacyCounterpartyMatch ? [legacyCounterpartyMatch.id] : []);
+                                          return {
+                                            ...item,
+                                            value: undefined,
+                                            values: checked
+                                              ? [...values, option.id]
+                                              : values.filter((id) => id !== option.id),
+                                          };
+                                        }));
+                                        setPreview(null);
+                                      }}
+                                    />
+                                    <span>{option.name}</span>
+                                  </label>
+                                )) : (
+                                  <p className="text-xs text-muted-foreground">
+                                    {priceCounterpartiesQuery.isLoading
+                                      ? "Загрузка контрагентов…"
+                                      : priceCounterpartiesQuery.isError
+                                        ? "Не удалось загрузить контрагентов"
+                                        : "Нет контрагентов с действующими ценами"}
+                                  </p>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="grid gap-1">
+                                <Input
+                                  aria-label={`Значение фильтра ${index + 1}`}
+                                  type={field?.kind === "date" ? "date" : field?.kind === "measure" ? "number" : "text"}
+                                  step={field?.kind === "measure" ? "any" : undefined}
+                                  value={filter.value ?? ""}
+                                  maxLength={100}
+                                  placeholder="Значение"
+                                  onChange={(event) => {
+                                    setBuilderFilters((current) => current.map((item, itemIndex) => itemIndex === index
+                                      ? { ...item, value: event.target.value } : item));
+                                    setPreview(null);
+                                  }}
+                                />
+                                {isPriceCounterpartyFilter && (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-auto justify-start px-0"
+                                    onClick={() => {
+                                      setBuilderFilters((current) => current.map((item, itemIndex) => itemIndex === index
+                                        ? {
+                                          ...item,
+                                          value: undefined,
+                                          values: legacyCounterpartyMatch ? [legacyCounterpartyMatch.id] : [],
+                                        }
+                                        : item));
+                                      setPreview(null);
+                                    }}
+                                  >Выбрать контрагентов из списка</Button>
+                                )}
+                              </div>
+                            )}
                             <Button type="button" variant="ghost" size="icon" aria-label="Удалить фильтр" onClick={() => {
                               setBuilderFilters((current) => current.filter((_, itemIndex) => itemIndex !== index));
                               setPreview(null);

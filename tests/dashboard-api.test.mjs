@@ -94,6 +94,14 @@ test("dashboard configurations and templates remain personal and permission-filt
     "INSERT INTO customers (name, module) VALUES ($1, 'wholesale') RETURNING id, name",
     [`dashboard-buyer-${testSuffix}`],
   );
+  const secondPriceSupplier = await pool.query(
+    "INSERT INTO suppliers (name) VALUES ($1) RETURNING id, name",
+    [`dashboard-price-supplier-secondary-${testSuffix}`],
+  );
+  const secondPriceBuyer = await pool.query(
+    "INSERT INTO customers (name, module) VALUES ($1, 'wholesale') RETURNING id, name",
+    [`dashboard-price-buyer-secondary-${testSuffix}`],
+  );
   await pool.query(
     `INSERT INTO opt (supplier_id, buyer_id, deal_date, basis_id, quantity_tonnes, sale_amount, profit)
      VALUES ($1, $2, '2026-01-15', $3, 1, 100, 10),
@@ -1395,6 +1403,8 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(budgetProfit.body.value, 125);
   await pool.query("UPDATE customers SET is_active = false WHERE id = $1", [buyer.rows[0].id]);
   await pool.query("UPDATE suppliers SET is_active = false WHERE id = $1", [supplier.rows[0].id]);
+  await pool.query("UPDATE customers SET is_active = false WHERE id = $1", [secondPriceBuyer.rows[0].id]);
+  await pool.query("UPDATE suppliers SET is_active = false WHERE id = $1", [secondPriceSupplier.rows[0].id]);
   const emptyCounterparties = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({ metricKey: "records.counterparties", visualization: "table", config: { rowLimit: 10, visibleFields: ["name"] } }),
@@ -1463,6 +1473,9 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(movementOnlyCatalog.body.some((item) => item.key === "builder.opt"), false);
   assert.equal(movementOnlyCatalog.body.some((item) => item.key === "builder.prices"), false);
   assert.equal(movementOnlyCatalog.body.some((item) => item.key === "builder.delivery"), false);
+  const deniedPriceCounterpartyOptions = await api("/api/dashboard/widgets/custom/prices-counterparties");
+  assert.equal(deniedPriceCounterpartyOptions.response.status, 403,
+    "price counterparty options must require prices.view");
   for (const [metricKey, field] of [["builder.prices", "supplier"], ["builder.delivery", "carrier"]]) {
     const deniedCatalogPreview = await api("/api/dashboard/widgets/custom/preview", {
       method: "POST",
@@ -1498,6 +1511,61 @@ test("dashboard configurations and templates remain personal and permission-filt
   const priceBuilderDefinition = builderCatalog.body.find((item) => item.key === "builder.prices");
   assert.ok(priceBuilderDefinition?.fields.some((field) => field.key === "supplier" && field.kind === "dimension"));
   assert.ok(priceBuilderDefinition?.fields.some((field) => field.key === "buyer" && field.kind === "dimension"));
+  await pool.query("UPDATE suppliers SET is_active = true WHERE id = $1", [supplier.rows[0].id]);
+  await pool.query("UPDATE suppliers SET is_active = true WHERE id = $1", [secondPriceSupplier.rows[0].id]);
+  await pool.query("UPDATE customers SET is_active = true WHERE id = $1", [buyer.rows[0].id]);
+  await pool.query("UPDATE customers SET is_active = true WHERE id = $1", [secondPriceBuyer.rows[0].id]);
+  await pool.query(
+    `INSERT INTO prices
+       (product_type, counterparty_id, counterparty_type, counterparty_role, basis,
+        price_values, date_from, date_to, currency, price_unit, is_active)
+     VALUES
+       ('kerosene', $1, 'wholesale', 'supplier', $5, ARRAY['155']::text[], '2026-01-01', '2026-12-31', 'RUB', 'tonne', true),
+       ('kerosene', $2, 'wholesale', 'supplier', $5, ARRAY['165']::text[], '2026-01-01', '2026-01-05', 'RUB', 'tonne', true),
+       ('kerosene', $2, 'wholesale', 'supplier', $5, ARRAY['999']::text[], '2026-01-01', '2026-12-31', 'USD', 'tonne', true),
+       ('kerosene', $2, 'wholesale', 'supplier', $5, ARRAY['888']::text[], '2025-12-01', '2025-12-31', 'RUB', 'tonne', true),
+       ('kerosene', $3, 'refueling', 'buyer', $5, ARRAY['175']::text[], '2026-01-01', '2026-12-31', 'RUB', 'tonne', true),
+       ('kerosene', $4, 'refueling', 'buyer', $5, ARRAY['185']::text[], '2026-01-01', '2026-12-31', 'RUB', 'tonne', true)`,
+    [
+      supplier.rows[0].id,
+      secondPriceSupplier.rows[0].id,
+      buyer.rows[0].id,
+      secondPriceBuyer.rows[0].id,
+      dashboardCounterpartyPriceBasis,
+    ],
+  );
+  const priceCounterpartyOptions = await api("/api/dashboard/widgets/custom/prices-counterparties");
+  assert.equal(priceCounterpartyOptions.response.status, 200);
+  assert.ok(priceCounterpartyOptions.body.suppliers.some((item) => item.id === supplier.rows[0].id));
+  assert.ok(priceCounterpartyOptions.body.suppliers.some((item) => item.id === secondPriceSupplier.rows[0].id));
+  assert.ok(priceCounterpartyOptions.body.buyers.some((item) => item.id === buyer.rows[0].id));
+  assert.ok(priceCounterpartyOptions.body.buyers.some((item) => item.id === secondPriceBuyer.rows[0].id));
+  const multiSupplierPricePreview = await previewBuilderSource("builder.prices", {
+    dimension: "product",
+    aggregation: "count",
+    filters: [
+      { field: "basis", operator: "eq", value: dashboardCounterpartyPriceBasis },
+      { field: "supplier", operator: "eq", values: [supplier.rows[0].id, secondPriceSupplier.rows[0].id] },
+      { field: "currency", operator: "eq", value: "RUB" },
+      { field: "priceUnit", operator: "eq", value: "tonne" },
+    ],
+  });
+  assert.equal(multiSupplierPricePreview.response.status, 200);
+  assert.equal(multiSupplierPricePreview.body.value, 2,
+    "multiple supplier selection must combine with currency, price unit, and validity period filters");
+  const multiBuyerPricePreview = await previewBuilderSource("builder.prices", {
+    dimension: "product",
+    aggregation: "count",
+    filters: [
+      { field: "basis", operator: "eq", value: dashboardCounterpartyPriceBasis },
+      { field: "buyer", operator: "eq", values: [buyer.rows[0].id, secondPriceBuyer.rows[0].id] },
+      { field: "currency", operator: "eq", value: "RUB" },
+      { field: "priceUnit", operator: "eq", value: "tonne" },
+    ],
+  });
+  assert.equal(multiBuyerPricePreview.response.status, 200);
+  assert.equal(multiBuyerPricePreview.body.value, 2,
+    "multiple buyer selection must use buyer-role counterparties only");
   assert.ok(builderCatalog.body.some((item) => item.key === "builder.opt"
     && item.fields.some((field) => field.key === "amount" && field.kind === "measure")));
   const builderConfig = {
