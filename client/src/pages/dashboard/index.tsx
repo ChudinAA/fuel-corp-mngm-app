@@ -36,6 +36,16 @@ import { WidgetSelector } from "./components/widget-selector";
 import { CustomWidgetBuilderDialog } from "./components/custom-widget-builder-dialog";
 import { CustomWidgetLibraryDialog } from "./components/custom-widget-library-dialog";
 import {
+  addMonths,
+  formatMonthLabel,
+  getCurrentMonthKey,
+  getDashboardMonthPeriod,
+  getRecentMonthKeys,
+  isMonthKey,
+  normalizeDashboardMonthState,
+  type PersistedDashboardMonthState,
+} from "./dashboard-period";
+import {
   buildDashboardConfiguration,
   orderDashboardWidgets,
   resizeDashboardWidget,
@@ -49,13 +59,7 @@ interface ShareRole {
   name: string;
 }
 
-interface DashboardViewState {
-  dashboardMonth: string;
-  useCustomPeriod: boolean;
-  dashboardFrom: string;
-  dashboardTo: string;
-  comparePreviousMonth: boolean;
-}
+type DashboardViewState = PersistedDashboardMonthState;
 
 type OwnedCustomWidget = WidgetDefinition & {
   canEdit: boolean;
@@ -63,28 +67,24 @@ type OwnedCustomWidget = WidgetDefinition & {
 };
 
 function createDefaultDashboardViewState(): DashboardViewState {
-  const now = new Date();
-  const dashboardMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const dashboardMonth = getCurrentMonthKey();
   return {
     dashboardMonth,
-    useCustomPeriod: false,
-    dashboardFrom: `${dashboardMonth}-01`,
-    dashboardTo: `${dashboardMonth}-${String(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()).padStart(2, "0")}`,
-    comparePreviousMonth: false,
+    compareMonth: addMonths(dashboardMonth, -1),
+    compareWithMonth: false,
   };
 }
 
 function isDashboardViewState(value: unknown): value is DashboardViewState {
   if (!value || typeof value !== "object") return false;
   const state = value as Partial<DashboardViewState>;
-  return typeof state.dashboardMonth === "string"
-    && /^\d{4}-\d{2}$/.test(state.dashboardMonth)
-    && typeof state.useCustomPeriod === "boolean"
-    && typeof state.dashboardFrom === "string"
-    && /^\d{4}-\d{2}-\d{2}$/.test(state.dashboardFrom)
-    && typeof state.dashboardTo === "string"
-    && /^\d{4}-\d{2}-\d{2}$/.test(state.dashboardTo)
-    && typeof state.comparePreviousMonth === "boolean";
+  return isMonthKey(state.dashboardMonth)
+    && (state.compareMonth === undefined || isMonthKey(state.compareMonth))
+    && (state.compareWithMonth === undefined || typeof state.compareWithMonth === "boolean")
+    && (state.useCustomPeriod === undefined || typeof state.useCustomPeriod === "boolean")
+    && (state.dashboardFrom === undefined || /^\d{4}-\d{2}-\d{2}$/.test(state.dashboardFrom))
+    && (state.dashboardTo === undefined || /^\d{4}-\d{2}-\d{2}$/.test(state.dashboardTo))
+    && (state.comparePreviousMonth === undefined || typeof state.comparePreviousMonth === "boolean");
 }
 
 export default function CustomizableDashboard() {
@@ -95,34 +95,52 @@ export default function CustomizableDashboard() {
     createDefaultDashboardViewState(),
     isDashboardViewState,
   );
+  const normalizedViewState = normalizeDashboardMonthState(viewState);
+  const dashboardMonth = normalizedViewState.dashboardMonth;
+  const compareMonth = normalizedViewState.compareMonth;
+  const compareWithMonth = normalizedViewState.compareWithMonth;
+  const currentMonth = getCurrentMonthKey();
+  const recentMonths = getRecentMonthKeys(currentMonth, 6);
   const [activeTab, setActiveTabState] = useState<"main" | "templates">("main");
-  const {
-    dashboardMonth,
-    useCustomPeriod,
-    dashboardFrom,
-    dashboardTo,
-    comparePreviousMonth,
-  } = viewState;
+  useEffect(() => {
+    const isAlreadyNormalized = viewState.dashboardMonth === normalizedViewState.dashboardMonth
+      && viewState.compareMonth === normalizedViewState.compareMonth
+      && viewState.compareWithMonth === normalizedViewState.compareWithMonth
+      && viewState.useCustomPeriod === undefined
+      && viewState.dashboardFrom === undefined
+      && viewState.dashboardTo === undefined
+      && viewState.comparePreviousMonth === undefined;
+    if (!isAlreadyNormalized) setViewState(normalizedViewState);
+  }, [normalizedViewState, setViewState, viewState]);
+
   const setDashboardMonth = (month: string) => {
-    const [year, monthNumber] = month.split("-").map(Number);
+    if (!isMonthKey(month) || month > currentMonth) return;
+    setViewState((current) => {
+      const normalized = normalizeDashboardMonthState(current);
+      return {
+        ...normalized,
+        dashboardMonth: month,
+        compareMonth: normalized.compareMonth === month
+          ? addMonths(month, -1)
+          : normalized.compareMonth,
+      };
+    });
+  };
+  const setCompareMonth = (month: string) => {
+    if (!isMonthKey(month) || month > currentMonth) return;
+    setViewState((current) => {
+      const normalized = normalizeDashboardMonthState(current);
+      return {
+        ...normalized,
+        compareMonth: month === normalized.dashboardMonth ? addMonths(month, -1) : month,
+      };
+    });
+  };
+  const setCompareWithMonth = (enabled: boolean) => {
     setViewState((current) => ({
-      ...current,
-      dashboardMonth: month,
-      dashboardFrom: `${month}-01`,
-      dashboardTo: `${month}-${String(new Date(year, monthNumber, 0).getDate()).padStart(2, "0")}`,
+      ...normalizeDashboardMonthState(current),
+      compareWithMonth: enabled,
     }));
-  };
-  const setUseCustomPeriod = (useCustomPeriod: boolean) => {
-    setViewState((current) => ({ ...current, useCustomPeriod }));
-  };
-  const setDashboardFrom = (dashboardFrom: string) => {
-    setViewState((current) => ({ ...current, dashboardFrom }));
-  };
-  const setDashboardTo = (dashboardTo: string) => {
-    setViewState((current) => ({ ...current, dashboardTo }));
-  };
-  const setComparePreviousMonth = (comparePreviousMonth: boolean) => {
-    setViewState((current) => ({ ...current, comparePreviousMonth }));
   };
   const setActiveTab = (activeTab: string) => {
     if (activeTab !== "main" && activeTab !== "templates") return;
@@ -340,30 +358,7 @@ export default function CustomizableDashboard() {
   };
 
   const getDashboardPeriod = () => {
-    if (useCustomPeriod && dashboardFrom && dashboardTo && dashboardFrom <= dashboardTo) {
-      if (!comparePreviousMonth) return { from: dashboardFrom, to: dashboardTo };
-      const start = Date.parse(`${dashboardFrom}T00:00:00.000Z`);
-      const end = Date.parse(`${dashboardTo}T00:00:00.000Z`);
-      const duration = end - start + 86_400_000;
-      return {
-        from: dashboardFrom,
-        to: dashboardTo,
-        compareFrom: new Date(start - duration).toISOString().slice(0, 10),
-        compareTo: new Date(start - 86_400_000).toISOString().slice(0, 10),
-      };
-    }
-    const [year, month] = dashboardMonth.split("-").map(Number);
-    const from = `${dashboardMonth}-01`;
-    const to = `${dashboardMonth}-${String(new Date(year, month, 0).getDate()).padStart(2, "0")}`;
-    if (!comparePreviousMonth) return { from, to };
-    const previous = new Date(year, month - 2, 1);
-    const previousMonth = `${previous.getFullYear()}-${String(previous.getMonth() + 1).padStart(2, "0")}`;
-    return {
-      from,
-      to,
-      compareFrom: `${previousMonth}-01`,
-      compareTo: `${previousMonth}-${String(new Date(previous.getFullYear(), previous.getMonth() + 1, 0).getDate()).padStart(2, "0")}`,
-    };
+    return getDashboardMonthPeriod(dashboardMonth, compareWithMonth, compareMonth);
   };
 
   const removeWidget = (widgetId: string) => {
@@ -463,45 +458,67 @@ export default function CustomizableDashboard() {
           </p>
         </div>
         {activeTab === "main" && !isEditing && (
-          <div className="flex flex-wrap items-end gap-3 rounded-md border bg-card p-3">
-            {!useCustomPeriod ? (
+          <div className="grid gap-3 rounded-md border bg-card p-3">
+            <div className="flex flex-wrap items-end gap-3">
               <div className="grid gap-1">
-                <Label htmlFor="dashboard-month">Месяц для графиков</Label>
+                <Label htmlFor="dashboard-month">Месяц</Label>
                 <Input
                   id="dashboard-month"
                   type="month"
+                  max={currentMonth}
                   value={dashboardMonth}
-                  onChange={(event) => {
-                    const monthValue = event.target.value || dashboardMonth;
-                    setDashboardMonth(monthValue);
-                  }}
+                  onChange={(event) => setDashboardMonth(event.target.value || dashboardMonth)}
                   className="w-48"
                 />
               </div>
-            ) : (
-              <div className="flex items-end gap-2">
-                <div className="grid gap-1">
-                  <Label htmlFor="dashboard-from">С</Label>
-                  <Input id="dashboard-from" type="date" value={dashboardFrom} max={dashboardTo} onChange={(event) => setDashboardFrom(event.target.value || dashboardFrom)} />
-                </div>
-                <div className="grid gap-1">
-                  <Label htmlFor="dashboard-to">По</Label>
-                  <Input id="dashboard-to" type="date" value={dashboardTo} min={dashboardFrom} onChange={(event) => setDashboardTo(event.target.value || dashboardTo)} />
-                </div>
+              <div className="flex flex-wrap gap-1.5" aria-label="Быстрый выбор месяца">
+                {recentMonths.map((month) => (
+                  <Button
+                    key={month}
+                    type="button"
+                    size="sm"
+                    variant={dashboardMonth === month ? "default" : "outline"}
+                    aria-pressed={dashboardMonth === month}
+                    onClick={() => setDashboardMonth(month)}
+                  >
+                    {formatMonthLabel(month, { year: true })}
+                  </Button>
+                ))}
               </div>
-            )}
-            <label className="flex items-center gap-2 pb-2 text-sm">
-              <input type="checkbox" checked={useCustomPeriod} onChange={(event) => setUseCustomPeriod(event.target.checked)} />
-              Произвольный период
-            </label>
-            <label className="flex items-center gap-2 pb-2 text-sm">
-              <input
-                type="checkbox"
-                checked={comparePreviousMonth}
-                onChange={(event) => setComparePreviousMonth(event.target.checked)}
-              />
-              {useCustomPeriod ? "Сравнить с равным прошлым периодом" : "Сравнить с прошлым месяцем"}
-            </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={compareWithMonth}
+                  onChange={(event) => setCompareWithMonth(event.target.checked)}
+                />
+                Сравнить с другим месяцем
+              </label>
+              {compareWithMonth && (
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="grid gap-1">
+                    <Label htmlFor="dashboard-compare-month">Месяц сравнения</Label>
+                    <Input
+                      id="dashboard-compare-month"
+                      type="month"
+                      max={currentMonth}
+                      value={compareMonth}
+                      onChange={(event) => setCompareMonth(event.target.value || compareMonth)}
+                      className="w-48"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setCompareMonth(addMonths(dashboardMonth, -1))}
+                  >
+                    Предыдущий месяц
+                  </Button>
+                </div>
+              )}
+            </div>
           </div>
         )}
         {activeTab === "main" && !isEditing && (

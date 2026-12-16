@@ -22,6 +22,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import type { WidgetProps } from "../../types";
 import { dashboardCustomWidgetRefreshInterval } from "../../dashboard-realtime";
+import { formatDashboardNumber, formatDashboardRecordValue } from "../../dashboard-value-formatting";
 
 const EXPENSE_EXECUTION_METRIC = "planning.expense_execution_by_basis";
 const BASIS_PLAN_FACT_METRIC = "planning.plan_fact_by_basis";
@@ -120,7 +121,7 @@ interface CustomWidgetBasisOption {
 }
 
 function formatValue(value: number, unit: string) {
-  const formatted = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(value);
+  const formatted = formatDashboardNumber(value);
   return unit ? `${formatted} ${unit}` : formatted;
 }
 
@@ -346,7 +347,9 @@ export default function CustomDashboardWidget({ widgetKey, config, dashboardPeri
                   <tbody>{data.records.map((record, index) => (
                     <tr key={index} className="border-t">
                       {(data.columns ?? []).map((column) => (
-                        <td key={column.key} className="p-2 align-top">{String(record[column.key] ?? "—")}</td>
+                        <td key={column.key} className="p-2 align-top">
+                          {formatDashboardRecordValue(column.key, record[column.key])}
+                        </td>
                       ))}
                     </tr>
                   ))}</tbody>

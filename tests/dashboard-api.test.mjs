@@ -490,6 +490,10 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.ok(availableDashboardBases.body.some((basis) => basis.id === bases.rows[1].id));
   assert.equal(availableDashboardBases.body.some((basis) => basis.id === hiddenAirport.rows[0].id), false,
     "airport options must omit bases reachable only through an inaccessible warehouse");
+  const counterpartyMarginOptions = await api("/api/dashboard/widgets/custom/counterparty-margin-options");
+  assert.equal(counterpartyMarginOptions.response.status, 200);
+  assert.ok(counterpartyMarginOptions.body.some((option) => option.key === `customer:${buyer.rows[0].id}`));
+  assert.ok(counterpartyMarginOptions.body.some((option) => option.key === `supplier:${supplier.rows[0].id}`));
   const basisPlanFactPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({
@@ -941,6 +945,28 @@ test("dashboard configurations and templates remain personal and permission-filt
      RETURNING id, reg_number`,
     [dashboardCarrier.rows[0].id, `DASH-${testSuffix.slice(0, 4)}-1`, `DASH-${testSuffix.slice(0, 4)}-2`, `DASH-${testSuffix.slice(0, 4)}-3`],
   );
+  const fleetFilterOptions = await api("/api/dashboard/widgets/custom/fleet-options");
+  assert.equal(fleetFilterOptions.response.status, 200);
+  assert.ok(fleetFilterOptions.body.carriers.some((carrier) => carrier.id === dashboardCarrier.rows[0].id));
+  assert.ok(fleetFilterOptions.body.vehicles.some((vehicle) => vehicle.id === fleetVehicles.rows[0].id));
+  const filteredFleetPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "logistics.fleet_load_by_carrier",
+      visualization: "bar",
+      config: {
+        ...customConfig,
+        carrierIds: [dashboardCarrier.rows[0].id],
+        vehicleIds: [fleetVehicles.rows[0].id],
+      },
+    }),
+  });
+  assert.equal(filteredFleetPreview.response.status, 200);
+  assert.equal(
+    filteredFleetPreview.body.series.reduce((total, row) => total + row.vehicleCount, 0),
+    1,
+    "fleet selections must constrain the preview to the selected carrier and vehicle",
+  );
   const fleetUnits = await pool.query(
     `INSERT INTO logistics_transport_units (carrier_id, vehicle_id, is_active)
      VALUES ($1, $2, true), ($1, $3, true), ($1, $4, true)
@@ -1052,6 +1078,21 @@ test("dashboard configurations and templates remain personal and permission-filt
       },
     }),
   });
+  const multiMeasurePreview = await previewBuilderSource("builder.opt", {
+    dimension: "basis",
+    measure: "amount",
+    compareMeasures: ["profit"],
+    aggregation: "sum",
+    filters: [],
+  });
+  assert.equal(multiMeasurePreview.response.status, 200);
+  assert.equal(multiMeasurePreview.body.value, 400, "the primary KPI value must not add comparison series");
+  const basisAMeasures = multiMeasurePreview.body.series.filter((row) => row.label === bases.rows[0].name);
+  assert.deepEqual(
+    basisAMeasures.map((row) => [row.comparisonLabel, row.value]),
+    [["Сумма, ₽", 100], ["Прибыль, ₽", 10]],
+    "compatible indicators should appear as distinct chart series",
+  );
   const priceCountPreview = await previewBuilderSource("builder.prices", {
     dimension: "product",
     aggregation: "count",
@@ -1483,6 +1524,22 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(buyerMargin?.numerator, 120);
   assert.equal(buyerMargin?.denominator, 600);
   assert.equal(buyerMargin?.value, 20, "margin must divide summed profit by summed sales across both sources");
+  const selectedBuyerMargin = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "counterparties.margin_percent",
+      visualization: "bar",
+      config: {
+        range: "custom",
+        from: "2026-01-01",
+        to: "2026-01-31",
+        counterpartyKeys: [`customer:${buyer.rows[0].id}`],
+      },
+    }),
+  });
+  assert.equal(selectedBuyerMargin.response.status, 200);
+  assert.deepEqual(selectedBuyerMargin.body.series.map((row) => row.label), [`dashboard-buyer-${testSuffix}`]);
+  assert.equal(selectedBuyerMargin.body.series[0].value, 20);
   const movementVolume = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({ metricKey: "movement.volume_tonnes", visualization: "bar", config: { range: "custom", from: "2026-01-01", to: "2026-01-31" } }),

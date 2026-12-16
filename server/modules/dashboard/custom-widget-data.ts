@@ -78,6 +78,9 @@ type CustomWidgetConfig = {
   basisId?: string;
   groupBy?: "day" | "week" | "month";
   breakdownBy?: "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty";
+  carrierIds?: string[];
+  vehicleIds?: string[];
+  counterpartyKeys?: string[];
   warehouseIds?: string[];
   productTypes?: Array<"kerosene" | "pvkj">;
   basisIds?: string[];
@@ -86,6 +89,7 @@ type CustomWidgetConfig = {
     dimension: string;
     compareBy?: "carrier";
     measure?: string;
+    compareMeasures?: string[];
     aggregation: "sum" | "average" | "count";
     filters: Array<{
       field: string;
@@ -95,6 +99,55 @@ type CustomWidgetConfig = {
     }>;
   };
 };
+
+export async function getFleetFilterOptions() {
+  const [carriers, vehicles] = await Promise.all([
+    db.select({ id: logisticsCarriers.id, name: logisticsCarriers.name })
+      .from(logisticsCarriers)
+      .where(and(eq(logisticsCarriers.isActive, true), isNull(logisticsCarriers.deletedAt)))
+      .orderBy(logisticsCarriers.name),
+    db.select({
+      id: logisticsVehicles.id,
+      regNumber: logisticsVehicles.regNumber,
+      carrierId: logisticsVehicles.carrierId,
+      carrierName: logisticsCarriers.name,
+    })
+      .from(logisticsVehicles)
+      .leftJoin(logisticsCarriers, eq(logisticsVehicles.carrierId, logisticsCarriers.id))
+      .where(and(eq(logisticsVehicles.isActive, true), isNull(logisticsVehicles.deletedAt)))
+      .orderBy(logisticsVehicles.regNumber),
+  ]);
+  return { carriers, vehicles };
+}
+
+export async function getCounterpartyMarginOptions() {
+  const [optBuyers, optSuppliers, refuelingBuyers, refuelingSuppliers] = await Promise.all([
+    db.selectDistinct({ id: customers.id, name: customers.name })
+      .from(opt)
+      .innerJoin(customers, eq(opt.buyerId, customers.id))
+      .where(and(isNull(opt.deletedAt), eq(opt.isDraft, false), isNull(customers.deletedAt))),
+    db.selectDistinct({ id: suppliers.id, name: suppliers.name })
+      .from(opt)
+      .innerJoin(suppliers, eq(opt.supplierId, suppliers.id))
+      .where(and(isNull(opt.deletedAt), eq(opt.isDraft, false), isNull(suppliers.deletedAt))),
+    db.selectDistinct({ id: customers.id, name: customers.name })
+      .from(aircraftRefueling)
+      .innerJoin(customers, eq(aircraftRefueling.buyerId, customers.id))
+      .where(and(isNull(aircraftRefueling.deletedAt), eq(aircraftRefueling.isDraft, false), isNull(customers.deletedAt))),
+    db.selectDistinct({ id: suppliers.id, name: suppliers.name })
+      .from(aircraftRefueling)
+      .innerJoin(suppliers, eq(aircraftRefueling.supplierId, suppliers.id))
+      .where(and(isNull(aircraftRefueling.deletedAt), eq(aircraftRefueling.isDraft, false), isNull(suppliers.deletedAt))),
+  ]);
+  const byKey = new Map<string, { key: string; name: string; role: "Покупатель" | "Поставщик" }>();
+  for (const item of optBuyers.concat(refuelingBuyers)) {
+    byKey.set(`customer:${item.id}`, { key: `customer:${item.id}`, name: item.name, role: "Покупатель" });
+  }
+  for (const item of optSuppliers.concat(refuelingSuppliers)) {
+    byKey.set(`supplier:${item.id}`, { key: `supplier:${item.id}`, name: item.name, role: "Поставщик" });
+  }
+  return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, "ru"));
+}
 
 async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig, userId?: string) {
   const source = CUSTOM_WIDGET_BUILDER_SOURCES.find((item) => item.key === metricKey);
@@ -335,8 +388,20 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
   const comparisonLabelExpression = comparisonExpression
     ? sql<string>`COALESCE(${comparisonExpression}::text, 'Не указан')`
     : undefined;
-  const measureField = builder.measure && source.fields.find((field) => field.key === builder.measure);
+  const measureField = builder.measure ? source.fields.find((field) => field.key === builder.measure) : undefined;
   if (builder.aggregation !== "count" && (!measureField || measureField.kind !== "measure")) return null;
+  const comparisonMeasureFields = (builder.compareMeasures ?? [])
+    .map((key) => source.fields.find((field) => field.key === key));
+  if (comparisonMeasureFields.some((field) => field?.kind !== "measure")
+    || (comparisonMeasureFields.length && (
+      builder.aggregation === "count"
+      || builder.compareBy
+      || comparisonMeasureFields.some((field) =>
+        field?.kind !== "measure"
+        || field.key === builder.measure
+        || (("unit" in field ? field.unit : undefined) ?? source.unit)
+          !== (measureField && "unit" in measureField ? measureField.unit ?? source.unit : source.unit))
+    ))) return null;
   if ("allowedAggregations" in source
     && !source.allowedAggregations.includes(builder.aggregation as never)) return null;
   if (metricKey === "builder.prices" && builder.aggregation === "average") {
@@ -350,15 +415,19 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
   }
   const measureExpression = builder.measure ? expressions[builder.measure] : undefined;
   if (builder.measure && !measureExpression) return null;
+  if (comparisonMeasureFields.some((field) => !field || !expressions[field.key])) return null;
   if (builder.filters.some(({ field }) => !source.fields.some((definition) => definition.key === field)
     || !expressions[field])) return null;
   if (builder.filters.some(({ field, operator, values }) => values
     && (metricKey !== "builder.prices" || !["supplier", "buyer"].includes(field) || operator !== "eq"))) return null;
-  const aggregateExpression = builder.aggregation === "count"
+  const makeAggregateExpression = (expression: SQLWrapper | undefined) => builder.aggregation === "count"
     ? sql`COUNT(*)`
     : builder.aggregation === "average"
-      ? sql`COALESCE(AVG(CAST(${measureExpression ?? sql`0`} AS NUMERIC)), 0)`
-      : sql`COALESCE(SUM(CAST(${measureExpression ?? sql`0`} AS NUMERIC)), 0)`;
+      ? sql`COALESCE(AVG(CAST(${expression ?? sql`0`} AS NUMERIC)), 0)`
+      : sql`COALESCE(SUM(CAST(${expression ?? sql`0`} AS NUMERIC)), 0)`;
+  const aggregateExpression = makeAggregateExpression(measureExpression);
+  const comparisonAggregates = comparisonMeasureFields.map((field) =>
+    makeAggregateExpression(field ? expressions[field.key] : undefined));
   const filterConditions = builder.filters.map(({ field, operator, value, values }) => {
     const expression = expressions[field];
     if (values && sourceKind === "prices") {
@@ -382,8 +451,15 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
     label: labelExpression,
     value: sql<string>`${aggregateExpression}::text`,
     ...(comparisonLabelExpression ? { comparisonLabel: comparisonLabelExpression } : {}),
+    ...Object.fromEntries(comparisonAggregates.map((expression, index) => [
+      `compareMeasure${index}`,
+      sql<string>`${expression}::text`,
+    ])),
   };
-  let rows: Array<{ label: string | null; value: string | null; comparisonLabel?: string | null }>;
+  let rows: Array<
+    { label: string | null; value: string | null; comparisonLabel?: string | null }
+    & Record<string, string | null | undefined>
+  >;
   if (sourceKind === "opt") {
     rows = await db.select(selection).from(opt)
       .leftJoin(suppliers, eq(opt.supplierId, suppliers.id))
@@ -470,19 +546,32 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
   }
   const measure = source.fields.find((field) => field.key === builder.measure) as { unit?: string } | undefined;
   const unit = builder.aggregation === "count" ? "шт." : measure?.unit ?? source.unit;
+  const series = rows.flatMap((row) => {
+    const primaryPoint = {
+      label: row.label,
+      value: Number(row.value ?? 0),
+      ...(comparisonLabelExpression ? { comparisonLabel: row.comparisonLabel } : {}),
+    };
+    if (!comparisonMeasureFields.length) return [primaryPoint];
+    return [
+      { ...primaryPoint, comparisonLabel: measureField?.label ?? source.label, isPrimary: true },
+      ...comparisonMeasureFields.map((field, index) => ({
+        label: row.label,
+        value: Number(row[`compareMeasure${index}`] ?? 0),
+        comparisonLabel: field?.label ?? "Показатель",
+        isPrimary: false,
+      })),
+    ];
+  });
   return {
     metric: {
       ...source,
-      label: `${source.label}: ${dimensionField.label}${comparisonLabelExpression ? " · сравнение по перевозчикам" : ""}`,
+      label: `${source.label}: ${dimensionField.label}${comparisonLabelExpression ? " · сравнение по перевозчикам" : ""}${comparisonMeasureFields.length ? " · сравнение показателей" : ""}`,
       unit,
     },
     startDate,
     endDate,
-    series: rows.map((row) => ({
-      label: row.label,
-      value: Number(row.value ?? 0),
-      ...(row.comparisonLabel !== undefined ? { comparisonLabel: row.comparisonLabel } : {}),
-    })),
+    series,
   };
 }
 
@@ -1729,6 +1818,29 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
   }
 
   if (metric.module === "counterparties" && metric.key === "counterparties.margin_percent") {
+    const selectedCustomerIds = (config.counterpartyKeys ?? [])
+      .filter((key) => key.startsWith("customer:"))
+      .map((key) => key.slice("customer:".length));
+    const selectedSupplierIds = (config.counterpartyKeys ?? [])
+      .filter((key) => key.startsWith("supplier:"))
+      .map((key) => key.slice("supplier:".length));
+    const makeCounterpartyFilter = (customerColumn: SQLWrapper, supplierColumn: SQLWrapper) => {
+      const filters: SQLWrapper[] = [];
+      if (selectedCustomerIds.length) {
+        filters.push(sql`${customerColumn} IN (${sql.join(selectedCustomerIds.map((id) => sql`${id}::uuid`), sql`, `)})`);
+      }
+      if (selectedSupplierIds.length) {
+        filters.push(sql`${supplierColumn} IN (${sql.join(selectedSupplierIds.map((id) => sql`${id}::uuid`), sql`, `)})`);
+      }
+      if (!filters.length) return sql`FALSE`;
+      return sql`AND (${sql.join(filters.map((filter) => sql`${filter}`), sql` OR `)})`;
+    };
+    const optCounterpartyFilter = config.counterpartyKeys?.length
+      ? makeCounterpartyFilter(opt.buyerId, opt.supplierId)
+      : sql``;
+    const refuelingCounterpartyFilter = config.counterpartyKeys?.length
+      ? makeCounterpartyFilter(aircraftRefueling.buyerId, aircraftRefueling.supplierId)
+      : sql``;
     const result = await db.execute(sql`
       WITH sales AS (
         SELECT
@@ -1742,6 +1854,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           AND ${opt.dealDate} < ${endExclusive}::date
           AND ${opt.deletedAt} IS NULL
           AND ${opt.isDraft} = false
+          ${optCounterpartyFilter}
         UNION ALL
         SELECT
           COALESCE(customers.name, suppliers.name, 'Не указан') AS label,
@@ -1754,6 +1867,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           AND ${aircraftRefueling.refuelingDate} < ${endExclusive}::date
           AND ${aircraftRefueling.deletedAt} IS NULL
           AND ${aircraftRefueling.isDraft} = false
+          ${refuelingCounterpartyFilter}
       )
       SELECT
         label,
@@ -1990,7 +2104,12 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
     })
       .from(logisticsVehicles)
       .leftJoin(logisticsCarriers, eq(logisticsVehicles.carrierId, logisticsCarriers.id))
-      .where(and(eq(logisticsVehicles.isActive, true), isNull(logisticsVehicles.deletedAt)));
+      .where(and(
+        eq(logisticsVehicles.isActive, true),
+        isNull(logisticsVehicles.deletedAt),
+        config.vehicleIds?.length ? inArray(logisticsVehicles.id, config.vehicleIds) : undefined,
+        config.carrierIds?.length ? inArray(logisticsVehicles.carrierId, config.carrierIds) : undefined,
+      ));
     const vehicleIds = vehicles.map((vehicle) => vehicle.id);
     if (!vehicleIds.length) {
       return { metric, startDate, endDate, series: [] };

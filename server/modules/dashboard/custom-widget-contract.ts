@@ -907,6 +907,18 @@ export const customWidgetConfigSchema = z.object({
   basisId: z.string().uuid().optional(),
   groupBy: z.enum(["day", "week", "month"]).optional(),
   breakdownBy: z.enum(["time", "basis", "warehouse", "seller", "status", "carrier", "counterparty"]).optional(),
+  carrierIds: z.array(z.string().uuid()).max(500).refine(
+    (ids) => new Set(ids).size === ids.length,
+    "Перевозчики не должны повторяться",
+  ).optional(),
+  vehicleIds: z.array(z.string().uuid()).max(500).refine(
+    (ids) => new Set(ids).size === ids.length,
+    "Машины не должны повторяться",
+  ).optional(),
+  counterpartyKeys: z.array(z.string().regex(/^(customer|supplier):[0-9a-f-]{36}$/i)).max(500).refine(
+    (keys) => new Set(keys).size === keys.length,
+    "Контрагенты не должны повторяться",
+  ).optional(),
   warehouseIds: z.array(z.string().uuid()).max(500).refine(
     (ids) => new Set(ids).size === ids.length,
     "Склады не должны повторяться",
@@ -923,6 +935,10 @@ export const customWidgetConfigSchema = z.object({
     dimension: z.string().min(1).max(40),
     compareBy: z.enum(["carrier"]).optional(),
     measure: z.string().min(1).max(40).optional(),
+    compareMeasures: z.array(z.string().min(1).max(40)).max(3).refine(
+      (measures) => new Set(measures).size === measures.length,
+      "Показатели для сравнения не должны повторяться",
+    ).optional(),
     aggregation: z.enum(["sum", "average", "count"]),
     filters: z.array(z.object({
       field: z.string().min(1).max(40),
@@ -1023,32 +1039,73 @@ export function customWidgetSupportsConfig(
   visualization: CustomWidgetVisualization,
   config: z.infer<typeof customWidgetConfigSchema>,
 ) {
-  if (metric.key === "planning.plan_fact_by_warehouse" && (config.warehouseIds?.length ?? 0) > 8) return false;
+  return getCustomWidgetConfigValidationMessage(metric, visualization, config) === null;
+}
+
+export function getCustomWidgetConfigValidationMessage(
+  metric: CustomWidgetMetric,
+  visualization: CustomWidgetVisualization,
+  config: z.infer<typeof customWidgetConfigSchema>,
+): string | null {
+  if (metric.key === "planning.plan_fact_by_warehouse" && (config.warehouseIds?.length ?? 0) > 8) {
+    return "Для план-факта выберите не больше восьми складов.";
+  }
   const builderSource = CUSTOM_WIDGET_BUILDER_SOURCES.find((source) => source.key === metric.key);
   if (builderSource) {
     const query = config.builder;
-    if (!query || !["line", "bar", "pie", "table", "kpi"].includes(visualization)) return false;
+    if (!query) return "Выберите показатель и поле, по которому нужно сгруппировать данные.";
+    if (!["line", "bar", "pie", "table", "kpi"].includes(visualization)) {
+      return "Выберите числовую карточку, график или таблицу.";
+    }
     const dimension = builderSource.fields.find((field) => field.key === query.dimension);
     const measure = query.measure
       ? builderSource.fields.find((field) => field.key === query.measure)
       : undefined;
-    if (!dimension || dimension.kind === "measure") return false;
-    if (query.aggregation === "count" ? query.measure !== undefined : measure?.kind !== "measure") return false;
+    if (!dimension || dimension.kind === "measure") {
+      return "Выберите поле для группировки из списка этого раздела.";
+    }
+    if (query.aggregation === "count" ? query.measure !== undefined : measure?.kind !== "measure") {
+      return query.aggregation === "count"
+        ? "Для подсчёта записей уберите выбранное числовое поле."
+        : "Выберите числовое поле для суммы или среднего значения.";
+    }
+    const comparisonMeasures = query.compareMeasures ?? [];
+    if (comparisonMeasures.length) {
+      const unit = measure && "unit" in measure ? measure.unit ?? builderSource.unit : builderSource.unit;
+      const compatible = comparisonMeasures.every((key) => {
+        const field = builderSource.fields.find((candidate) => candidate.key === key);
+        return field?.kind === "measure"
+          && key !== query.measure
+          && (("unit" in field ? field.unit : undefined) ?? builderSource.unit) === unit;
+      });
+      if (query.aggregation === "count" || !compatible || query.compareBy) {
+        return "Сравнение показателей доступно только для числовых полей с одинаковыми единицами измерения.";
+      }
+      if (!["line", "bar", "table"].includes(visualization)) {
+        return "Для сравнения нескольких показателей выберите линейный график, столбцы или таблицу.";
+      }
+    }
     if (query.compareBy !== undefined
       && (metric.key !== "builder.delivery"
         || query.dimension !== "route"
         || !["average", "count"].includes(query.aggregation)
         || (query.aggregation === "average" && query.measure !== "costPerTonne")
-        || !["bar", "table"].includes(visualization))) return false;
+        || !["bar", "table"].includes(visualization))) {
+      return "Сравнение перевозчиков доступно для тарифов по маршруту в виде столбчатой диаграммы или таблицы.";
+    }
     if ("allowedAggregations" in builderSource
-      && !builderSource.allowedAggregations.includes(query.aggregation as never)) return false;
+      && !builderSource.allowedAggregations.includes(query.aggregation as never)) {
+      return "Для этого источника доступны только указанные в списке способы расчёта.";
+    }
     if (metric.key === "builder.prices" && query.aggregation === "average") {
       const hasExactFilter = (field: string) => query.filters.some((filter) =>
         filter.field === field && filter.operator === "eq" && filter.value?.trim());
       if ((query.dimension !== "currency" && !hasExactFilter("currency"))
-        || (query.dimension !== "priceUnit" && !hasExactFilter("priceUnit"))) return false;
+        || (query.dimension !== "priceUnit" && !hasExactFilter("priceUnit"))) {
+        return "Среднюю цену можно сравнивать только в одной валюте и единице измерения. Сгруппируйте по ним или задайте точные фильтры.";
+      }
     }
-    return query.filters.every((filter) => {
+    const filtersAreValid = query.filters.every((filter) => {
       const field = builderSource.fields.find((candidate) => candidate.key === filter.field);
       if (!field) return false;
       if (filter.values) {
@@ -1070,13 +1127,24 @@ export function customWidgetSupportsConfig(
       }
       return true;
     });
+    if (!filtersAreValid) {
+      return "Проверьте фильтры: выберите поле из списка и задайте одно допустимое значение.";
+    }
+    return null;
   }
   const source = getCustomWidgetRecordSource(metric.key);
-  if (!source) return true;
+  if (!source) return null;
+  if (visualization !== "table") {
+    return "Для списка последних записей доступна только таблица.";
+  }
+  if (!config.visibleFields?.length) {
+    return "Отметьте хотя бы одно поле, которое нужно показать.";
+  }
   const allowedFields = new Set<string>(source.fields.map((field) => field.key));
-  return visualization === "table"
-    && Boolean(config.visibleFields?.length)
-    && config.visibleFields!.every((field) => allowedFields.has(field));
+  if (!config.visibleFields.every((field) => allowedFields.has(field))) {
+    return "Удалите поля, которых нет в выбранном разделе, и выберите доступные поля.";
+  }
+  return null;
 }
 
 export function getCustomWidgetKey(

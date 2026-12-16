@@ -14,12 +14,16 @@ import {
   customWidgetDefinitionInputSchema,
   customWidgetPreviewInputSchema,
   customWidgetSupportsBreakdown,
-  customWidgetSupportsConfig,
+  getCustomWidgetConfigValidationMessage,
   getCustomWidgetId,
   getCustomWidgetKey,
   getCustomWidgetMetric,
 } from "../custom-widget-contract";
-import { getPriceBuilderCounterpartyOptions } from "../custom-widget-data";
+import {
+  getCounterpartyMarginOptions,
+  getFleetFilterOptions,
+  getPriceBuilderCounterpartyOptions,
+} from "../custom-widget-data";
 
 const RETIRED_LEGACY_SYSTEM_TEMPLATE_NAMES = new Set([
   "Основной дашборд",
@@ -354,6 +358,38 @@ export function registerDashboardRoutes(app: Express) {
     }
   });
 
+  app.get("/api/dashboard/widgets/custom/fleet-options", requireAuth, async (req, res) => {
+    try {
+      const access = await dashboardAccess(req.session.userId!);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      if (!hasWidgetPermissions(["transportation.view"], access.permissions, access.isSuperuser)) {
+        return res.status(403).json({ message: "Недостаточно прав для автопарка" });
+      }
+      res.json(await getFleetFilterOptions());
+    } catch (error) {
+      console.error("Error loading fleet widget options:", error);
+      res.status(500).json({ message: "Не удалось загрузить перевозчиков и машины" });
+    }
+  });
+
+  app.get("/api/dashboard/widgets/custom/counterparty-margin-options", requireAuth, async (req, res) => {
+    try {
+      const access = await dashboardAccess(req.session.userId!);
+      if (!access) return res.status(403).json({ message: "Нет назначенной роли" });
+      if (!hasWidgetPermissions(
+        ["opt.view", "refueling.view", "counterparties.view"],
+        access.permissions,
+        access.isSuperuser,
+      )) {
+        return res.status(403).json({ message: "Недостаточно прав для маржи контрагентов" });
+      }
+      res.json(await getCounterpartyMarginOptions());
+    } catch (error) {
+      console.error("Error loading counterparty margin options:", error);
+      res.status(500).json({ message: "Не удалось загрузить контрагентов для показателя маржи" });
+    }
+  });
+
   app.get("/api/dashboard/widgets/custom", requireAuth, async (req, res) => {
     try {
       const userId = req.session.userId!;
@@ -402,9 +438,12 @@ export function registerDashboardRoutes(app: Express) {
       if (!customWidgetSupportsBreakdown(metric, parsed.data.config.breakdownBy)) {
         return res.status(400).json({ message: "Для этого показателя недоступна выбранная группировка" });
       }
-      if (!customWidgetSupportsConfig(metric, parsed.data.visualization, parsed.data.config)) {
-        return res.status(400).json({ message: "Для таблицы выберите допустимые поля и отображение" });
-      }
+      const configError = getCustomWidgetConfigValidationMessage(
+        metric,
+        parsed.data.visualization,
+        parsed.data.config,
+      );
+      if (configError) return res.status(400).json({ message: configError });
       if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
         return res.status(403).json({ message: "Недостаточно прав для этого показателя" });
       }
@@ -433,9 +472,12 @@ export function registerDashboardRoutes(app: Express) {
       if (!customWidgetSupportsBreakdown(metric, parsed.data.defaultConfig.breakdownBy)) {
         return res.status(400).json({ message: "Для этого показателя недоступна выбранная группировка" });
       }
-      if (!customWidgetSupportsConfig(metric, parsed.data.visualization, parsed.data.defaultConfig)) {
-        return res.status(400).json({ message: "Для таблицы выберите допустимые поля и отображение" });
-      }
+      const configError = getCustomWidgetConfigValidationMessage(
+        metric,
+        parsed.data.visualization,
+        parsed.data.defaultConfig,
+      );
+      if (configError) return res.status(400).json({ message: configError });
       if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
         return res.status(403).json({ message: "Недостаточно прав для этого показателя" });
       }
@@ -475,9 +517,12 @@ export function registerDashboardRoutes(app: Express) {
       if (!customWidgetSupportsBreakdown(metric, parsed.data.defaultConfig.breakdownBy)) {
         return res.status(400).json({ message: "Для этого показателя недоступна выбранная группировка" });
       }
-      if (!customWidgetSupportsConfig(metric, parsed.data.visualization, parsed.data.defaultConfig)) {
-        return res.status(400).json({ message: "Для таблицы выберите допустимые поля и отображение" });
-      }
+      const configError = getCustomWidgetConfigValidationMessage(
+        metric,
+        parsed.data.visualization,
+        parsed.data.defaultConfig,
+      );
+      if (configError) return res.status(400).json({ message: configError });
       if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
         return res.status(403).json({ message: "Недостаточно прав для этого показателя" });
       }
@@ -664,13 +709,12 @@ export function registerDashboardRoutes(app: Express) {
         if (!customWidgetSupportsBreakdown(metric, parsedConfig.data.breakdownBy)) {
           return res.status(400).json({ message: "Для этого показателя недоступна выбранная группировка" });
         }
-        if (!customWidgetSupportsConfig(
+        const configError = getCustomWidgetConfigValidationMessage(
           metric,
           customWidget.visualization as "kpi" | "line" | "bar" | "pie" | "table",
           parsedConfig.data,
-        )) {
-          return res.status(400).json({ message: "В настройках таблицы указаны недопустимые поля" });
-        }
+        );
+        if (configError) return res.status(400).json({ message: configError });
         const data = await storage.dashboard.getCustomWidgetData(customWidget, parsedConfig.data, userId);
         return res.json(data);
       }

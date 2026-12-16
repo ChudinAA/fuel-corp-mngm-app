@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useErrorModal } from "@/hooks/use-error-modal";
 import type { DashboardPeriod, WidgetDefinition } from "../types";
+import { formatDashboardNumber, formatDashboardRecordValue } from "../dashboard-value-formatting";
 
 const CustomWidgetPreviewChart = lazy(() =>
   import("./custom-widget-preview-chart").then((module) => ({ default: module.CustomWidgetPreviewChart })),
@@ -50,6 +51,17 @@ interface CustomWidgetPriceCounterpartyOptions {
   buyers: Array<{ id: string; name: string }>;
 }
 
+interface CustomWidgetFleetOptions {
+  carriers: Array<{ id: string; name: string }>;
+  vehicles: Array<{ id: string; regNumber: string; carrierId: string | null; carrierName: string | null }>;
+}
+
+interface CustomWidgetCounterpartyOption {
+  key: string;
+  name: string;
+  role: "Покупатель" | "Поставщик";
+}
+
 const EXPENSE_EXECUTION_METRIC = "planning.expense_execution_by_basis";
 const BASIS_PLAN_FACT_METRIC = "planning.plan_fact_by_basis";
 const WAREHOUSE_PLAN_FACT_METRIC = "planning.plan_fact_by_warehouse";
@@ -84,6 +96,125 @@ interface CustomWidgetBuilderDialogProps {
 }
 
 type Visualization = "kpi" | "line" | "bar" | "pie" | "table";
+
+type WidgetPreset = {
+  title: string;
+  metricKey: string;
+  name: string;
+  description: string;
+  breakdownBy?: CustomMetricOption["breakdowns"][number];
+  groupBy?: "day" | "week" | "month";
+};
+
+const WIDGET_PRESETS: WidgetPreset[] = [
+  {
+    title: "Загрузка автопарка",
+    metricKey: "logistics.fleet_load_by_carrier",
+    name: "Загрузка автопарка",
+    description: "Загрузка, простой, ремонт и ТО по перевозчикам и машинам.",
+    breakdownBy: "carrier",
+    groupBy: "week",
+  },
+  {
+    title: "План/факт аэропортов",
+    metricKey: "planning.plan_fact_by_basis",
+    name: "План/факт аэропортов",
+    description: "Поступления и расходы по выбранным аэропортам.",
+  },
+  {
+    title: "План/факт складов",
+    metricKey: "planning.plan_fact_by_warehouse",
+    name: "План/факт складов",
+    description: "Поступления и расходы по выбранным складам.",
+  },
+  {
+    title: "Экономика остатков",
+    metricKey: "warehouse.monthly_stock_economics",
+    name: "Экономика остатков",
+    description: "История остатков и себестоимости по месяцам.",
+  },
+  {
+    title: "Нерасписанные маршруты",
+    metricKey: "logistics.unplanned_route_count",
+    name: "Нерасписанные маршруты",
+    description: "Маршруты, которым не назначили транспорт.",
+    breakdownBy: "time",
+    groupBy: "week",
+  },
+  {
+    title: "Маржа по контрагентам",
+    metricKey: "counterparties.margin_percent",
+    name: "Маржа по контрагентам",
+    description: "Взвешенная прибыль к выручке с выбором контрагентов.",
+    breakdownBy: "counterparty",
+  },
+  {
+    title: "Авансы Биржи",
+    metricKey: "exchange.advance_balance",
+    name: "Остатки авансов Биржи",
+    description: "Остатки по карточкам авансов.",
+    breakdownBy: "seller",
+  },
+  {
+    title: "Авансы зарубежа",
+    metricKey: "abroad.advance_balance_by_card_currency",
+    name: "Остатки зарубежных авансов",
+    description: "Остатки по карточкам и валютам без сложения валют.",
+  },
+  {
+    title: "Последние записи",
+    metricKey: "records.opt",
+    name: "Последние сделки ОПТ",
+    description: "Последние сделки ОПТ с выбором видимых полей.",
+  },
+];
+
+function recommendedVisualization(metric?: CustomMetricOption): Visualization {
+  if (!metric) return "kpi";
+  if (metric.periodType === "records") return "table";
+  if (metric.periodType === "monthly_snapshot") return "line";
+  if (["exchange.advance_balance", "abroad.advance_balance_by_card_currency"].includes(metric.key)) return "table";
+  if (metric.key === "counterparties.margin_percent") return "bar";
+  if (["planning.plan_fact_by_basis", "planning.plan_fact_by_warehouse", "planning.expense_execution_by_basis"].includes(metric.key)) {
+    return "table";
+  }
+  if (metric.periodType === "snapshot") return "kpi";
+  return metric.breakdowns.length || metric.key.startsWith("builder.") ? "bar" : "kpi";
+}
+
+function getVisualizationLabel(visualization: Visualization) {
+  return visualization === "kpi" ? "Числовой показатель"
+    : visualization === "line" ? "Линейный график"
+      : visualization === "bar" ? "Столбчатая диаграмма"
+        : visualization === "pie" ? "Круговая диаграмма" : "Таблица";
+}
+
+function getMetricHelpText(metric?: CustomMetricOption) {
+  if (!metric) return "Выберите источник, чтобы увидеть подходящие фильтры и показатели.";
+  if (metric.key === "planning.plan_fact_by_basis") {
+    return "Отметьте до 8 аэропортов. Факт общего склада может повторяться у связанных аэропортов — не складывайте эти строки между собой.";
+  }
+  if (metric.key === "planning.plan_fact_by_warehouse") {
+    return "Отметьте до 8 складов. В таблице отдельно показаны план, факт и процент исполнения поступлений и расходов.";
+  }
+  if (metric.key === "warehouse.monthly_stock_economics") {
+    return "Уточните склады и продукты. История остатков берётся из фактических складских движений за месяц.";
+  }
+  if (metric.key === "logistics.fleet_status" || metric.key === "logistics.fleet_load_by_carrier") {
+    return "Период берётся из шапки дашборда. Можно ограничить список перевозчиков и машин ниже.";
+  }
+  if (metric.key === "counterparties.margin_percent") {
+    return "Маржа считается как сумма прибыли, делённая на сумму продаж. Выберите контрагентов или оставьте общий список.";
+  }
+  if (metric.periodType === "records") {
+    return "Выберите число последних строк и только те поля, которые полезны на дашборде.";
+  }
+  if (metric.key === "builder.prices") {
+    return "Среднюю цену сравнивайте только внутри одной валюты и единицы цены.";
+  }
+  if (metric.periodType === "snapshot") return "Это снимок текущего состояния, а не история за выбранный месяц.";
+  return "Период берётся из шапки дашборда. Выберите разрез и показатель для сравнения.";
+}
 
 const MODULE_LABELS: Record<string, string> = {
   opt: "ОПТ",
@@ -156,13 +287,18 @@ export function CustomWidgetBuilderDialog({
   const [warehouseIds, setWarehouseIds] = useState<string[]>([]);
   const [productTypes, setProductTypes] = useState<Array<"kerosene" | "pvkj">>([]);
   const [basisIds, setBasisIds] = useState<string[]>([]);
+  const [carrierIds, setCarrierIds] = useState<string[]>([]);
+  const [vehicleIds, setVehicleIds] = useState<string[]>([]);
+  const [counterpartyKeys, setCounterpartyKeys] = useState<string[]>([]);
   const [rowLimit, setRowLimit] = useState(10);
   const [visibleFields, setVisibleFields] = useState<string[]>([]);
   const [builderDimension, setBuilderDimension] = useState("");
   const [builderCompareBy, setBuilderCompareBy] = useState<"" | "carrier">("");
   const [builderMeasure, setBuilderMeasure] = useState("");
+  const [comparisonMeasures, setComparisonMeasures] = useState<string[]>([]);
   const [builderAggregation, setBuilderAggregation] = useState<"sum" | "average" | "count">("sum");
   const [builderFilters, setBuilderFilters] = useState<CustomWidgetBuilderFilter[]>([]);
+  const [useRecommendedVisualization, setUseRecommendedVisualization] = useState(true);
   const [debouncedPreviewInput, setDebouncedPreviewInput] = useState("");
   const [preview, setPreview] = useState<CustomWidgetPreview | null>(null);
   const { showError, ErrorModalComponent } = useErrorModal();
@@ -204,12 +340,34 @@ export function CustomWidgetBuilderDialog({
     )),
     enabled: open && metricKey === "builder.prices",
   });
+  const fleetOptionsQuery = useQuery<CustomWidgetFleetOptions>({
+    queryKey: ["/api/dashboard/widgets/custom/fleet-options"],
+    queryFn: async () => readResponse(await fetch(
+      "/api/dashboard/widgets/custom/fleet-options",
+      { credentials: "include" },
+    )),
+    enabled: open && (metricKey === "logistics.fleet_status" || metricKey === "logistics.fleet_load_by_carrier"),
+  });
+  const counterpartyMarginOptionsQuery = useQuery<CustomWidgetCounterpartyOption[]>({
+    queryKey: ["/api/dashboard/widgets/custom/counterparty-margin-options"],
+    queryFn: async () => readResponse(await fetch(
+      "/api/dashboard/widgets/custom/counterparty-margin-options",
+      { credentials: "include" },
+    )),
+    enabled: open && metricKey === "counterparties.margin_percent",
+  });
   const selectedMetric = catalogQuery.data?.find((metric) => metric.key === metricKey);
   const isBuilderSource = metricKey.startsWith("builder.");
   const builderDimensions = selectedMetric?.fields?.filter((field) => field.kind === "dimension" || field.kind === "date") ?? [];
   const builderMeasures = selectedMetric?.fields?.filter((field) => field.kind === "measure") ?? [];
+  const selectedBuilderMeasure = builderMeasures.find((field) => field.key === builderMeasure);
+  const compatibleBuilderMeasures = builderMeasures.filter((field) =>
+    field.key !== builderMeasure
+    && (field.unit ?? selectedMetric?.unit) === (selectedBuilderMeasure?.unit ?? selectedMetric?.unit));
   const builderAggregations = selectedMetric?.allowedAggregations ?? ["sum", "average", "count"];
   const isRoleSharedWidget = Boolean(widget && "sharedRoleId" in widget && widget.sharedRoleId);
+  const isFleetMetric = metricKey === "logistics.fleet_status" || metricKey === "logistics.fleet_load_by_carrier";
+  const isCounterpartyMarginMetric = metricKey === "counterparties.margin_percent";
   const availableModules = [...new Set((catalogQuery.data ?? []).map((metric) => metric.module))];
   const moduleMetrics = (catalogQuery.data ?? []).filter((metric) => metric.module === selectedModule);
 
@@ -234,6 +392,15 @@ export function CustomWidgetBuilderDialog({
       setBasisIds(Array.isArray(config.basisIds)
         ? config.basisIds.filter((id): id is string => typeof id === "string")
         : []);
+      setCarrierIds(Array.isArray(config.carrierIds)
+        ? config.carrierIds.filter((id): id is string => typeof id === "string")
+        : []);
+      setVehicleIds(Array.isArray(config.vehicleIds)
+        ? config.vehicleIds.filter((id): id is string => typeof id === "string")
+        : []);
+      setCounterpartyKeys(Array.isArray(config.counterpartyKeys)
+        ? config.counterpartyKeys.filter((key): key is string => typeof key === "string")
+        : []);
       setRowLimit(typeof config.rowLimit === "number" ? config.rowLimit : 10);
       setVisibleFields(Array.isArray(config.visibleFields)
         ? config.visibleFields.filter((field): field is string => typeof field === "string")
@@ -242,20 +409,29 @@ export function CustomWidgetBuilderDialog({
         dimension?: string;
         compareBy?: "carrier";
         measure?: string;
+        compareMeasures?: string[];
         aggregation?: "sum" | "average" | "count";
         filters?: CustomWidgetBuilderFilter[];
       } | undefined;
       setBuilderDimension(builderConfig?.dimension ?? "");
       setBuilderCompareBy(builderConfig?.compareBy ?? "");
       setBuilderMeasure(builderConfig?.measure ?? "");
+      setComparisonMeasures(Array.isArray(builderConfig?.compareMeasures)
+        ? builderConfig.compareMeasures.filter((key): key is string => typeof key === "string")
+        : []);
       setBuilderAggregation(builderConfig?.aggregation ?? "sum");
       setBuilderFilters(Array.isArray(builderConfig?.filters) ? builderConfig.filters : []);
+      setUseRecommendedVisualization(false);
       setPreview(null);
     } else {
       setWarehouseIds([]);
       setProductTypes([]);
       setBasisIds([]);
+      setCarrierIds([]);
+      setVehicleIds([]);
+      setCounterpartyKeys([]);
       setBreakdownBy("");
+      setComparisonMeasures([]);
       setRowLimit(10);
       setVisibleFields([]);
       setBuilderDimension("");
@@ -266,6 +442,7 @@ export function CustomWidgetBuilderDialog({
       setSelectedModule("");
       setMetricKey("");
       setVisualization("kpi");
+      setUseRecommendedVisualization(true);
       setActiveStep(0);
     }
   }, [open, widget]);
@@ -305,6 +482,7 @@ export function CustomWidgetBuilderDialog({
           ? { compareBy: builderCompareBy }
           : {}),
         ...(builderAggregation !== "count" ? { measure: builderMeasure } : {}),
+        ...(comparisonMeasures.length ? { compareMeasures: comparisonMeasures } : {}),
         aggregation: builderAggregation,
         filters: builderFilters,
       },
@@ -318,9 +496,41 @@ export function CustomWidgetBuilderDialog({
       : {}),
     ...(warehouseIds.length ? { warehouseIds } : {}),
     ...(productTypes.length ? { productTypes } : {}),
+    ...(carrierIds.length ? { carrierIds } : {}),
+    ...(vehicleIds.length ? { vehicleIds } : {}),
+    ...(counterpartyKeys.length ? { counterpartyKeys } : {}),
     ...([EXPENSE_EXECUTION_METRIC, BASIS_PLAN_FACT_METRIC].includes(selectedMetric?.key ?? "") ? { basisIds } : {}),
     ...(selectedMetric?.periodType === "period" ? { groupBy } : {}),
   });
+
+  const applyPreset = (preset: WidgetPreset) => {
+    const metric = catalogQuery.data?.find((item) => item.key === preset.metricKey);
+    if (!metric) return;
+    setSelectedModule(metric.module);
+    setMetricKey(metric.key);
+    setName(preset.name);
+    setDescription(preset.description);
+    setVisualization(recommendedVisualization(metric));
+    setUseRecommendedVisualization(true);
+    setGroupBy(preset.groupBy ?? (metric.key.startsWith("logistics.plan_") ? "week" : "day"));
+    setBreakdownBy(preset.breakdownBy ?? metric.breakdowns[0] ?? "");
+    setWarehouseIds([]);
+    setProductTypes([]);
+    setBasisIds([]);
+    setCarrierIds([]);
+    setVehicleIds([]);
+    setCounterpartyKeys([]);
+    setRowLimit(10);
+    setVisibleFields(metric.periodType === "records" ? metric.fields?.map((field) => field.key) ?? [] : []);
+    setBuilderDimension(metric.fields?.find((field) => field.kind === "date" || field.kind === "dimension")?.key ?? "");
+    setBuilderCompareBy("");
+    setBuilderMeasure(metric.fields?.find((field) => field.kind === "measure")?.key ?? "");
+    setComparisonMeasures([]);
+    setBuilderAggregation(metric.allowedAggregations?.[0] ?? "sum");
+    setBuilderFilters([]);
+    setPreview(null);
+    setActiveStep(1);
+  };
 
   const buildPreviewInput = () => {
     const config = buildConfig();
@@ -466,7 +676,37 @@ export function CustomWidgetBuilderDialog({
 
           <div className="space-y-4">
             {activeStep === 0 && (
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-4">
+                {!widget && (
+                  <div className="space-y-2">
+                    <div>
+                      <p className="text-sm font-medium">Быстрый старт</p>
+                      <p className="text-xs text-muted-foreground">
+                        Выберите готовый сценарий. Показатель и рекомендуемое представление уже настроены.
+                      </p>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {WIDGET_PRESETS.filter((preset) => catalogQuery.data?.some((item) => item.key === preset.metricKey))
+                        .map((preset) => (
+                          <Button
+                            key={preset.metricKey}
+                            type="button"
+                            variant="outline"
+                            className="h-auto min-h-14 justify-start whitespace-normal text-left"
+                            onClick={() => applyPreset(preset)}
+                          >
+                            <span>
+                              <span className="block font-medium">{preset.title}</span>
+                              <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+                                {preset.description}
+                              </span>
+                            </span>
+                          </Button>
+                        ))}
+                    </div>
+                  </div>
+                )}
+                <div className="grid gap-4 sm:grid-cols-2">
                 <div className="grid gap-2">
                   <Label>Раздел</Label>
                   <Select
@@ -475,10 +715,13 @@ export function CustomWidgetBuilderDialog({
                       const firstMetric = catalogQuery.data?.find((item) => item.module === value);
                       setSelectedModule(value);
                       setMetricKey(firstMetric?.key ?? "");
-                      if (firstMetric?.key.startsWith("logistics.plan_")) setGroupBy("week");
+                      setGroupBy(firstMetric?.key.startsWith("logistics.plan_") ? "week" : "day");
                       setBreakdownBy("");
                       setBasisIds([]);
                       setWarehouseIds([]);
+                      setCarrierIds([]);
+                      setVehicleIds([]);
+                      setCounterpartyKeys([]);
                       setProductTypes([]);
                       setVisibleFields(firstMetric?.periodType === "records"
                         ? firstMetric.fields?.map((field) => field.key) ?? []
@@ -486,10 +729,11 @@ export function CustomWidgetBuilderDialog({
                       setBuilderDimension(firstMetric?.fields?.find((field) => field.kind === "date" || field.kind === "dimension")?.key ?? "");
                       setBuilderCompareBy("");
                       setBuilderMeasure(firstMetric?.fields?.find((field) => field.kind === "measure")?.key ?? "");
+                      setComparisonMeasures([]);
                       setBuilderAggregation(firstMetric?.allowedAggregations?.[0] ?? "sum");
                       setBuilderFilters([]);
-                      setVisualization(firstMetric?.periodType === "records" ? "table"
-                        : firstMetric?.key === "warehouse.monthly_stock_economics" ? "line" : "kpi");
+                      setVisualization(recommendedVisualization(firstMetric));
+                      setUseRecommendedVisualization(true);
                       setPreview(null);
                     }}
                   >
@@ -510,6 +754,9 @@ export function CustomWidgetBuilderDialog({
                     setBasisIds([]);
                     const metric = catalogQuery.data?.find((item) => item.key === value);
                     setWarehouseIds([]);
+                    setCarrierIds([]);
+                    setVehicleIds([]);
+                    setCounterpartyKeys([]);
                     setProductTypes([]);
                     setVisibleFields(metric?.periodType === "records"
                       ? metric.fields?.map((field) => field.key) ?? []
@@ -517,11 +764,11 @@ export function CustomWidgetBuilderDialog({
                     setBuilderDimension(metric?.fields?.find((field) => field.kind === "date" || field.kind === "dimension")?.key ?? "");
                     setBuilderCompareBy("");
                     setBuilderMeasure(metric?.fields?.find((field) => field.kind === "measure")?.key ?? "");
+                    setComparisonMeasures([]);
                     setBuilderAggregation(metric?.allowedAggregations?.[0] ?? "sum");
                     setBuilderFilters([]);
-                    if (metric?.periodType === "records" || value === EXPENSE_EXECUTION_METRIC) setVisualization("table");
-                    else if (value === "warehouse.monthly_stock_economics") setVisualization("line");
-                    else setVisualization("kpi");
+                    setVisualization(recommendedVisualization(metric));
+                    setUseRecommendedVisualization(true);
                     setPreview(null);
                   }}>
                     <SelectTrigger aria-label="Показатель виджета" data-testid="custom-widget-metric"><SelectValue placeholder="Выберите данные" /></SelectTrigger>
@@ -537,6 +784,7 @@ export function CustomWidgetBuilderDialog({
                     <p className="text-xs text-muted-foreground">Для вашей роли пока нет доступных показателей.</p>
                   )}
                 </div>
+                </div>
               </div>
             )}
 
@@ -546,6 +794,10 @@ export function CustomWidgetBuilderDialog({
                   Источник: <span className="font-medium text-foreground">{selectedMetric?.label ?? "выберите показатель"}</span>.
                   Период будет взят с дашборда.
                 </p>
+                <div className="flex items-start gap-1 text-xs text-muted-foreground">
+                  <p>{getMetricHelpText(selectedMetric)}</p>
+                  <HelpHint text={getMetricHelpText(selectedMetric)} />
+                </div>
                 {isBuilderSource ? (
                   <div className="space-y-4">
                     <div className="grid gap-4 sm:grid-cols-2">
@@ -567,8 +819,10 @@ export function CustomWidgetBuilderDialog({
                           <Label>Сравнение перевозчиков</Label>
                           <Select value={builderCompareBy || "none"} onValueChange={(value: "none" | "carrier") => {
                             setBuilderCompareBy(value === "carrier" ? value : "");
+                            if (value === "carrier") setComparisonMeasures([]);
                             if (value === "carrier" && !["bar", "table"].includes(visualization)) {
                               setVisualization("bar");
+                              setUseRecommendedVisualization(false);
                             }
                             setPreview(null);
                           }}>
@@ -584,6 +838,7 @@ export function CustomWidgetBuilderDialog({
                         <Label>Расчёт показателя</Label>
                         <Select value={builderAggregation} onValueChange={(value: "sum" | "average" | "count") => {
                           setBuilderAggregation(value);
+                          if (value === "count") setComparisonMeasures([]);
                           setPreview(null);
                         }}>
                           <SelectTrigger aria-label="Агрегация" data-testid="custom-widget-aggregation"><SelectValue /></SelectTrigger>
@@ -600,6 +855,11 @@ export function CustomWidgetBuilderDialog({
                         <Label>Поле для суммирования или среднего</Label>
                         <Select value={builderMeasure} onValueChange={(value) => {
                           setBuilderMeasure(value);
+                          const nextUnit = builderMeasures.find((field) => field.key === value)?.unit ?? selectedMetric?.unit;
+                          setComparisonMeasures((current) => current.filter((key) => {
+                            const field = builderMeasures.find((candidate) => candidate.key === key);
+                            return field && key !== value && (field.unit ?? selectedMetric?.unit) === nextUnit;
+                          }));
                           setPreview(null);
                         }}>
                           <SelectTrigger aria-label="Поле показателя"><SelectValue placeholder="Выберите числовое поле" /></SelectTrigger>
@@ -607,6 +867,36 @@ export function CustomWidgetBuilderDialog({
                             <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>
                           ))}</SelectContent>
                         </Select>
+                      </div>
+                    )}
+                    {builderAggregation !== "count" && compatibleBuilderMeasures.length > 0 && !builderCompareBy && (
+                      <div className="grid gap-2 rounded-md border p-3">
+                        <Label>Сравнить показатели · необязательно</Label>
+                        <p className="text-xs text-muted-foreground">
+                          На графике появятся отдельные серии для показателей с одинаковыми единицами измерения.
+                        </p>
+                        {compatibleBuilderMeasures.map((field) => (
+                          <label key={field.key} className="flex cursor-pointer items-center gap-2 text-sm">
+                            <Checkbox
+                              checked={comparisonMeasures.includes(field.key)}
+                              disabled={!comparisonMeasures.includes(field.key) && comparisonMeasures.length >= 3}
+                              onCheckedChange={(checked) => {
+                                setComparisonMeasures((current) => checked
+                                  ? [...current, field.key]
+                                  : current.filter((key) => key !== field.key));
+                                if (checked && ["kpi", "pie"].includes(visualization)) {
+                                  setVisualization("bar");
+                                  setUseRecommendedVisualization(false);
+                                }
+                                setPreview(null);
+                              }}
+                            />
+                            <span>{field.label}</span>
+                          </label>
+                        ))}
+                        {comparisonMeasures.length >= 3 && (
+                          <p className="text-xs text-muted-foreground">Можно добавить до трёх показателей к основному.</p>
+                        )}
                       </div>
                     )}
                     {metricKey === "builder.prices" && builderAggregation === "average" && (
@@ -961,20 +1251,130 @@ export function CustomWidgetBuilderDialog({
                     </div>
                   </div>
                 )}
+                {isFleetMetric && (
+                  <div className="grid gap-4 rounded-md border p-3 sm:grid-cols-2">
+                    <div className="grid gap-2">
+                      <Label>Перевозчики</Label>
+                      <p className="text-xs text-muted-foreground">Если ничего не выбрано, учитываются все активные перевозчики.</p>
+                      <div className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-2">
+                        {fleetOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка перевозчиков…</p>}
+                        {fleetOptionsQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить перевозчиков и машины.</p>}
+                        {(fleetOptionsQuery.data?.carriers ?? []).map((carrier) => (
+                          <label key={carrier.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                            <Checkbox
+                              checked={carrierIds.includes(carrier.id)}
+                              onCheckedChange={(checked) => {
+                                setVehicleIds([]);
+                                setCarrierIds((current) => checked
+                                  ? [...current, carrier.id]
+                                  : current.filter((id) => id !== carrier.id));
+                                setPreview(null);
+                              }}
+                            />
+                            <span>{carrier.name}</span>
+                          </label>
+                        ))}
+                        {!fleetOptionsQuery.isLoading && !fleetOptionsQuery.isError
+                          && !fleetOptionsQuery.data?.carriers.length && (
+                            <p className="text-xs text-muted-foreground">Нет активных перевозчиков.</p>
+                          )}
+                      </div>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label>Машины</Label>
+                      <p className="text-xs text-muted-foreground">
+                        Можно отметить только машины выбранных перевозчиков или все машины, если перевозчики не выбраны.
+                      </p>
+                      <div className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-2">
+                        {(fleetOptionsQuery.data?.vehicles ?? [])
+                          .filter((vehicle) => !carrierIds.length || (vehicle.carrierId && carrierIds.includes(vehicle.carrierId)))
+                          .map((vehicle) => (
+                            <label key={vehicle.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                              <Checkbox
+                                checked={vehicleIds.includes(vehicle.id)}
+                                onCheckedChange={(checked) => {
+                                  setVehicleIds((current) => checked
+                                    ? [...current, vehicle.id]
+                                    : current.filter((id) => id !== vehicle.id));
+                                  setPreview(null);
+                                }}
+                              />
+                              <span>{vehicle.regNumber}{vehicle.carrierName ? ` · ${vehicle.carrierName}` : ""}</span>
+                            </label>
+                          ))}
+                        {!fleetOptionsQuery.isLoading && !fleetOptionsQuery.isError
+                          && !fleetOptionsQuery.data?.vehicles.length && (
+                            <p className="text-xs text-muted-foreground">Нет активных машин.</p>
+                          )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {isCounterpartyMarginMetric && (
+                  <div className="grid gap-2 rounded-md border p-3">
+                    <Label>Контрагенты для расчёта маржи</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Если ничего не выбрано, показываются все контрагенты. При выборе останутся только отмеченные.
+                    </p>
+                    <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-2">
+                      {counterpartyMarginOptionsQuery.isLoading && (
+                        <p className="text-xs text-muted-foreground">Загрузка контрагентов…</p>
+                      )}
+                      {counterpartyMarginOptionsQuery.isError && (
+                        <p role="alert" className="text-xs text-destructive">Не удалось загрузить контрагентов.</p>
+                      )}
+                      {(counterpartyMarginOptionsQuery.data ?? []).map((counterparty) => (
+                        <label key={counterparty.key} className="flex cursor-pointer items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={counterpartyKeys.includes(counterparty.key)}
+                            onCheckedChange={(checked) => {
+                              setCounterpartyKeys((current) => checked
+                                ? [...current, counterparty.key]
+                                : current.filter((key) => key !== counterparty.key));
+                              setPreview(null);
+                            }}
+                          />
+                          <span>{counterparty.name} · {counterparty.role}</span>
+                        </label>
+                      ))}
+                      {!counterpartyMarginOptionsQuery.isLoading && !counterpartyMarginOptionsQuery.isError
+                        && !counterpartyMarginOptionsQuery.data?.length && (
+                          <p className="text-xs text-muted-foreground">За выбранный период сделок пока нет.</p>
+                        )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
             {activeStep === 2 && (
               <div className="space-y-4">
                 <div className="grid gap-2">
-                  <Label>Форма отображения</Label>
-                  <Select value={visualization} onValueChange={(value: Visualization) => setVisualization(value)}>
+                  <Label>Форма отображения · необязательно</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Оставьте рекомендуемый вариант или выберите другой доступный вид. Предпросмотр обновится автоматически.
+                  </p>
+                  <Select
+                    value={useRecommendedVisualization ? "recommended" : visualization}
+                    onValueChange={(value) => {
+                      if (value === "recommended") {
+                        setUseRecommendedVisualization(true);
+                        setVisualization(recommendedVisualization(selectedMetric));
+                      } else {
+                        setUseRecommendedVisualization(false);
+                        setVisualization(value as Visualization);
+                      }
+                    }}
+                  >
                     <SelectTrigger aria-label="Вид отображения" data-testid="custom-widget-visualization"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="kpi" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records" || builderCompareBy === "carrier"}>Числовой показатель</SelectItem>
+                      <SelectItem value="recommended">
+                        Рекомендуемый вид · {getVisualizationLabel(recommendedVisualization(selectedMetric))}
+                      </SelectItem>
+                      <SelectItem value="kpi" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records" || builderCompareBy === "carrier" || comparisonMeasures.length > 0}>Числовой показатель</SelectItem>
                       <SelectItem value="line" disabled={selectedMetric?.periodType === "records" || builderCompareBy === "carrier"}>Линейный график</SelectItem>
                       <SelectItem value="bar" disabled={selectedMetric?.periodType === "records"}>Столбчатая диаграмма</SelectItem>
-                      <SelectItem value="pie" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records" || builderCompareBy === "carrier"}>Круговая диаграмма</SelectItem>
+                      <SelectItem value="pie" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records" || builderCompareBy === "carrier" || comparisonMeasures.length > 0}>Круговая диаграмма</SelectItem>
                       <SelectItem value="table">Таблица</SelectItem>
                     </SelectContent>
                   </Select>
@@ -996,7 +1396,7 @@ export function CustomWidgetBuilderDialog({
                 {selectedMetric?.periodType === "records"
                   ? <div className="text-sm text-muted-foreground">{preview.records?.length ?? 0} строк · последние записи</div>
                   : <div className="text-2xl font-semibold">
-                    {new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(preview.value)} {preview.unit}
+                    {formatDashboardNumber(preview.value)} {preview.unit}
                   </div>}
                 {selectedMetric?.periodType === "records" ? (
                   preview.records?.length ? (
@@ -1008,7 +1408,9 @@ export function CustomWidgetBuilderDialog({
                         <tbody>{preview.records.map((record, index) => (
                           <tr key={index} className="border-t">
                             {(preview.columns ?? []).map((column) => (
-                              <td key={column.key} className="py-2 pr-3">{String(record[column.key] ?? "—")}</td>
+                              <td key={column.key} className="py-2 pr-3">
+                                {formatDashboardRecordValue(column.key, record[column.key])}
+                              </td>
                             ))}
                           </tr>
                         ))}</tbody>
@@ -1080,10 +1482,9 @@ export function CustomWidgetBuilderDialog({
                 <div className="rounded-md border bg-muted/30 p-3 text-sm">
                   <div className="font-medium">{selectedMetric?.label}</div>
                   <div className="mt-1 text-muted-foreground">
-                    {visualization === "kpi" ? "Числовой показатель"
-                      : visualization === "line" ? "Линейный график"
-                        : visualization === "bar" ? "Столбчатая диаграмма"
-                          : visualization === "pie" ? "Круговая диаграмма" : "Таблица"}
+                    {useRecommendedVisualization
+                      ? `Рекомендуемый вид · ${getVisualizationLabel(visualization)}`
+                      : getVisualizationLabel(visualization)}
                     {" · "}{dashboardPeriod?.from ?? "текущий месяц"} — {dashboardPeriod?.to ?? "сегодня"}
                   </div>
                 </div>

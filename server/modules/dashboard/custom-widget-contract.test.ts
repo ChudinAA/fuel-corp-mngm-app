@@ -5,6 +5,7 @@ import {
   customWidgetDefinitionInputSchema,
   customWidgetSupportsBreakdown,
   customWidgetSupportsConfig,
+  getCustomWidgetConfigValidationMessage,
   getCustomWidgetMetric,
   getCustomWidgetRecordSource,
 } from "./custom-widget-contract";
@@ -98,6 +99,36 @@ test("planning execution accepts up to eight unique airport filters", () => {
     [...getCustomWidgetMetric("planning.expense_execution_by_basis")!.requiredPermissions],
     ["planning-logistics.view", "warehouses.view"],
   ), false);
+});
+
+test("fleet and counterparty selections are bounded and validation tells users how to fix setup", () => {
+  const carrierId = "00000000-0000-4000-8000-000000000001";
+  const vehicleId = "00000000-0000-4000-8000-000000000002";
+  const counterpartyKey = "customer:00000000-0000-4000-8000-000000000003";
+  assert.equal(customWidgetConfigSchema.safeParse({
+    carrierIds: [carrierId],
+    vehicleIds: [vehicleId],
+    counterpartyKeys: [counterpartyKey],
+  }).success, true);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    carrierIds: [carrierId, carrierId],
+  }).success, false);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    counterpartyKeys: [counterpartyKey, counterpartyKey],
+  }).success, false);
+
+  assert.match(
+    getCustomWidgetConfigValidationMessage(getCustomWidgetMetric("builder.opt")!, "bar", {}) ?? "",
+    /показатель|группиров/i,
+  );
+  assert.match(
+    getCustomWidgetConfigValidationMessage(getCustomWidgetMetric("records.opt")!, "bar", { visibleFields: ["date"] }) ?? "",
+    /только таблиц/i,
+  );
+  assert.match(
+    getCustomWidgetConfigValidationMessage(getCustomWidgetMetric("records.opt")!, "table", { visibleFields: ["privateField"] }) ?? "",
+    /доступные поля/i,
+  );
 });
 
 test("monthly warehouse economics keeps the viewing period out of the saved widget config", () => {
@@ -228,6 +259,25 @@ test("custom widget builders restrict dimensions, measures, operators, and filte
     ...base,
     builder: { dimension: "date", measure: "volume", aggregation: "average", filters: [] },
   }), true);
+  assert.equal(customWidgetSupportsConfig(metric, "bar", {
+    ...base,
+    builder: { ...base.builder, compareMeasures: ["profit"] },
+  }), true);
+  assert.equal(customWidgetSupportsConfig(metric, "line", {
+    ...base,
+    builder: { ...base.builder, compareMeasures: ["profit"] },
+  }), true);
+  assert.equal(customWidgetSupportsConfig(metric, "pie", {
+    ...base,
+    builder: { ...base.builder, compareMeasures: ["profit"] },
+  }), false);
+  assert.equal(customWidgetSupportsConfig(metric, "bar", {
+    ...base,
+    builder: { ...base.builder, compareMeasures: ["volume"] },
+  }), false);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    builder: { ...base.builder, compareMeasures: ["profit", "profit"] },
+  }).success, false);
   assert.equal(customWidgetSupportsConfig(metric, "bar", {
     ...base,
     builder: { dimension: "date", aggregation: "count", filters: [] },

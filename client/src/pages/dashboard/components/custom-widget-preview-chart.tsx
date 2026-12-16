@@ -13,6 +13,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { formatDashboardNumber } from "../dashboard-value-formatting";
 
 interface CustomWidgetPreviewChartProps {
   visualization: "line" | "bar" | "pie";
@@ -25,6 +26,12 @@ export function CustomWidgetPreviewChart({
   series,
   unit,
 }: CustomWidgetPreviewChartProps) {
+  const formatTooltipValue = (value: unknown) => {
+    const formatted = typeof value === "number" || typeof value === "string"
+      ? formatDashboardNumber(value)
+      : String(value ?? "");
+    return `${formatted} ${unit}`;
+  };
   const comparisonLabels = [...new Set(series.flatMap((point) => point.comparisonLabel ? [point.comparisonLabel] : []))];
   const comparisonKeys = new Map(comparisonLabels.map((label, index) => [label, `comparison_${index}`]));
   const comparisonData = comparisonLabels.length
@@ -40,7 +47,7 @@ export function CustomWidgetPreviewChart({
       <ResponsiveContainer width="100%" height="100%">
         {visualization === "pie" ? (
           <PieChart>
-            <Tooltip formatter={(value) => `${value} ${unit}`} />
+            <Tooltip formatter={formatTooltipValue} />
             <Legend wrapperStyle={{ fontSize: 9 }} />
             <Pie data={series} dataKey="value" nameKey="label" cx="50%" cy="50%" outerRadius={48}>
               {series.map((point, index) => (
@@ -52,8 +59,8 @@ export function CustomWidgetPreviewChart({
           <LineChart data={comparisonData}>
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey="label" tick={{ fontSize: 9 }} minTickGap={14} />
-            <YAxis width={45} tick={{ fontSize: 9 }} />
-            <Tooltip formatter={(value) => `${value} ${unit}`} />
+            <YAxis width={45} tick={{ fontSize: 9 }} tickFormatter={formatDashboardNumber} />
+            <Tooltip formatter={formatTooltipValue} />
             {comparisonLabels.length ? comparisonLabels.map((label, index) => (
               <Line
                 key={label}
@@ -69,8 +76,8 @@ export function CustomWidgetPreviewChart({
           <BarChart data={comparisonData}>
             <CartesianGrid strokeDasharray="3 3" />
             <XAxis dataKey="label" tick={{ fontSize: 9 }} minTickGap={14} />
-            <YAxis width={45} tick={{ fontSize: 9 }} />
-            <Tooltip formatter={(value) => `${value} ${unit}`} />
+            <YAxis width={45} tick={{ fontSize: 9 }} tickFormatter={formatDashboardNumber} />
+            <Tooltip formatter={formatTooltipValue} />
             {comparisonLabels.length ? (
               <>
                 <Legend wrapperStyle={{ fontSize: 9 }} />

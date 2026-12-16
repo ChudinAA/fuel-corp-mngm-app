@@ -484,16 +484,24 @@ export class DashboardStorage implements IDashboardStorage {
     userId?: string,
   ) {
     const result = await queryCustomWidgetMetric(widget.metricKey, config, userId);
-    const aggregate = (series: Array<{ value: number; numerator?: number; denominator?: number }>) => {
+    const aggregate = (series: Array<{
+      value: number;
+      numerator?: number;
+      denominator?: number;
+      isPrimary?: boolean;
+    }>) => {
+      const primarySeries = series.some((item) => item.isPrimary)
+        ? series.filter((item) => item.isPrimary)
+        : series;
       if (result.metric.periodType === "monthly_snapshot") {
-        return series.at(-1)?.value ?? 0;
+        return primarySeries.at(-1)?.value ?? 0;
       }
       if (result.metric.unit === "%") {
-        const numerator = series.reduce((total, item) => total + (item.numerator ?? 0), 0);
-        const denominator = series.reduce((total, item) => total + (item.denominator ?? 0), 0);
+        const numerator = primarySeries.reduce((total, item) => total + (item.numerator ?? 0), 0);
+        const denominator = primarySeries.reduce((total, item) => total + (item.denominator ?? 0), 0);
         return denominator ? numerator / denominator * 100 : 0;
       }
-      return series.reduce((total, item) => total + item.value, 0);
+      return primarySeries.reduce((total, item) => total + item.value, 0);
     };
     const value = aggregate(result.series);
     let previousPeriod = "previousPeriod" in result ? result.previousPeriod : undefined;
