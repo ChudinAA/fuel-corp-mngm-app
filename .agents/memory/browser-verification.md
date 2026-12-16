@@ -27,6 +27,12 @@ When opening Radix dropdown menus through CDP, a DOM `.click()` on the trigger d
 
 **How to apply:** dispatch a primary mouse `pointerdown` on the trigger before asserting that its menu items appeared.
 
+Radix tabs switch on `mousedown` or keyboard activation, not on a synthetic DOM `.click()`.
+
+**Why:** a browser test clicked the tab element programmatically but left the previous panel active.
+
+**How to apply:** use a real CDP mouse press/release or focus the tab and send Enter/Space before asserting the new panel.
+
 For forms that save a parent record and related chain rows through several HTTP writes, wait for every related write response before querying the child tables.
 
 **Why:** the parent record may already reflect an edit while follow-up child replacements are still pending, so checking the parent alone can observe stale or transient child state.

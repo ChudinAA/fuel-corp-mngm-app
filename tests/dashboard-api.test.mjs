@@ -906,6 +906,16 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(unplannedRoutesPreview.body.endDate, "2026-01-31");
   const lateUnplannedRoute = unplannedRoutesPreview.body.series.find((row) => row.label === "Аэропорт В → Аэропорт Г");
   assert.deepEqual([lateUnplannedRoute.periodStart, lateUnplannedRoute.periodEnd, lateUnplannedRoute.isLate], ["2026-01-08", "2026-01-09", true]);
+  const emptyUnplannedRoutesPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "logistics.unplanned_route_count",
+      visualization: "table",
+      config: { ...customConfig, from: "2099-12-01", to: "2099-12-31" },
+    }),
+  });
+  assert.equal(emptyUnplannedRoutesPreview.response.status, 200);
+  assert.deepEqual(emptyUnplannedRoutesPreview.body.series, [], "a period without unplanned routes should return an empty series");
   await pool.query(
     `INSERT INTO delivery_cost
        (carrier_id, from_entity_type, from_entity_id, from_location, to_entity_type,

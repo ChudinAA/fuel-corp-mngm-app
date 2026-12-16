@@ -67,6 +67,8 @@ const fixtures = {
     `ui-dashboard-template-role-a-${runId}`,
     `ui-dashboard-template-role-b-${runId}`,
   ],
+  unplannedRouteLateName: `ui-unplanned-late-${runId}`,
+  unplannedRouteNextName: `ui-unplanned-next-${runId}`,
   receiptNote: `ui-operations-receipt-${runId}`,
   secondReceiptNote: `ui-operations-second-receipt-${runId}`,
   warehouseRefuelingFirstReceiptNote: `ui-refueling-first-receipt-${runId}`,
@@ -86,6 +88,7 @@ let profileDir;
 let pool;
 let nomenclatureIds = {};
 let basisIds = {};
+let dashboardFixtureState;
 
 after(async () => {
   await stopBrowser();
@@ -660,6 +663,11 @@ async function seedUiFixtures() {
     ],
   );
 
+  const testUser = await pool.query(
+    "SELECT id FROM users WHERE email = $1",
+    [process.env.E2E_ADMIN_EMAIL],
+  );
+  assert.equal(testUser.rows.length, 1, "the isolated UI test account must exist");
   const templateRoles = await pool.query(
     `INSERT INTO roles (name, description, permissions)
      VALUES ($1, 'Dashboard template display fixture', ARRAY['opt.view']::text[]),
@@ -696,9 +704,117 @@ async function seedUiFixtures() {
       JSON.stringify(roleDefaultWidgets),
     ],
   );
+
+  const customWidget = await pool.query(
+    `INSERT INTO dashboard_custom_widgets
+       (owner_id, name, metric_key, widget_key_module, visualization, default_config)
+     VALUES ($1, $2, 'logistics.unplanned_route_count', 'logistics', 'table', '{}'::jsonb)
+     RETURNING id`,
+    [testUser.rows[0].id, `UI unplanned routes ${runId}`],
+  );
+  const widgetKey = `custom-logistics-${customWidget.rows[0].id}`;
+  const dashboardResult = await pool.query(
+    `SELECT id, layout, widgets
+     FROM dashboard_configurations
+     WHERE user_id = $1
+     ORDER BY created_at
+     LIMIT 1`,
+    [testUser.rows[0].id],
+  );
+  const previousDashboard = dashboardResult.rows[0] ?? null;
+  const dashboardWidget = {
+    id: widgetKey,
+    widgetKey,
+    x: 0,
+    y: (previousDashboard?.widgets ?? []).reduce(
+      (max, widget) => Math.max(max, (widget.y ?? 0) + (widget.h ?? 0)),
+      0,
+    ),
+    w: 12,
+    h: 3,
+    config: {},
+  };
+  const dashboardLayoutItem = {
+    i: widgetKey,
+    x: 0,
+    y: dashboardWidget.y,
+    w: 12,
+    h: 3,
+  };
+  dashboardFixtureState = {
+    userId: testUser.rows[0].id,
+    widgetId: customWidget.rows[0].id,
+    dashboardId: previousDashboard?.id ?? null,
+    previousLayout: previousDashboard?.layout ?? null,
+    previousWidgets: previousDashboard?.widgets ?? null,
+  };
+  if (previousDashboard) {
+    await pool.query(
+      `UPDATE dashboard_configurations
+       SET layout = $2::jsonb, widgets = $3::jsonb
+       WHERE id = $1`,
+      [
+        previousDashboard.id,
+        JSON.stringify([...previousDashboard.layout, dashboardLayoutItem]),
+        JSON.stringify([...previousDashboard.widgets, dashboardWidget]),
+      ],
+    );
+  } else {
+    const createdDashboard = await pool.query(
+      `INSERT INTO dashboard_configurations (user_id, is_default, config_version, layout, widgets)
+       VALUES ($1, true, 2, $2::jsonb, $3::jsonb)
+       RETURNING id`,
+      [
+        testUser.rows[0].id,
+        JSON.stringify([dashboardLayoutItem]),
+        JSON.stringify([dashboardWidget]),
+      ],
+    );
+    dashboardFixtureState.dashboardId = createdDashboard.rows[0].id;
+  }
+  await pool.query(
+    `INSERT INTO logistics_plan_routes
+       (type, status, from_entity_name, to_entity_name, date_start, date_end,
+        is_unplanned, is_late)
+     VALUES
+       ('route', 'manual', $1, 'Назначение тестового маршрута', '2098-05-12', '2098-05-15', true, true),
+       ('route', 'manual', $2, 'Назначение тестового маршрута', '2098-06-12', '2098-06-15', true, false)`,
+    [fixtures.unplannedRouteLateName, fixtures.unplannedRouteNextName],
+  );
 }
 
 async function cleanUiFixtures() {
+  if (dashboardFixtureState) {
+    await pool.query(
+      `DELETE FROM logistics_plan_routes
+       WHERE from_entity_name = ANY($1::text[])`,
+      [[fixtures.unplannedRouteLateName, fixtures.unplannedRouteNextName]],
+    );
+    if (dashboardFixtureState.dashboardId) {
+      if (dashboardFixtureState.previousLayout && dashboardFixtureState.previousWidgets) {
+        await pool.query(
+          `UPDATE dashboard_configurations
+           SET layout = $2::jsonb, widgets = $3::jsonb
+           WHERE id = $1`,
+          [
+            dashboardFixtureState.dashboardId,
+            JSON.stringify(dashboardFixtureState.previousLayout),
+            JSON.stringify(dashboardFixtureState.previousWidgets),
+          ],
+        );
+      } else {
+        await pool.query(
+          "DELETE FROM dashboard_configurations WHERE id = $1",
+          [dashboardFixtureState.dashboardId],
+        );
+      }
+    }
+    await pool.query(
+      "DELETE FROM dashboard_custom_widgets WHERE id = $1 AND owner_id = $2",
+      [dashboardFixtureState.widgetId, dashboardFixtureState.userId],
+    );
+    dashboardFixtureState = undefined;
+  }
   await pool.query("DELETE FROM roles WHERE name = ANY($1::text[])", [
     fixtures.dashboardTemplateRoleNames,
   ]);
@@ -1027,6 +1143,46 @@ async function waitForExpression(cdp, expression, label, timeoutMs = 12_000) {
   throw new Error(
     `Timed out waiting for ${label}; last value: ${lastValue}; visible page text: ${JSON.stringify(pageSnapshot)}`,
   );
+}
+
+async function setDashboardPeriod(cdp, from, to) {
+  const customPeriodEnabled = await cdp.evaluate(
+    `!!document.querySelector("#dashboard-from")`,
+  );
+  if (!customPeriodEnabled) {
+    const enabled = await cdp.evaluate(`(() => {
+      const label = [...document.querySelectorAll("label")]
+        .find((element) => element.innerText.includes("Произвольный период"));
+      const checkbox = label?.querySelector('input[type="checkbox"]');
+      if (!checkbox) return false;
+      checkbox.click();
+      return true;
+    })()`);
+    assert.equal(enabled, true, "dashboard should allow selecting a custom period");
+    await waitForExpression(
+      cdp,
+      `!!document.querySelector("#dashboard-from") && !!document.querySelector("#dashboard-to")`,
+      "the dashboard custom-period date fields",
+    );
+  }
+
+  const values = await cdp.evaluate(`(() => {
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    ).set;
+    const fromInput = document.querySelector("#dashboard-from");
+    const toInput = document.querySelector("#dashboard-to");
+    if (!fromInput || !toInput) return null;
+    setValue.call(fromInput, ${JSON.stringify(from)});
+    fromInput.dispatchEvent(new Event("input", { bubbles: true }));
+    fromInput.dispatchEvent(new Event("change", { bubbles: true }));
+    setValue.call(toInput, ${JSON.stringify(to)});
+    toInput.dispatchEvent(new Event("input", { bubbles: true }));
+    toInput.dispatchEvent(new Event("change", { bubbles: true }));
+    return { from: fromInput.value, to: toInput.value };
+  })()`);
+  assert.deepEqual(values, { from, to });
 }
 
 async function clickExactButton(cdp, label) {
@@ -2370,15 +2526,78 @@ test("authenticated browser can load the core business pages", async () => {
       await delay(500);
 
       if (route === "/dashboard") {
+        await setDashboardPeriod(cdp, "2098-05-01", "2098-05-31");
+        const lateRouteState = await waitForExpression(
+          cdp,
+          `(() => {
+            const text = document.querySelector("main")?.innerText || "";
+            return text.includes(${JSON.stringify(fixtures.unplannedRouteLateName)})
+              && text.includes("2098-05-12 — 2098-05-15")
+              && text.includes("Просрочен")
+              && text.includes("Маршруты без расписания · 2098-05-01 — 2098-05-31")
+              ? text
+              : null;
+          })()`,
+          "the overdue route, its complete date range, and selected dashboard period",
+        );
+        assert.ok(lateRouteState.includes(fixtures.unplannedRouteLateName));
+
+        await setDashboardPeriod(cdp, "2098-06-01", "2098-06-30");
+        await waitForExpression(
+          cdp,
+          `(() => {
+            const text = document.querySelector("main")?.innerText || "";
+            return text.includes(${JSON.stringify(fixtures.unplannedRouteNextName)})
+              && !text.includes(${JSON.stringify(fixtures.unplannedRouteLateName)})
+              && text.includes("Маршруты без расписания · 2098-06-01 — 2098-06-30")
+              ? text
+              : null;
+          })()`,
+          "the refreshed route list after changing the dashboard period",
+        );
+
+        await setDashboardPeriod(cdp, "2098-07-01", "2098-07-31");
+        await waitForExpression(
+          cdp,
+          `(() => {
+            const text = document.querySelector("main")?.innerText || "";
+            return text.includes("Нерасписанных маршрутов за выбранный период нет.")
+              && !text.includes(${JSON.stringify(fixtures.unplannedRouteLateName)})
+              && !text.includes(${JSON.stringify(fixtures.unplannedRouteNextName)})
+              ? text
+              : null;
+          })()`,
+          "the empty unplanned-route state without routes from earlier periods",
+        );
+
         await verifyDashboardEditorCancel(cdp);
-        await clickExactButtonWithMouse(cdp, "Шаблоны");
+        const focusedTemplatesTab = await cdp.evaluate(`(() => {
+          const tab = [...document.querySelectorAll('[role="tab"]')]
+            .find((element) => element.textContent?.trim() === "Шаблоны");
+          if (!tab || tab.disabled) return false;
+          tab.focus();
+          return document.activeElement === tab;
+        })()`);
+        assert.equal(focusedTemplatesTab, true, "dashboard should expose the templates tab");
+        await cdp.send("Input.dispatchKeyEvent", {
+          type: "keyDown",
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+        });
+        await cdp.send("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+        });
         await waitForExpression(
           cdp,
           `(() => {
             const text = document.querySelector("main")?.innerText || "";
             return text.includes(${JSON.stringify(`Для роли: ${fixtures.dashboardTemplateRoleNames[0]}`)})
               && text.includes(${JSON.stringify(`Для роли: ${fixtures.dashboardTemplateRoleNames[1]}`)})
-              && text.includes("Такая конфигурация у 1 других ролей")
+              && text.includes("Такая конфигурация, как у другой роли")
               && text.includes("Состав и расположение виджетов");
           })()`,
           "role names and configuration differences on dashboard templates",
