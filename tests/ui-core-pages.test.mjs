@@ -1478,29 +1478,20 @@ async function fillProductMassTonnes(cdp, productLabel, value) {
 }
 
 async function selectComboboxOption(cdp, testId, label) {
-  await cdp.evaluate(`(() => {
-    document
-      .querySelectorAll('[role="combobox"][aria-expanded="true"]')
-      .forEach((trigger) => trigger.click());
-  })()`);
-  await waitForExpression(
-    cdp,
-    `Array.from(document.querySelectorAll('[role="combobox"]'))
-      .every((trigger) => trigger.getAttribute("aria-expanded") !== "true")`,
-    "all previous comboboxes to close",
-  );
-  await clickTestId(cdp, testId);
+  return selectComboboxOptionBySelector(cdp, `[data-testid="${testId}"]`, testId, label);
+}
+
+async function clickVisibleComboboxOption(cdp, label) {
   const labelJson = JSON.stringify(label);
   await waitForExpression(
     cdp,
-    `Array.from(document.querySelectorAll('[role="option"]'))
-      .some((option) => {
-        const rect = option.getBoundingClientRect();
-        const style = getComputedStyle(option);
-        return rect.width > 0 && rect.height > 0 &&
-          style.visibility !== "hidden" && Number(style.opacity) > 0 &&
-          option.innerText.includes(${labelJson});
-      })`,
+    `Array.from(document.querySelectorAll('[role="option"]')).some((option) => {
+      const rect = option.getBoundingClientRect();
+      const style = getComputedStyle(option);
+      return rect.width > 0 && rect.height > 0 &&
+        style.visibility !== "hidden" && Number(style.opacity) > 0 &&
+        option.innerText.includes(${labelJson});
+    })`,
     `combobox option ${label}`,
   );
   const selected = await cdp.evaluate(`(() => {
@@ -1517,22 +1508,47 @@ async function selectComboboxOption(cdp, testId, label) {
     return true;
   })()`);
   assert.equal(selected, true, `Expected to select option "${label}"`);
-  const expanded = await cdp.evaluate(
-    `document.querySelector('[data-testid="${testId}"]')
-      ?.getAttribute("aria-expanded") === "true"`,
-  );
-  if (expanded) await clickTestId(cdp, testId);
+}
+
+async function selectComboboxOptionBySelector(cdp, selector, controlLabel, label) {
+  await cdp.evaluate(`(() => {
+    document
+      .querySelectorAll('[role="combobox"][aria-expanded="true"]')
+      .forEach((trigger) => trigger.click());
+  })()`);
   await waitForExpression(
     cdp,
-    `document.querySelector('[data-testid="${testId}"]')
+    `Array.from(document.querySelectorAll('[role="combobox"]'))
+      .every((trigger) => trigger.getAttribute("aria-expanded") !== "true")`,
+    "all previous comboboxes to close",
+  );
+  const clicked = await cdp.evaluate(`(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    if (!element) return false;
+    element.click();
+    return true;
+  })()`);
+  assert.equal(clicked, true, `Expected ${controlLabel} to be clickable`);
+  await clickVisibleComboboxOption(cdp, label);
+  const labelJson = JSON.stringify(label);
+  const expanded = await cdp.evaluate(
+    `document.querySelector(${JSON.stringify(selector)})
+      ?.getAttribute("aria-expanded") === "true"`,
+  );
+  if (expanded) {
+    await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  }
+  await waitForExpression(
+    cdp,
+    `document.querySelector(${JSON.stringify(selector)})
       ?.innerText.includes(${labelJson})`,
-    `combobox ${testId} to show ${label} after selection`,
+    `combobox ${controlLabel} to show ${label} after selection`,
   );
   await waitForExpression(
     cdp,
     `Array.from(document.querySelectorAll('[role="combobox"]'))
       .every((trigger) => trigger.getAttribute("aria-expanded") !== "true")`,
-    `combobox ${testId} to close after selection`,
+    `combobox ${controlLabel} to close after selection`,
   );
 }
 
@@ -2236,6 +2252,8 @@ test("authenticated browser can load the core business pages", async () => {
   const cdp = await connectCdp(target.webSocketDebuggerUrl);
   const failures = [];
   const diagnostics = [];
+  const customWidgetPreviewRequests = [];
+  const customWidgetPreviewResponses = new Map();
   const operationWritePayloads = [];
   const completedOperationWriteResponses = new Map();
   const waitForOperationWriteResponse = async (
@@ -2278,6 +2296,9 @@ test("authenticated browser can load the core business pages", async () => {
       params.response?.url
     ) {
       const responsePath = new URL(params.response.url).pathname;
+      if (responsePath === "/api/dashboard/widgets/custom/preview") {
+        customWidgetPreviewResponses.set(params.requestId, params.response.status);
+      }
       if (
         responsePath === "/api/refueling" ||
         responsePath.startsWith("/api/refueling/") ||
@@ -2299,6 +2320,16 @@ test("authenticated browser can load the core business pages", async () => {
       params.request?.postData
     ) {
       const path = new URL(params.request.url).pathname;
+      if (path === "/api/dashboard/widgets/custom/preview") {
+        try {
+          customWidgetPreviewRequests.push({
+            requestId: params.requestId,
+            payload: JSON.parse(params.request.postData),
+          });
+        } catch {
+          diagnostics.push("Could not parse custom widget preview request");
+        }
+      }
       if (
         path === "/api/refueling" ||
         path.startsWith("/api/refueling/") ||
@@ -2571,6 +2602,100 @@ test("authenticated browser can load the core business pages", async () => {
         );
 
         await verifyDashboardEditorCancel(cdp);
+        const today = new Date().toISOString().slice(0, 10);
+        await setDashboardPeriod(cdp, `${today.slice(0, 7)}-01`, today);
+        await clickExactButton(cdp, "Настроить");
+        await clickExactButton(cdp, "Создать виджет");
+        await waitForExpression(
+          cdp,
+          `document.querySelector('[role="dialog"][data-state="open"]')
+            ?.innerText.includes("Создать свой виджет")`,
+          "the custom widget builder dialog",
+        );
+        await selectComboboxOption(cdp, "custom-widget-module", "Цены");
+        await selectComboboxOption(cdp, "custom-widget-metric", "Настраиваемые данные: цены");
+        await clickExactButton(cdp, "Далее");
+        await waitForExpression(
+          cdp,
+          `Boolean(document.querySelector('[data-testid="custom-widget-dimension"]'))`,
+          "the price grouping selector",
+        );
+        await cdp.evaluate(`document.querySelector('[data-testid="custom-widget-dimension"]')?.click()`);
+
+        await waitForExpression(
+          cdp,
+          `["Поставщик", "Покупатель"].every((label) =>
+            [...document.querySelectorAll('[role="option"]')].some((option) => {
+              const rect = option.getBoundingClientRect();
+              const style = getComputedStyle(option);
+              return rect.width > 0 && rect.height > 0 &&
+                style.visibility !== "hidden" && Number(style.opacity) > 0 &&
+                option.innerText.trim() === label;
+            }))`,
+          "supplier and buyer grouping options",
+        );
+        const visiblePriceDimensions = await cdp.evaluate(`(() => {
+          return [...document.querySelectorAll('[role="option"]')]
+            .filter((option) => {
+              const rect = option.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0;
+            })
+            .map((option) => option.innerText.trim());
+        })()`);
+        assert.ok(visiblePriceDimensions.includes("Поставщик"), "price grouping should offer supplier");
+        assert.ok(visiblePriceDimensions.includes("Покупатель"), "price grouping should offer buyer");
+        const previewForDimension = async (dimension, label, dimensionAlreadySelected = false) => {
+          if (!dimensionAlreadySelected) {
+            await selectComboboxOptionBySelector(
+              cdp,
+              '[data-testid="custom-widget-dimension"]',
+              "price grouping selector",
+              label,
+            );
+          }
+          await selectComboboxOptionBySelector(
+            cdp,
+            '[data-testid="custom-widget-aggregation"]',
+            "price aggregation selector",
+            "Количество записей",
+          );
+          await clickExactButton(cdp, "Далее");
+          await selectComboboxOptionBySelector(
+            cdp,
+            '[data-testid="custom-widget-visualization"]',
+            "price visualization selector",
+            "Таблица",
+          );
+          const expectedGroupName = fixtures[dimension === "supplier" ? "supplierName" : "buyerName"];
+          await waitForExpression(
+            cdp,
+            `document.querySelector('[role="dialog"][data-state="open"]')
+              ?.innerText.includes(${JSON.stringify(expectedGroupName)})`,
+            `the ${label.toLowerCase()} price preview group`,
+          );
+          const deadline = Date.now() + 12_000;
+          let matchedPreview;
+          while (Date.now() < deadline) {
+            matchedPreview = [...customWidgetPreviewRequests].reverse().find((entry) =>
+              entry.payload.metricKey === "builder.prices"
+              && entry.payload.config?.builder?.dimension === dimension
+              && customWidgetPreviewResponses.get(entry.requestId) === 200);
+            if (matchedPreview) break;
+            await delay(100);
+          }
+          assert.ok(
+            matchedPreview,
+            `the ${label.toLowerCase()} selection should load a successful price preview`,
+          );
+          return matchedPreview;
+        };
+        await clickVisibleComboboxOption(cdp, "Поставщик");
+        await previewForDimension("supplier", "Поставщик", true);
+        await clickExactButton(cdp, "Назад");
+        await previewForDimension("buyer", "Покупатель");
+        await closeActiveDialog(cdp, "custom widget builder");
+        await clickExactButton(cdp, "Отменить");
+
         const focusedTemplatesTab = await cdp.evaluate(`(() => {
           const tab = [...document.querySelectorAll('[role="tab"]')]
             .find((element) => element.textContent?.trim() === "Шаблоны");

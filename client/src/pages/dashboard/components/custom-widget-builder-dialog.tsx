@@ -484,7 +484,7 @@ export function CustomWidgetBuilderDialog({
                       setPreview(null);
                     }}
                   >
-                    <SelectTrigger aria-label="Раздел данных"><SelectValue placeholder="Выберите раздел" /></SelectTrigger>
+                    <SelectTrigger aria-label="Раздел данных" data-testid="custom-widget-module"><SelectValue placeholder="Выберите раздел" /></SelectTrigger>
                     <SelectContent>
                       {availableModules.map((module) => (
                         <SelectItem key={module} value={module}>{MODULE_LABELS[module] ?? module}</SelectItem>
@@ -514,7 +514,7 @@ export function CustomWidgetBuilderDialog({
                     else setVisualization("kpi");
                     setPreview(null);
                   }}>
-                    <SelectTrigger aria-label="Показатель виджета"><SelectValue placeholder="Выберите данные" /></SelectTrigger>
+                    <SelectTrigger aria-label="Показатель виджета" data-testid="custom-widget-metric"><SelectValue placeholder="Выберите данные" /></SelectTrigger>
                     <SelectContent>
                       {moduleMetrics.map((metric) => (
                         <SelectItem key={metric.key} value={metric.key}>{metric.label}</SelectItem>
@@ -545,7 +545,7 @@ export function CustomWidgetBuilderDialog({
                           setBuilderDimension(value);
                           setPreview(null);
                         }}>
-                          <SelectTrigger aria-label="Поле группировки"><SelectValue placeholder="Выберите поле" /></SelectTrigger>
+                          <SelectTrigger aria-label="Поле группировки" data-testid="custom-widget-dimension"><SelectValue placeholder="Выберите поле" /></SelectTrigger>
                           <SelectContent>{builderDimensions.map((field) => (
                             <SelectItem key={field.key} value={field.key}>{field.label}</SelectItem>
                           ))}</SelectContent>
@@ -557,7 +557,7 @@ export function CustomWidgetBuilderDialog({
                           setBuilderAggregation(value);
                           setPreview(null);
                         }}>
-                          <SelectTrigger aria-label="Агрегация"><SelectValue /></SelectTrigger>
+                          <SelectTrigger aria-label="Агрегация" data-testid="custom-widget-aggregation"><SelectValue /></SelectTrigger>
                           <SelectContent>
                             {builderAggregations.includes("sum") && <SelectItem value="sum">Сумма</SelectItem>}
                             {builderAggregations.includes("average") && <SelectItem value="average">Среднее</SelectItem>}
@@ -940,7 +940,7 @@ export function CustomWidgetBuilderDialog({
                 <div className="grid gap-2">
                   <Label>Форма отображения</Label>
                   <Select value={visualization} onValueChange={(value: Visualization) => setVisualization(value)}>
-                    <SelectTrigger aria-label="Вид отображения"><SelectValue /></SelectTrigger>
+                    <SelectTrigger aria-label="Вид отображения" data-testid="custom-widget-visualization"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="kpi" disabled={selectedMetric?.periodType === "monthly_snapshot" || selectedMetric?.periodType === "records"}>Числовой показатель</SelectItem>
                       <SelectItem value="line" disabled={selectedMetric?.periodType === "records"}>Линейный график</SelectItem>
