@@ -29,6 +29,7 @@ export function CustomWidgetPreviewChart({
   unit,
 }: CustomWidgetPreviewChartProps) {
   const [hiddenComparisonLabels, setHiddenComparisonLabels] = useState<string[]>([]);
+  const [hiddenPieLabels, setHiddenPieLabels] = useState<string[]>([]);
   const formatTooltipValue = (value: unknown) => {
     const formatted = typeof value === "number" || typeof value === "string"
       ? formatDashboardNumber(value)
@@ -50,8 +51,19 @@ export function CustomWidgetPreviewChart({
     label,
     color: `hsl(${(index * 67 + 18) % 360} 65% 48%)`,
   }));
+  const pieLegendItems = series.map((point, index) => ({
+    key: point.label,
+    label: point.label,
+    color: `hsl(${(index * 67) % 360} 65% 52%)`,
+  }));
+  const visiblePieSeries = series.filter((point) => !hiddenPieLabels.includes(point.label));
   const toggleComparisonLabel = (label: string) => {
     setHiddenComparisonLabels((current) => current.includes(label)
+      ? current.filter((item) => item !== label)
+      : [...current, label]);
+  };
+  const togglePieLabel = (label: string) => {
+    setHiddenPieLabels((current) => current.includes(label)
       ? current.filter((item) => item !== label)
       : [...current, label]);
   };
@@ -61,10 +73,28 @@ export function CustomWidgetPreviewChart({
         {visualization === "pie" ? (
           <PieChart>
             <Tooltip formatter={formatTooltipValue} />
-            <Legend wrapperStyle={{ fontSize: 9 }} />
-            <Pie data={series} dataKey="value" nameKey="label" cx="50%" cy="50%" outerRadius={48}>
-              {series.map((point, index) => (
-                <Cell key={point.label} fill={`hsl(${(index * 67) % 360} 65% 52%)`} />
+            <Legend
+              content={(
+                <CustomWidgetComparisonLegend
+                  items={pieLegendItems}
+                  hiddenKeys={hiddenPieLabels}
+                  onToggle={togglePieLabel}
+                />
+              )}
+            />
+            <Pie
+              data={visiblePieSeries}
+              dataKey="value"
+              nameKey="label"
+              cx="50%"
+              cy="50%"
+              outerRadius={48}
+            >
+              {visiblePieSeries.map((point) => (
+                <Cell
+                  key={point.label}
+                  fill={pieLegendItems.find((item) => item.key === point.label)!.color}
+                />
               ))}
             </Pie>
           </PieChart>

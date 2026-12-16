@@ -223,6 +223,9 @@ export default function CustomDashboardWidget({
   const [hiddenComparisonSeries, setHiddenComparisonSeries] = useState<string[]>(
     () => getHiddenSeries(config?.hiddenComparisonSeries),
   );
+  const [hiddenPieSeries, setHiddenPieSeries] = useState<string[]>(
+    () => getHiddenSeries(config?.hiddenPieSeries),
+  );
   const [expandedFleetCarriers, setExpandedFleetCarriers] = useState<Set<string>>(() => new Set());
   const params = new URLSearchParams();
   for (const key of ["range", "from", "to", "historyFrom", "historyTo", "basisId", "groupBy"] as const) {
@@ -311,7 +314,8 @@ export default function CustomDashboardWidget({
   useEffect(() => {
     setHiddenWarehouseProductSeries(getHiddenSeries(config?.hiddenWarehouseProductSeries));
     setHiddenComparisonSeries(getHiddenSeries(config?.hiddenComparisonSeries));
-  }, [config?.hiddenWarehouseProductSeries, config?.hiddenComparisonSeries]);
+    setHiddenPieSeries(getHiddenSeries(config?.hiddenPieSeries));
+  }, [config?.hiddenWarehouseProductSeries, config?.hiddenComparisonSeries, config?.hiddenPieSeries]);
 
   const basisOptionsQuery = useQuery<CustomWidgetBasisOption[]>({
     queryKey: ["/api/dashboard/widgets/custom/bases"],
@@ -365,12 +369,25 @@ export default function CustomDashboardWidget({
     label,
     color: `hsl(${(index * 67 + 18) % 360} 65% 48%)`,
   }));
+  const pieLegendItems = (data?.series ?? []).map((point, index) => ({
+    key: point.label,
+    label: point.label,
+    color: `hsl(${(index * 67) % 360} 65% 52%)`,
+  }));
+  const visiblePieSeries = (data?.series ?? []).filter((point) => !hiddenPieSeries.includes(point.label));
   const toggleComparisonSeries = (label: string) => {
     const nextHiddenSeries = hiddenComparisonSeries.includes(label)
       ? hiddenComparisonSeries.filter((item) => item !== label)
       : [...hiddenComparisonSeries, label];
     setHiddenComparisonSeries(nextHiddenSeries);
     onConfigChange?.({ ...config, hiddenComparisonSeries: nextHiddenSeries });
+  };
+  const togglePieSeries = (label: string) => {
+    const nextHiddenSeries = hiddenPieSeries.includes(label)
+      ? hiddenPieSeries.filter((item) => item !== label)
+      : [...hiddenPieSeries, label];
+    setHiddenPieSeries(nextHiddenSeries);
+    onConfigChange?.({ ...config, hiddenPieSeries: nextHiddenSeries });
   };
   const toggleWarehouseProductSeries = (key: string) => {
     const nextHiddenSeries = hiddenWarehouseProductSeries.includes(key)
@@ -1052,10 +1069,28 @@ export default function CustomDashboardWidget({
                   ) : data.visualization === "pie" ? (
                     <PieChart>
                       <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
-                      <Legend wrapperStyle={{ fontSize: 10 }} />
-                      <Pie data={data.series} dataKey="value" nameKey="label" cx="50%" cy="50%" outerRadius={70}>
-                        {data.series.map((point, index) => (
-                          <Cell key={point.label} fill={`hsl(${(index * 67) % 360} 65% 52%)`} />
+                      <Legend
+                        content={(
+                          <CustomWidgetComparisonLegend
+                            items={pieLegendItems}
+                            hiddenKeys={hiddenPieSeries}
+                            onToggle={togglePieSeries}
+                          />
+                        )}
+                      />
+                      <Pie
+                        data={visiblePieSeries}
+                        dataKey="value"
+                        nameKey="label"
+                        cx="50%"
+                        cy="50%"
+                        outerRadius={70}
+                      >
+                        {visiblePieSeries.map((point) => (
+                          <Cell
+                            key={point.label}
+                            fill={pieLegendItems.find((item) => item.key === point.label)!.color}
+                          />
                         ))}
                       </Pie>
                     </PieChart>
