@@ -494,9 +494,6 @@ export class DashboardStorage implements IDashboardStorage {
       const primarySeries = series.some((item) => item.isPrimary)
         ? series.filter((item) => item.isPrimary)
         : series;
-      if (result.metric.periodType === "monthly_snapshot") {
-        return primarySeries.at(-1)?.value ?? 0;
-      }
       if (result.metric.unit === "%") {
         const numerator = primarySeries.reduce((total, item) => total + (item.numerator ?? 0), 0);
         const denominator = primarySeries.reduce((total, item) => total + (item.denominator ?? 0), 0);
@@ -510,23 +507,13 @@ export class DashboardStorage implements IDashboardStorage {
     if (config.compareFrom && config.compareTo
       && result.metric.periodType !== "snapshot"
       && result.metric.periodType !== "records") {
-      const comparisonConfig = result.metric.periodType === "monthly_snapshot"
-        ? {
-          ...config,
-          historyFrom: `${config.compareFrom.slice(0, 7)}-01`,
-          historyTo: config.compareTo,
-          from: undefined,
-          to: undefined,
-          compareFrom: undefined,
-          compareTo: undefined,
-        }
-        : {
-          ...config,
-          from: config.compareFrom,
-          to: config.compareTo,
-          compareFrom: undefined,
-          compareTo: undefined,
-        };
+      const comparisonConfig = {
+        ...config,
+        from: config.compareFrom,
+        to: config.compareTo,
+        compareFrom: undefined,
+        compareTo: undefined,
+      };
       const comparison = await queryCustomWidgetMetric(widget.metricKey, comparisonConfig, userId);
       if (widget.metricKey === "planning.plan_fact_by_basis"
         || widget.metricKey === "planning.plan_fact_by_warehouse") {

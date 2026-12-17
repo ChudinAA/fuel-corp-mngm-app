@@ -29,11 +29,11 @@ export function CustomWidgetPreviewChart({
 }: CustomWidgetPreviewChartProps) {
   const [hiddenComparisonLabels, setHiddenComparisonLabels] = useState<string[]>([]);
   const [hiddenPieLabels, setHiddenPieLabels] = useState<string[]>([]);
-  const formatTooltipValue = (value: unknown) => {
+  const formatTooltipValue = (value: unknown, name?: string) => {
     const formatted = typeof value === "number" || typeof value === "string"
       ? formatDashboardNumber(value)
       : String(value ?? "");
-    return `${formatted} ${unit}`;
+    return [`${formatted} ${unit}`, name && name !== "value" ? name : "Показатель"] as const;
   };
   const comparisonLabels = [...new Set(series.flatMap((point) => point.comparisonLabel ? [point.comparisonLabel] : []))];
   const comparisonKeys = new Map(comparisonLabels.map((label, index) => [label, `comparison_${index}`]));
@@ -105,7 +105,7 @@ export function CustomWidgetPreviewChart({
                   dot={false}
                   hide={hiddenComparisonLabels.includes(label)}
                 />
-              )) : <Line type="monotone" dataKey="value" stroke="hsl(var(--primary))" dot={false} />}
+              )) : <Line type="monotone" dataKey="value" name="Показатель" stroke="hsl(var(--primary))" dot={false} />}
             </LineChart>
           ) : (
             <BarChart data={comparisonData}>
@@ -122,7 +122,7 @@ export function CustomWidgetPreviewChart({
                   radius={[3, 3, 0, 0]}
                   hide={hiddenComparisonLabels.includes(label)}
                 />
-              )) : <Bar dataKey="value" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />}
+              )) : <Bar dataKey="value" name="Показатель" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />}
             </BarChart>
           )}
         </ResponsiveContainer>

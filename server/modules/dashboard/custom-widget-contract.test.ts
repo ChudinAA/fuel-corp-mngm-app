@@ -84,7 +84,7 @@ test("delivery carrier comparison only allows route-based averages or counts", (
 });
 
 test("planning execution accepts up to eight unique airport filters", () => {
-  const ids = Array.from({ length: 8 }, (_, index) => `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`);
+  const ids = Array.from({ length: 10 }, (_, index) => `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`);
   assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: ids }).success, true);
   assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: [...ids, "10000000-0000-4000-8000-000000000001"] }).success, false);
   assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: [ids[0], ids[0]] }).success, false);
@@ -131,9 +131,9 @@ test("fleet and counterparty selections are bounded and validation tells users h
   );
 });
 
-test("monthly warehouse economics keeps the viewing period out of the saved widget config", () => {
+test("warehouse economics uses the selected dashboard period", () => {
   const metric = getCustomWidgetMetric("warehouse.monthly_stock_economics");
-  assert.equal(metric?.periodType, "monthly_snapshot");
+  assert.equal(metric?.periodType, "period");
   assert.equal(customWidgetDefinitionInputSchema.safeParse({
     name: "История склада",
     metricKey: "warehouse.monthly_stock_economics",
@@ -144,13 +144,15 @@ test("monthly warehouse economics keeps the viewing period out of the saved widg
     },
   }).success, true);
   assert.equal(customWidgetConfigSchema.safeParse({
-    historyFrom: "2022-01-01",
-    historyTo: "2026-12-31",
+    range: "custom",
+    from: "2026-12-01",
+    to: "2026-12-31",
     productTypes: ["kerosene", "kerosene"],
   }).success, false);
   assert.equal(customWidgetConfigSchema.safeParse({
-    historyFrom: "2022-01-01",
-    historyTo: "2026-12-31",
+    range: "custom",
+    from: "2026-12-01",
+    to: "2026-12-31",
     warehouseIds: ["00000000-0000-4000-8000-000000000001"],
     productTypes: ["kerosene", "pvkj"],
     stockSeriesMode: "warehouse_product",

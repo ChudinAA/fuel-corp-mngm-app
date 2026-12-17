@@ -138,9 +138,9 @@ const WIDGET_PRESETS: WidgetPreset[] = [
   },
   {
     title: "План/факт аэропортов",
-    metricKey: "planning.expense_execution_by_basis",
+    metricKey: "planning.plan_fact_by_basis",
     name: "План/факт аэропортов",
-    description: "План и факт расходов по выбранным аэропортам или базисам.",
+    description: "План и факт поступлений и расходов по выбранным аэропортам.",
   },
   {
     title: "План/факт складов",
@@ -183,10 +183,10 @@ const WIDGET_PRESETS: WidgetPreset[] = [
     description: "Остатки по карточкам и валютам без сложения валют.",
   },
   {
-    title: "Последние записи",
+    title: "Последние сделки",
     metricKey: "records.opt",
-    name: "Последние сделки ОПТ",
-    description: "Последние сделки ОПТ с выбором видимых полей.",
+    name: "Последние сделки",
+    description: "Последние операции выбранного раздела с выбором видимых полей.",
   },
 ];
 
@@ -194,6 +194,7 @@ function recommendedVisualization(metric?: CustomMetricOption): Visualization {
   if (!metric) return "kpi";
   if (metric.periodType === "records") return "table";
   if (metric.periodType === "monthly_snapshot") return "line";
+  if (metric.key === "warehouse.monthly_stock_economics") return "bar";
   if (["exchange.advance_balance", "abroad.advance_balance_by_card_currency"].includes(metric.key)) return "table";
   if (metric.key === "counterparties.margin_percent") return "bar";
   if (["planning.plan_fact_by_basis", "planning.plan_fact_by_warehouse", "planning.expense_execution_by_basis"].includes(metric.key)) {
@@ -213,13 +214,13 @@ function getVisualizationLabel(visualization: Visualization) {
 function getMetricHelpText(metric?: CustomMetricOption) {
   if (!metric) return "Выберите источник, чтобы увидеть подходящие фильтры и показатели.";
   if (metric.key === "planning.plan_fact_by_basis") {
-    return "Отметьте до 8 аэропортов. Факт общего склада может повторяться у связанных аэропортов — не складывайте эти строки между собой.";
+    return "Отметьте до 10 аэропортов и нужные продукты. Факт общего склада может повторяться у связанных аэропортов — не складывайте строки между собой.";
   }
   if (metric.key === "planning.plan_fact_by_warehouse") {
-    return "Отметьте до 8 складов. В таблице отдельно показаны план, факт и процент исполнения поступлений и расходов.";
+    return "Отметьте до 10 складов и нужные продукты. В таблице отдельно показаны план, факт и процент исполнения.";
   }
   if (metric.key === "warehouse.monthly_stock_economics") {
-    return "Уточните склады и продукты. История остатков берётся из фактических складских движений за месяц.";
+    return "Экономика отражает остаток на конец выбранного периода и плановые/фактические операции за этот период.";
   }
   if (metric.key === "logistics.fleet_status" || metric.key === "logistics.fleet_load_by_carrier") {
     return "Период берётся из шапки дашборда. Можно ограничить список перевозчиков и машин ниже.";
@@ -416,7 +417,10 @@ export function CustomWidgetBuilderDialog({
         : []);
       setProductTypes(Array.isArray(config.productTypes)
         ? config.productTypes.filter((item): item is "kerosene" | "pvkj" => item === "kerosene" || item === "pvkj")
-        : []);
+        : ["warehouse.monthly_stock_economics", WAREHOUSE_PLAN_FACT_METRIC, BASIS_PLAN_FACT_METRIC, EXPENSE_EXECUTION_METRIC]
+          .includes(widget.metricKey)
+          ? ["kerosene", "pvkj"]
+          : []);
       setBasisIds(Array.isArray(config.basisIds)
         ? config.basisIds.filter((id): id is string => typeof id === "string")
         : []);
@@ -543,7 +547,11 @@ export function CustomWidgetBuilderDialog({
     setCarrierIds([]);
     setVehicleIds([]);
     setCounterpartyKeys([]);
-    setProductTypes([]);
+    setProductTypes(
+      ["warehouse.monthly_stock_economics", WAREHOUSE_PLAN_FACT_METRIC, BASIS_PLAN_FACT_METRIC, EXPENSE_EXECUTION_METRIC].includes(metric.key)
+        ? ["kerosene"]
+        : [],
+    );
     setVisibleFields(metric.periodType === "records" ? metric.fields?.map((field) => field.key) ?? [] : []);
     setBuilderDimension(metric.fields?.find((field) => field.kind === "date" || field.kind === "dimension")?.key ?? "");
     setBuilderCompareBy("");
@@ -554,8 +562,8 @@ export function CustomWidgetBuilderDialog({
     setVisualization(recommendedVisualization(metric));
     setUseRecommendedVisualization(true);
     if (metric.periodType === "records") {
-      setName(`Последние записи · ${metric.label.replace(/^Последние записи:\\s*/, "")}`);
-      setDescription(`Последние записи из раздела «${MODULE_LABELS[metric.module] ?? metric.module}».`);
+      setName(`Последние сделки · ${metric.label.replace(/^Последние записи:\\s*/, "")}`);
+      setDescription(`Последние операции из раздела «${MODULE_LABELS[metric.module] ?? metric.module}».`);
     }
     setPreview(null);
   };
@@ -571,7 +579,11 @@ export function CustomWidgetBuilderDialog({
     setGroupBy(preset.groupBy ?? (metric.key.startsWith("logistics.plan_") ? "week" : "day"));
     setBreakdownBy(preset.breakdownBy ?? metric.breakdowns[0] ?? "");
     setWarehouseIds([]);
-    setProductTypes([]);
+    setProductTypes(
+      ["warehouse.monthly_stock_economics", WAREHOUSE_PLAN_FACT_METRIC, BASIS_PLAN_FACT_METRIC, EXPENSE_EXECUTION_METRIC].includes(metric.key)
+        ? ["kerosene"]
+        : [],
+    );
     setBasisIds([]);
     setCarrierIds([]);
     setVehicleIds([]);
@@ -1191,6 +1203,52 @@ export function CustomWidgetBuilderDialog({
                   </div>
                 )}
                 {selectedMetric?.key === "warehouse.monthly_stock_economics" && (
+                  <div className="grid gap-3 rounded-md border p-3">
+                    <div className="grid gap-2">
+                      <Label>Склады</Label>
+                      <p className="text-xs text-muted-foreground">Если ничего не выбрано, учитываются все доступные склады.</p>
+                      <div className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-2">
+                        {(warehousesQuery.data ?? []).map((warehouse) => (
+                          <label key={warehouse.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                            <Checkbox
+                              checked={warehouseIds.includes(warehouse.id)}
+                              onCheckedChange={(checked) => {
+                                setWarehouseIds((current) => checked
+                                  ? [...current, warehouse.id]
+                                  : current.filter((id) => id !== warehouse.id));
+                                setPreview(null);
+                              }}
+                            />
+                            <span>{warehouse.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label>Продукты</Label>
+                      <div className="flex flex-wrap gap-4">
+                        {([
+                          ["kerosene", "Керосин"],
+                          ["pvkj", "ПВКЖ"],
+                        ] as const).map(([productType, label]) => (
+                          <label key={productType} className="flex cursor-pointer items-center gap-2 text-sm">
+                            <Checkbox
+                              checked={productTypes.includes(productType)}
+                              onCheckedChange={(checked) => {
+                                setProductTypes((current) => checked
+                                  ? [...current, productType]
+                                  : current.filter((item) => item !== productType));
+                                setPreview(null);
+                              }}
+                            />
+                            <span>{label}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {selectedMetric?.key === "warehouse.monthly_stock_economics" && (
                   <div className="grid gap-2">
                     <Label>Продукты</Label>
                     <p className="text-xs text-muted-foreground">Если ничего не выбрано, учитываются оба продукта.</p>
@@ -1244,15 +1302,15 @@ export function CustomWidgetBuilderDialog({
                     <Label>Склады</Label>
                     <p className="text-xs text-muted-foreground">
                       {selectedMetric.key === WAREHOUSE_PLAN_FACT_METRIC
-                        ? "Выберите до 8 складов для плана и факта."
-                        : "Можно выбрать до 8 складов. Если ничего не выбрано, учитываются все доступные склады."}
+                        ? "Выберите до 10 складов для плана и факта."
+                        : "Можно выбрать до 10 складов. Если ничего не выбрано, учитываются все доступные склады."}
                     </p>
                     <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
                       {(warehousesQuery.data ?? []).map((warehouse) => (
                         <label key={warehouse.id} className="flex cursor-pointer items-center gap-2 text-sm">
                           <Checkbox
                             checked={warehouseIds.includes(warehouse.id)}
-                            disabled={!warehouseIds.includes(warehouse.id) && warehouseIds.length >= 8}
+                            disabled={!warehouseIds.includes(warehouse.id) && warehouseIds.length >= 10}
                             onCheckedChange={(checked) => {
                               setWarehouseIds((current) => checked
                                 ? [...current, warehouse.id]
@@ -1273,7 +1331,7 @@ export function CustomWidgetBuilderDialog({
                   <div className="grid gap-2">
                     <Label>Аэропорты / базы</Label>
                     <p className="text-xs text-muted-foreground">
-                      Выберите до 8 баз. Фактические операции склада относятся ко всем связанным аэропортам; общие склады не следует суммировать между аэропортами.
+                      Выберите до 10 баз. Фактические операции склада относятся ко всем связанным аэропортам; общие склады не следует суммировать между аэропортами.
                     </p>
                     <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
                       {basesQuery.isLoading && <p className="text-sm text-muted-foreground">Загрузка доступных аэропортов…</p>}
@@ -1282,7 +1340,7 @@ export function CustomWidgetBuilderDialog({
                         <label key={basis.id} className="flex cursor-pointer items-center gap-2 text-sm">
                           <Checkbox
                             checked={basisIds.includes(basis.id)}
-                            disabled={!basisIds.includes(basis.id) && basisIds.length >= 8}
+                            disabled={!basisIds.includes(basis.id) && basisIds.length >= 10}
                             onCheckedChange={(checked) => {
                               setBasisIds((current) => checked
                                 ? [...current, basis.id]
@@ -1297,6 +1355,33 @@ export function CustomWidgetBuilderDialog({
                         <p className="text-sm text-muted-foreground">Нет доступных аэропортов с активными складами.</p>
                       )}
                     </div>
+                  </div>
+                )}
+                {[EXPENSE_EXECUTION_METRIC, BASIS_PLAN_FACT_METRIC, WAREHOUSE_PLAN_FACT_METRIC]
+                  .includes(selectedMetric?.key ?? "") && (
+                  <div className="grid gap-2 rounded-md border p-3">
+                    <Label>Продукты для отображения</Label>
+                    <div className="flex flex-wrap gap-4">
+                      {([
+                        ["kerosene", "Керосин"],
+                        ["pvkj", "ПВКЖ"],
+                      ] as const).map(([productType, label]) => (
+                        <label key={productType} className="flex cursor-pointer items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={productTypes.includes(productType)}
+                            disabled={productTypes.includes(productType) && productTypes.length <= 1}
+                            onCheckedChange={(checked) => {
+                              setProductTypes((current) => checked
+                                ? [...new Set([...current, productType])]
+                                : current.filter((item) => item !== productType));
+                              setPreview(null);
+                            }}
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                    <p className="text-xs text-muted-foreground">Для новых виджетов выбран керосин; ПВКЖ можно добавить отдельно.</p>
                   </div>
                 )}
                 {isFleetMetric && (

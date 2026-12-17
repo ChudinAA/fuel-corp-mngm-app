@@ -633,7 +633,7 @@ export const CUSTOM_WIDGET_METRICS = [
     label: "Склады: остатки по продуктам и план/факт склада",
     module: "warehouse",
     unit: "т",
-    periodType: "monthly_snapshot",
+    periodType: "period",
     requiredPermissions: ["warehouses.view", "planning.view"],
     breakdowns: ["time"],
   },
@@ -931,6 +931,22 @@ export const customWidgetConfigSchema = z.object({
     ),
   ).optional(),
   stockSeriesMode: z.enum(["total", "warehouse_product"]).optional(),
+  visibleEconomyMetrics: z.array(z.enum([
+    "stockTonnes",
+    "averageCostPerTonne",
+    "stockValue",
+    "allocatedVolumeTonnes",
+    "plannedIncomeTonnes",
+    "plannedExpenseTonnes",
+    "actualIncomeTonnes",
+    "actualExpenseTonnes",
+    "limitVolumeTonnes",
+    "incomeCompletionPercent",
+    "expenseCompletionPercent",
+  ])).max(11).refine(
+    (metrics) => new Set(metrics).size === metrics.length,
+    "Показатели экономики не должны повторяться",
+  ).optional(),
   builder: z.object({
     dimension: z.string().min(1).max(40),
     compareBy: z.enum(["carrier"]).optional(),
@@ -953,9 +969,9 @@ export const customWidgetConfigSchema = z.object({
       "Значения фильтра не должны повторяться",
     )).max(8),
   }).strict().optional(),
-  basisIds: z.preprocess(
+    basisIds: z.preprocess(
     (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
-    z.array(z.string().uuid()).max(8).refine(
+    z.array(z.string().uuid()).max(10).refine(
       (ids) => new Set(ids).size === ids.length,
       "Аэропорты не должны повторяться",
     ),
@@ -1047,8 +1063,12 @@ export function getCustomWidgetConfigValidationMessage(
   visualization: CustomWidgetVisualization,
   config: z.infer<typeof customWidgetConfigSchema>,
 ): string | null {
-  if (metric.key === "planning.plan_fact_by_warehouse" && (config.warehouseIds?.length ?? 0) > 8) {
-    return "Для план-факта выберите не больше восьми складов.";
+  if (metric.key === "planning.plan_fact_by_warehouse" && (config.warehouseIds?.length ?? 0) > 10) {
+    return "Для план-факта выберите не больше десяти складов.";
+  }
+  if (["planning.plan_fact_by_basis", "planning.expense_execution_by_basis"].includes(metric.key)
+    && (config.basisIds?.length ?? 0) > 10) {
+    return "Для план-факта выберите не больше десяти аэропортов.";
   }
   const builderSource = CUSTOM_WIDGET_BUILDER_SOURCES.find((source) => source.key === metric.key);
   if (builderSource) {

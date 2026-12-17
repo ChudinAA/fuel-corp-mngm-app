@@ -2,6 +2,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Line,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -61,12 +62,18 @@ export function PlanFactChart({
       comparisonActualIncomeTonnes: comparison?.actualIncomeTonnes ?? 0,
       comparisonPlannedExpenseTonnes: comparison?.plannedExpenseTonnes ?? 0,
       comparisonActualExpenseTonnes: comparison?.actualExpenseTonnes ?? 0,
+      incomeCompletionPercent: current?.plannedIncomeTonnes
+        ? ((current.actualIncomeTonnes ?? 0) / current.plannedIncomeTonnes) * 100
+        : 0,
+      expenseCompletionPercent: current?.plannedExpenseTonnes
+        ? ((current.actualExpenseTonnes ?? 0) / current.plannedExpenseTonnes) * 100
+        : 0,
     };
   });
   const primaryMonth = formatMonthLabel(primaryPeriodStart);
   const comparisonMonth = formatMonthLabel(comparisonPeriodStart);
   const formatTooltip = (value: unknown, name: string) => [
-    `${formatDashboardNumber(value as number | string)} т`,
+    `${formatDashboardNumber(value as number | string)}${name.includes("исполнения") ? "%" : " т"}`,
     name,
   ] as const;
   const periodName = (measure: string, month: string) => `${measure}${month ? ` · ${month}` : ""}`;
@@ -112,40 +119,51 @@ export function PlanFactChart({
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={chartData} margin={{ top: 8, right: 12, bottom: 8, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" />
-            <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={0} angle={-12} textAnchor="end" height={52} />
-            <YAxis width={58} tick={{ fontSize: 10 }} tickFormatter={formatDashboardNumber} />
+            <XAxis dataKey="label" tick={{ fontSize: 12, fontWeight: 700 }} interval={0} angle={-12} textAnchor="end" height={56} />
+            <YAxis yAxisId="tonnes" width={58} tick={{ fontSize: 10 }} tickFormatter={formatDashboardNumber} />
+            <YAxis
+              yAxisId="percent"
+              orientation="right"
+              width={48}
+              tick={{ fontSize: 10 }}
+              tickFormatter={(value) => `${formatDashboardNumber(value)}%`}
+              domain={[0, "auto"]}
+            />
             <Tooltip formatter={formatTooltip} />
             {mode === "expense" ? (
               <>
-                <Bar dataKey="plannedExpenseTonnes" name={periodName("План расходов", primaryMonth)} fill={colors[0]} radius={[3, 3, 0, 0]} />
-                <Bar dataKey="actualExpenseTonnes" name={periodName("Факт расходов", primaryMonth)} fill={colors[1]} radius={[3, 3, 0, 0]} />
+                <Bar yAxisId="tonnes" dataKey="plannedExpenseTonnes" name={periodName("План расходов", primaryMonth)} fill={colors[0]} radius={[3, 3, 0, 0]} />
+                <Bar yAxisId="tonnes" dataKey="actualExpenseTonnes" name={periodName("Факт расходов", primaryMonth)} fill={colors[1]} radius={[3, 3, 0, 0]} />
                 {hasComparison && (
                   <>
-                    <Bar dataKey="comparisonPlannedExpenseTonnes" name={periodName("План расходов", comparisonMonth)} fill={colors[0]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
-                    <Bar dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill={colors[1]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                    <Bar yAxisId="tonnes" dataKey="comparisonPlannedExpenseTonnes" name={periodName("План расходов", comparisonMonth)} fill={colors[0]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                    <Bar yAxisId="tonnes" dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill={colors[1]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
                   </>
                 )}
+                <Line yAxisId="percent" type="monotone" dataKey="expenseCompletionPercent" name="Исполнение расходов" stroke={colors[3]} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 3 }} />
               </>
             ) : (
               <>
-                <Bar dataKey="plannedIncomeTonnes" name={periodName("План поступлений", primaryMonth)} fill={colors[0]} radius={[3, 3, 0, 0]} />
-                <Bar dataKey="actualIncomeTonnes" name={periodName("Факт поступлений", primaryMonth)} fill={colors[1]} radius={[3, 3, 0, 0]} />
-                <Bar dataKey="plannedExpenseTonnes" name={periodName("План расходов", primaryMonth)} fill={colors[2]} radius={[3, 3, 0, 0]} />
-                <Bar dataKey="actualExpenseTonnes" name={periodName("Факт расходов", primaryMonth)} fill={colors[3]} radius={[3, 3, 0, 0]} />
+                <Bar yAxisId="tonnes" dataKey="plannedIncomeTonnes" name={periodName("План поступлений", primaryMonth)} fill={colors[0]} radius={[3, 3, 0, 0]} />
+                <Bar yAxisId="tonnes" dataKey="actualIncomeTonnes" name={periodName("Факт поступлений", primaryMonth)} fill={colors[1]} radius={[3, 3, 0, 0]} />
+                <Bar yAxisId="tonnes" dataKey="plannedExpenseTonnes" name={periodName("План расходов", primaryMonth)} fill={colors[2]} radius={[3, 3, 0, 0]} />
+                <Bar yAxisId="tonnes" dataKey="actualExpenseTonnes" name={periodName("Факт расходов", primaryMonth)} fill={colors[3]} radius={[3, 3, 0, 0]} />
                 {hasComparison && (
                   <>
-                    <Bar dataKey="comparisonPlannedIncomeTonnes" name={periodName("План поступлений", comparisonMonth)} fill={colors[0]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
-                    <Bar dataKey="comparisonActualIncomeTonnes" name={periodName("Факт поступлений", comparisonMonth)} fill={colors[1]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
-                    <Bar dataKey="comparisonPlannedExpenseTonnes" name={periodName("План расходов", comparisonMonth)} fill={colors[2]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
-                    <Bar dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill={colors[3]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                    <Bar yAxisId="tonnes" dataKey="comparisonPlannedIncomeTonnes" name={periodName("План поступлений", comparisonMonth)} fill={colors[0]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                    <Bar yAxisId="tonnes" dataKey="comparisonActualIncomeTonnes" name={periodName("Факт поступлений", comparisonMonth)} fill={colors[1]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                    <Bar yAxisId="tonnes" dataKey="comparisonPlannedExpenseTonnes" name={periodName("План расходов", comparisonMonth)} fill={colors[2]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
+                    <Bar yAxisId="tonnes" dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill={colors[3]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
                   </>
                 )}
+                <Line yAxisId="percent" type="monotone" dataKey="incomeCompletionPercent" name="Исполнение поступлений" stroke={colors[0]} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 3 }} />
+                <Line yAxisId="percent" type="monotone" dataKey="expenseCompletionPercent" name="Исполнение расходов" stroke={colors[3]} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 3 }} />
               </>
             )}
           </BarChart>
         </ResponsiveContainer>
       </div>
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px]" aria-label="Условные обозначения плана и факта">
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs" aria-label="Условные обозначения плана и факта">
         {legendItems.map((item) => (
           <span key={item.label} className="inline-flex items-center gap-1">
             <span
@@ -156,6 +174,10 @@ export function PlanFactChart({
             <span>{item.label}</span>
           </span>
         ))}
+        <span className="inline-flex items-center gap-1">
+          <span aria-hidden="true" className="h-0.5 w-3 shrink-0 border-t-2 border-dashed" style={{ borderColor: colors[3] }} />
+          <span>Исполнение, %</span>
+        </span>
       </div>
     </div>
   );

@@ -1060,20 +1060,9 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
   if (recentRecords) return recentRecords;
 
   const snapshotDate = new Date().toISOString().slice(0, 10);
-  const monthlyEnd = new Date();
-  const monthlyStart = new Date(Date.UTC(monthlyEnd.getUTCFullYear(), monthlyEnd.getUTCMonth(), 1));
-  monthlyStart.setUTCMonth(monthlyStart.getUTCMonth() - 11);
-  const monthlyRange = {
-    startDate: monthlyStart.toISOString().slice(0, 10),
-    endDate: snapshotDate,
-  };
   const { startDate, endDate } = metric.periodType === "snapshot"
     ? { startDate: snapshotDate, endDate: snapshotDate }
-    : metric.periodType === "monthly_snapshot"
-      ? (config.historyFrom && config.historyTo
-        ? { startDate: config.historyFrom, endDate: config.historyTo }
-        : monthlyRange)
-      : resolvePeriod(config);
+    : resolvePeriod(config);
   const endExclusive = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
     .toISOString()
     .slice(0, 10);
@@ -1370,6 +1359,82 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         warehouseIds,
         productTypes,
       );
+      const periodEndExclusive = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+      const [warehousePlanRows, warehouseActualRows] = await Promise.all([
+        db.select({
+          warehouseId: planEntries.warehouseId,
+          productType: planEntries.productType,
+          type: planEntries.type,
+          tonnes: sql<string>`COALESCE(SUM(ABS(CAST(${planEntries.volumeTonnes} AS NUMERIC))), 0)::text`,
+        })
+          .from(planEntries)
+          .where(and(
+            isNull(planEntries.deletedAt),
+            isNull(planEntries.scenarioId),
+            inArray(planEntries.warehouseId, warehouseIds),
+            gte(planEntries.date, startDate),
+            lt(planEntries.date, periodEndExclusive),
+          ))
+          .groupBy(planEntries.warehouseId, planEntries.productType, planEntries.type),
+        db.select({
+          warehouseId: warehouseTransactions.warehouseId,
+          productType: warehouseTransactions.productType,
+          incomeTonnes: sql<string>`COALESCE(SUM(CASE
+            WHEN ${warehouseTransactions.transactionType} IN ('receipt', 'transfer_in') THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+            WHEN ${warehouseTransactions.transactionType} = 'inventory' AND CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) >= 0 THEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC)
+            ELSE 0
+          END), 0)::text`,
+          expenseTonnes: sql<string>`COALESCE(SUM(CASE
+            WHEN ${warehouseTransactions.transactionType} = 'inventory' AND CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) < 0 THEN ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+            WHEN ${warehouseTransactions.transactionType} IN ('inventory', 'receipt', 'transfer_in') THEN 0
+            ELSE ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))
+          END), 0)::text`,
+        })
+          .from(warehouseTransactions)
+          .where(and(
+            isNull(warehouseTransactions.deletedAt),
+            inArray(warehouseTransactions.warehouseId, warehouseIds),
+            sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) >= ${startDate}::date`,
+            sql`DATE(COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})) <= ${endDate}::date`,
+            or(
+              inArray(warehouseTransactions.productType, ["kerosene", "pvkj"]),
+              isNull(warehouseTransactions.productType),
+            ),
+          ))
+          .groupBy(warehouseTransactions.warehouseId, warehouseTransactions.productType),
+      ]);
+      const periodPlanFactByKey = new Map<string, {
+        plannedIncomeTonnes: number;
+        plannedExpenseTonnes: number;
+        actualIncomeTonnes: number;
+        actualExpenseTonnes: number;
+      }>();
+      for (const row of warehousePlanRows) {
+        const key = `${row.warehouseId}:${row.productType ?? "__unclassified"}`;
+        const totals = periodPlanFactByKey.get(key) ?? {
+          plannedIncomeTonnes: 0,
+          plannedExpenseTonnes: 0,
+          actualIncomeTonnes: 0,
+          actualExpenseTonnes: 0,
+        };
+        if (row.type === "income") totals.plannedIncomeTonnes += Number(row.tonnes ?? 0);
+        if (row.type === "expense") totals.plannedExpenseTonnes += Number(row.tonnes ?? 0);
+        periodPlanFactByKey.set(key, totals);
+      }
+      for (const row of warehouseActualRows) {
+        const key = `${row.warehouseId}:${row.productType ?? "__unclassified"}`;
+        const totals = periodPlanFactByKey.get(key) ?? {
+          plannedIncomeTonnes: 0,
+          plannedExpenseTonnes: 0,
+          actualIncomeTonnes: 0,
+          actualExpenseTonnes: 0,
+        };
+        totals.actualIncomeTonnes = Number(row.incomeTonnes ?? 0);
+        totals.actualExpenseTonnes = Number(row.expenseTonnes ?? 0);
+        periodPlanFactByKey.set(key, totals);
+      }
       const planningByMonth = new Map(monthlyPlanning.map((row) => [row.month, row]));
       const allocationsByWarehouseMonth = new Map(
         allocationRows.map((row) => [`${row.month}:${row.warehouseId}`, Number(row.tonnes ?? 0)]),
@@ -1389,6 +1454,12 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           stockTonnes: number;
           averageCostPerTonne: number | null;
           stockValue: number | null;
+          plannedIncomeTonnes: number;
+          plannedExpenseTonnes: number;
+          actualIncomeTonnes: number;
+          actualExpenseTonnes: number;
+          incomeCompletionPercent: number | null;
+          expenseCompletionPercent: number | null;
         }>;
       }>();
       const today = new Date().toISOString().slice(0, 10);
@@ -1422,6 +1493,20 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           stockTonnes: Number(row.balance_tonnes ?? 0),
           averageCostPerTonne: row.average_cost_per_tonne == null ? null : Number(row.average_cost_per_tonne),
           stockValue: row.stock_value == null ? null : Number(row.stock_value),
+          ...(periodPlanFactByKey.get(`${row.warehouse_id}:${row.product_type}`) ?? {
+            plannedIncomeTonnes: 0,
+            plannedExpenseTonnes: 0,
+            actualIncomeTonnes: 0,
+            actualExpenseTonnes: 0,
+          }),
+          incomeCompletionPercent: (() => {
+            const totals = periodPlanFactByKey.get(`${row.warehouse_id}:${row.product_type}`);
+            return totals?.plannedIncomeTonnes ? totals.actualIncomeTonnes / totals.plannedIncomeTonnes * 100 : null;
+          })(),
+          expenseCompletionPercent: (() => {
+            const totals = periodPlanFactByKey.get(`${row.warehouse_id}:${row.product_type}`);
+            return totals?.plannedExpenseTonnes ? totals.actualExpenseTonnes / totals.plannedExpenseTonnes * 100 : null;
+          })(),
         });
         warehouseEconomicsByKey.set(key, current);
       }
@@ -1532,11 +1617,16 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         endDate,
         accessibleWarehouses.map((warehouse) => warehouse.id),
       );
+      const selectedProductTypes = config.productTypes?.length
+        ? new Set(config.productTypes)
+        : null;
       return {
         metric,
         startDate,
         endDate,
-        series: rows.map((row) => {
+        series: rows.filter((row) => !selectedProductTypes || !row.productType
+          || selectedProductTypes.has(row.productType as "kerosene" | "pvkj"))
+          .map((row) => {
           const planned = Number(row.plannedExpenseTonnes);
           const actual = Number(row.actualExpenseTonnes);
           return {
@@ -1635,9 +1725,11 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         row,
       ]));
       const hasUnclassifiedActuals = actualRows.some((row) => row.productType === null);
+      const selectedProductTypes = config.productTypes?.length
+        ? config.productTypes
+        : ["kerosene", "pvkj"] as const;
       const productTypes: Array<"kerosene" | "pvkj" | null> = [
-        "kerosene",
-        "pvkj",
+        ...selectedProductTypes,
         ...(hasUnclassifiedActuals ? [null] : []),
       ];
       return {
@@ -1652,6 +1744,8 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           const actualIncomeTonnes = Number(fact?.incomeTonnes ?? 0);
           const actualExpenseTonnes = Number(fact?.expenseTonnes ?? 0);
           return {
+            basisId: basis.id,
+            productType,
             label: `${basis.name} · ${productType === "kerosene" ? "Керосин" : productType === "pvkj" ? "ПВКЖ" : "Без продукта"}`,
             value: plannedExpenseTonnes,
             plannedIncomeTonnes,
@@ -1731,9 +1825,11 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
         row,
       ]));
       const hasUnclassifiedActuals = actualRows.some((row) => row.productType === null);
+      const selectedProductTypes = config.productTypes?.length
+        ? config.productTypes
+        : ["kerosene", "pvkj"] as const;
       const productTypes: Array<"kerosene" | "pvkj" | null> = [
-        "kerosene",
-        "pvkj",
+        ...selectedProductTypes,
         ...(hasUnclassifiedActuals ? [null] : []),
       ];
       return {
@@ -1749,6 +1845,8 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           const actualIncomeTonnes = Number(fact?.incomeTonnes ?? 0);
           const actualExpenseTonnes = Number(fact?.expenseTonnes ?? 0);
           return {
+            warehouseId: warehouse.id,
+            productType,
             label: `${warehouse.name} · ${productType === "kerosene" ? "Керосин" : productType === "pvkj" ? "ПВКЖ" : "Без продукта"}`,
             value: plannedExpenseTonnes,
             plannedIncomeTonnes,

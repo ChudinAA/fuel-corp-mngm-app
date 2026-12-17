@@ -17,6 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BarChart3, ChevronDown, ChevronRight } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { PlanFactChart, type PlanFactPoint } from "../plan-fact-chart";
+import { WarehouseEconomyView } from "./warehouse-economy-view";
 import { CustomWidgetComparisonLegend } from "../custom-widget-comparison-legend";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -64,6 +65,12 @@ interface CustomWidgetData {
       stockTonnes: number;
       averageCostPerTonne: number | null;
       stockValue: number | null;
+      plannedIncomeTonnes: number;
+      plannedExpenseTonnes: number;
+      actualIncomeTonnes: number;
+      actualExpenseTonnes: number;
+      incomeCompletionPercent: number | null;
+      expenseCompletionPercent: number | null;
     }>;
   }>;
   series: Array<{
@@ -244,10 +251,18 @@ export default function CustomDashboardWidget({
     () => getHiddenSeries(config?.hiddenPieSeries),
   );
   const [expandedFleetCarriers, setExpandedFleetCarriers] = useState<Set<string>>(() => new Set());
+  const [planFactFiltersOpen, setPlanFactFiltersOpen] = useState(false);
+  const selectedProductTypes: Array<"kerosene" | "pvkj"> = Array.isArray(config?.productTypes)
+    ? config.productTypes.filter((productType: unknown): productType is "kerosene" | "pvkj" =>
+      productType === "kerosene" || productType === "pvkj")
+    : ["kerosene", "pvkj"];
+  const selectedEconomyMetrics = Array.isArray(config?.visibleEconomyMetrics)
+    ? config.visibleEconomyMetrics.filter((key: unknown): key is string => typeof key === "string")
+    : undefined;
   const params = new URLSearchParams();
   for (const key of ["range", "from", "to", "historyFrom", "historyTo", "basisId", "groupBy"] as const) {
     const value = config?.[key];
-    if (!expenseExecutionConfig && !monthlyEconomicsConfig && typeof value === "string" && value) params.set(key, value);
+    if (!expenseExecutionConfig && typeof value === "string" && value) params.set(key, value);
   }
   if (typeof config?.rowLimit === "number") params.set("rowLimit", String(config.rowLimit));
   if (Array.isArray(config?.visibleFields)) {
@@ -271,15 +286,14 @@ export default function CustomDashboardWidget({
   if (monthlyEconomicsConfig) {
     const periodFrom = dashboardPeriod?.from ?? new Date().toISOString().slice(0, 7) + "-01";
     const periodTo = dashboardPeriod?.to ?? new Date().toISOString().slice(0, 10);
-    const historyStart = new Date(`${periodFrom.slice(0, 7)}-01T00:00:00.000Z`);
-    historyStart.setUTCMonth(historyStart.getUTCMonth() - 11);
-    params.set("historyFrom", historyStart.toISOString().slice(0, 10));
-    params.set("historyTo", periodTo);
+    params.set("range", "custom");
+    params.set("from", periodFrom);
+    params.set("to", periodTo);
     if (dashboardPeriod?.compareFrom && dashboardPeriod?.compareTo) {
       params.set("compareFrom", dashboardPeriod.compareFrom);
       params.set("compareTo", dashboardPeriod.compareTo);
     }
-    if (stockSeriesMode === "warehouse_product") params.set("stockSeriesMode", stockSeriesMode);
+    params.set("stockSeriesMode", stockSeriesMode);
   }
   if (expenseExecutionConfig) {
     params.set("range", "custom");
@@ -290,7 +304,7 @@ export default function CustomDashboardWidget({
       params.set("compareFrom", dashboardPeriod.compareFrom);
       params.set("compareTo", dashboardPeriod.compareTo);
     }
-  } else if (dashboardPeriod && !monthlyEconomicsConfig) {
+  } else if (dashboardPeriod) {
     params.set("range", "custom");
     params.set("from", dashboardPeriod.from);
     params.set("to", dashboardPeriod.to);
@@ -352,7 +366,9 @@ export default function CustomDashboardWidget({
       if (!response.ok) throw new Error(body?.message || "Не удалось загрузить склады.");
       return body as CustomWidgetBasisOption[];
     },
-    enabled: warehousePlanFactConfig || query.data?.metricKey === WAREHOUSE_PLAN_FACT_METRIC,
+    enabled: warehousePlanFactConfig
+      || query.data?.metricKey === WAREHOUSE_PLAN_FACT_METRIC
+      || query.data?.metricKey === "warehouse.monthly_stock_economics",
   });
   const warehouseOptions = warehouseOptionsQuery.data ?? [];
 
@@ -420,6 +436,21 @@ export default function CustomDashboardWidget({
     setStockSeriesMode(mode);
     onConfigChange?.({ ...config, stockSeriesMode: mode });
   };
+  const toggleProductType = (productType: "kerosene" | "pvkj", checked: boolean) => {
+    const next = checked
+      ? [...new Set([...selectedProductTypes, productType])]
+      : selectedProductTypes.filter((item) => item !== productType);
+    if (next.length === 0) return;
+    onConfigChange?.({ ...config, productTypes: next });
+  };
+  const togglePlanFactEntity = (id: string, selectedIds: string[], kind: "warehouseIds" | "basisIds") => {
+    const next = selectedIds.includes(id)
+      ? selectedIds.filter((selectedId) => selectedId !== id)
+      : [...selectedIds, id];
+    if (kind === "warehouseIds") setSelectedWarehouseIds(next);
+    else setExecutionBasisIds(next);
+    onConfigChange?.({ ...config, [kind]: next });
+  };
   return (
     <BaseWidget
       title={data?.title ?? "Пользовательский виджет"}
@@ -467,8 +498,23 @@ export default function CustomDashboardWidget({
           ) : isBasisPlanFact || isWarehousePlanFact ? (
             <div className="space-y-3">
               <div className="grid gap-2">
-                <Label className="text-xs">{isBasisPlanFact ? "Аэропорты / базы · до 8" : "Склады · до 8"}</Label>
-                <div className="max-h-28 space-y-2 overflow-y-auto rounded-md border p-2">
+                <button
+                  type="button"
+                  aria-expanded={planFactFiltersOpen}
+                  onClick={() => setPlanFactFiltersOpen((open) => !open)}
+                  className="flex min-h-10 w-full items-center justify-between rounded-md border bg-muted/20 px-3 text-left text-sm font-medium hover:bg-accent"
+                >
+                  <span>
+                    {isBasisPlanFact ? "Выбрать аэропорты" : "Выбрать склады"}
+                    <span className="ml-2 text-xs font-normal text-muted-foreground">
+                      · {isBasisPlanFact ? executionBasisIds.length : selectedWarehouseIds.length} выбрано · максимум 10
+                    </span>
+                  </span>
+                  {planFactFiltersOpen
+                    ? <ChevronDown className="h-4 w-4 shrink-0" />
+                    : <ChevronRight className="h-4 w-4 shrink-0" />}
+                </button>
+                {planFactFiltersOpen && <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-2">
                   {isBasisPlanFact && basisOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка аэропортов…</p>}
                   {isBasisPlanFact && basisOptionsQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить аэропорты.</p>}
                   {isWarehousePlanFact && warehouseOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка складов…</p>}
@@ -479,17 +525,13 @@ export default function CustomDashboardWidget({
                       <label key={option.id} className="flex cursor-pointer items-center gap-2 text-xs">
                         <Checkbox
                           checked={selectedIds.includes(option.id)}
-                          disabled={!selectedIds.includes(option.id) && selectedIds.length >= 8}
+                          disabled={!selectedIds.includes(option.id) && selectedIds.length >= 10}
                           onCheckedChange={(checked) => {
-                            if (isBasisPlanFact) {
-                              setExecutionBasisIds((current) => checked
-                                ? [...current, option.id]
-                                : current.filter((id) => id !== option.id));
-                            } else {
-                              setSelectedWarehouseIds((current) => checked
-                                ? [...current, option.id]
-                                : current.filter((id) => id !== option.id));
-                            }
+                            togglePlanFactEntity(
+                              option.id,
+                              selectedIds,
+                              isBasisPlanFact ? "basisIds" : "warehouseIds",
+                            );
                           }}
                         />
                         <span>{option.name}</span>
@@ -502,8 +544,25 @@ export default function CustomDashboardWidget({
                   {isWarehousePlanFact && !warehouseOptionsQuery.isLoading && !warehouseOptionsQuery.isError && !warehouseOptions.length && (
                     <p className="text-xs text-muted-foreground">Нет доступных складов.</p>
                   )}
-                </div>
+                </div>}
               </div>
+              {isWarehousePlanFact && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-muted/20 px-3 py-2" role="group" aria-label="Фильтр по продукту">
+                  <span className="text-xs font-medium">Продукт:</span>
+                  {([
+                    ["kerosene", "Керосин"],
+                    ["pvkj", "ПВКЖ"],
+                  ] as const).map(([productType, label]) => (
+                    <label key={productType} className="flex cursor-pointer items-center gap-2 text-xs">
+                      <Checkbox
+                        checked={selectedProductTypes.includes(productType)}
+                        onCheckedChange={(checked) => toggleProductType(productType, checked === true)}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
               <div className="text-xs text-muted-foreground">Период дашборда: {data.startDate} — {data.endDate}</div>
               {!(isBasisPlanFact ? executionBasisIds.length : selectedWarehouseIds.length) ? (
                 <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">
@@ -561,18 +620,31 @@ export default function CustomDashboardWidget({
           ) : isExpenseExecution ? (
             <div className="space-y-3">
               <div className="grid gap-2">
-                <Label className="text-xs">Аэропорты / базы · до 8</Label>
-                <div className="max-h-28 space-y-2 overflow-y-auto rounded-md border p-2">
+                <button
+                  type="button"
+                  aria-expanded={planFactFiltersOpen}
+                  onClick={() => setPlanFactFiltersOpen((open) => !open)}
+                  className="flex min-h-10 w-full items-center justify-between rounded-md border bg-muted/20 px-3 text-left text-sm font-medium hover:bg-accent"
+                >
+                  <span>
+                    Выбрать аэропорты
+                    <span className="ml-2 text-xs font-normal text-muted-foreground">
+                      · {executionBasisIds.length} выбрано · максимум 10
+                    </span>
+                  </span>
+                  {planFactFiltersOpen
+                    ? <ChevronDown className="h-4 w-4 shrink-0" />
+                    : <ChevronRight className="h-4 w-4 shrink-0" />}
+                </button>
+                {planFactFiltersOpen && <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-2">
                   {basisOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка аэропортов…</p>}
                   {basisOptionsQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить аэропорты.</p>}
                   {basisOptions.map((basis) => (
                     <label key={basis.id} className="flex cursor-pointer items-center gap-2 text-xs">
                       <Checkbox
                         checked={executionBasisIds.includes(basis.id)}
-                        disabled={!executionBasisIds.includes(basis.id) && executionBasisIds.length >= 8}
-                        onCheckedChange={(checked) => setExecutionBasisIds((current) => checked
-                          ? [...current, basis.id]
-                          : current.filter((id) => id !== basis.id))}
+                        disabled={!executionBasisIds.includes(basis.id) && executionBasisIds.length >= 10}
+                        onCheckedChange={() => togglePlanFactEntity(basis.id, executionBasisIds, "basisIds")}
                       />
                       <span>{basis.name}</span>
                     </label>
@@ -580,7 +652,22 @@ export default function CustomDashboardWidget({
                   {!basisOptionsQuery.isLoading && !basisOptionsQuery.isError && !basisOptions.length && (
                     <p className="text-xs text-muted-foreground">Нет доступных аэропортов.</p>
                   )}
-                </div>
+                </div>}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-muted/20 px-3 py-2" role="group" aria-label="Фильтр по продукту">
+                <span className="text-xs font-medium">Продукт:</span>
+                {([
+                  ["kerosene", "Керосин"],
+                  ["pvkj", "ПВКЖ"],
+                ] as const).map(([productType, label]) => (
+                  <label key={productType} className="flex cursor-pointer items-center gap-2 text-xs">
+                    <Checkbox
+                      checked={selectedProductTypes.includes(productType)}
+                      onCheckedChange={(checked) => toggleProductType(productType, checked === true)}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
               </div>
               <div className="text-xs text-muted-foreground">Период дашборда: {data.startDate} — {data.endDate}</div>
               {!executionBasisIds.length ? (
@@ -808,6 +895,7 @@ export default function CustomDashboardWidget({
               </div>
             ) : <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">Нерасписанных маршрутов за выбранный период нет.</p>
           ) : data.visualization !== "kpi"
+            && !data.metricKey.startsWith("records.")
             && !isExpenseExecution
             && !isBasisPlanFact
             && !isWarehousePlanFact
@@ -820,6 +908,22 @@ export default function CustomDashboardWidget({
               </p>
             ) : isMonthlyEconomics ? (
               <div className="space-y-3">
+                <WarehouseEconomyView
+                  rows={data.warehouseEconomySeries ?? []}
+                  warehouseOptions={warehouseOptions}
+                  selectedWarehouseIds={selectedWarehouseIds}
+                  selectedProductTypes={selectedProductTypes}
+                  visibleMetrics={selectedEconomyMetrics}
+                  periodFrom={data.startDate}
+                  periodTo={data.endDate}
+                  onWarehouseIdsChange={(ids) => {
+                    setSelectedWarehouseIds(ids);
+                    onConfigChange?.({ ...config, warehouseIds: ids });
+                  }}
+                  onProductTypesChange={(types) => onConfigChange?.({ ...config, productTypes: types })}
+                  onVisibleMetricsChange={(metrics) => onConfigChange?.({ ...config, visibleEconomyMetrics: metrics })}
+                />
+                <div hidden>
                 <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Режим графика остатков">
                   <span className="text-xs text-muted-foreground">График:</span>
                   {([
@@ -1041,6 +1145,7 @@ export default function CustomDashboardWidget({
                   План и факт показаны отдельно по каждому продукту; незаклассифицированный факт вынесен в строку «Без продукта».
                   Плановые записи относятся к керосину.
                 </p>
+                </div>
               </div>
             ) : data.visualization === "table" && comparisonSeriesLabels.length ? (
               <div className="max-h-52 overflow-auto">
@@ -1097,7 +1202,7 @@ export default function CustomDashboardWidget({
                           tick={{ fontSize: 10 }}
                           tickFormatter={(value) => formatValue(Number(value), data.unit)}
                         />
-                        <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
+                        <Tooltip formatter={(value, name) => [formatValue(Number(value), data.unit), name || data.metricLabel]} />
                         {comparisonSeriesLabels.map((label, index) => (
                           <Bar
                             key={label}
@@ -1111,7 +1216,7 @@ export default function CustomDashboardWidget({
                       </BarChart>
                     ) : data.visualization === "pie" ? (
                       <PieChart>
-                        <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
+                        <Tooltip formatter={(value, name) => [formatValue(Number(value), data.unit), name || data.metricLabel]} />
                         <Pie
                           data={visiblePieSeries}
                           dataKey="value"
@@ -1152,7 +1257,7 @@ export default function CustomDashboardWidget({
                             />
                           ))
                         ) : (
-                          <Line type="monotone" dataKey="value" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
+                          <Line type="monotone" dataKey="value" name={data.metricLabel} stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
                         )}
                       </LineChart>
                     ) : (
@@ -1164,8 +1269,8 @@ export default function CustomDashboardWidget({
                           tick={{ fontSize: 10 }}
                           tickFormatter={(value) => formatValue(Number(value), data.unit)}
                         />
-                        <Tooltip formatter={(value) => formatValue(Number(value), data.unit)} />
-                        <Bar dataKey="value" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
+                        <Tooltip formatter={(value, name) => [formatValue(Number(value), data.unit), name || data.metricLabel]} />
+                        <Bar dataKey="value" name={data.metricLabel} fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
                       </BarChart>
                     )}
                   </ResponsiveContainer>
