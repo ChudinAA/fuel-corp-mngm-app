@@ -152,15 +152,20 @@ const WIDGET_PRESETS: WidgetPreset[] = [
     title: "Экономика остатков",
     metricKey: "warehouse.monthly_stock_economics",
     name: "Экономика остатков",
-    description: "История остатков и себестоимости по месяцам.",
+    description: "Остаток на конец периода, себестоимость, план, факт, выделение и лимиты.",
   },
   {
-    title: "Нерасписанные маршруты",
-    metricKey: "logistics.unplanned_route_count",
-    name: "Нерасписанные маршруты",
-    description: "Маршруты, которым не назначили транспорт.",
-    breakdownBy: "time",
+    title: "План логистики на неделю",
+    metricKey: "logistics.weekly_plan_summary",
+    name: "Сводка плана логистики",
+    description: "Загруженные машины, объём и маршруты плана, включая нерасписанные.",
     groupBy: "week",
+  },
+  {
+    title: "Доходность по направлениям",
+    metricKey: "dashboard.directional_profitability",
+    name: "Доходность по направлениям",
+    description: "Прибыль к продаже отдельно по ОПТ, заправкам, зарубежу и перевозкам.",
   },
   {
     title: "Маржа по контрагентам",
@@ -312,6 +317,9 @@ export function CustomWidgetBuilderDialog({
   const [carrierIds, setCarrierIds] = useState<string[]>([]);
   const [vehicleIds, setVehicleIds] = useState<string[]>([]);
   const [counterpartyKeys, setCounterpartyKeys] = useState<string[]>([]);
+  const [visibleProfitDirections, setVisibleProfitDirections] = useState<Array<"opt" | "refueling" | "abroad" | "transportation">>([
+    "opt", "refueling", "abroad", "transportation",
+  ]);
   const [rowLimit, setRowLimit] = useState(10);
   const [visibleFields, setVisibleFields] = useState<string[]>([]);
   const [builderDimension, setBuilderDimension] = useState("");
@@ -418,7 +426,7 @@ export function CustomWidgetBuilderDialog({
       setProductTypes(Array.isArray(config.productTypes)
         ? config.productTypes.filter((item): item is "kerosene" | "pvkj" => item === "kerosene" || item === "pvkj")
         : ["warehouse.monthly_stock_economics", WAREHOUSE_PLAN_FACT_METRIC, BASIS_PLAN_FACT_METRIC, EXPENSE_EXECUTION_METRIC]
-          .includes(widget.metricKey)
+          .includes(widget.metricKey ?? "")
           ? ["kerosene", "pvkj"]
           : []);
       setBasisIds(Array.isArray(config.basisIds)
@@ -433,6 +441,12 @@ export function CustomWidgetBuilderDialog({
       setCounterpartyKeys(Array.isArray(config.counterpartyKeys)
         ? config.counterpartyKeys.filter((key): key is string => typeof key === "string")
         : []);
+      setVisibleProfitDirections(Array.isArray(config.visibleProfitDirections)
+        ? config.visibleProfitDirections.filter((key): key is "opt" | "refueling" | "abroad" | "transportation" =>
+          ["opt", "refueling", "abroad", "transportation"].includes(key))
+        : widget.metricKey === "dashboard.directional_profitability"
+          ? ["opt", "refueling", "abroad", "transportation"]
+          : []);
       setRowLimit(typeof config.rowLimit === "number" ? config.rowLimit : 10);
       setVisibleFields(Array.isArray(config.visibleFields)
         ? config.visibleFields.filter((field): field is string => typeof field === "string")
@@ -462,6 +476,7 @@ export function CustomWidgetBuilderDialog({
       setCarrierIds([]);
       setVehicleIds([]);
       setCounterpartyKeys([]);
+      setVisibleProfitDirections(["opt", "refueling", "abroad", "transportation"]);
       setBreakdownBy("");
       setComparisonMeasures([]);
       setRowLimit(10);
@@ -531,6 +546,7 @@ export function CustomWidgetBuilderDialog({
     ...(carrierIds.length ? { carrierIds } : {}),
     ...(vehicleIds.length ? { vehicleIds } : {}),
     ...(counterpartyKeys.length ? { counterpartyKeys } : {}),
+    ...(selectedMetric?.key === "dashboard.directional_profitability" ? { visibleProfitDirections } : {}),
     ...([EXPENSE_EXECUTION_METRIC, BASIS_PLAN_FACT_METRIC].includes(selectedMetric?.key ?? "") ? { basisIds } : {}),
     ...(selectedMetric?.periodType === "period" ? { groupBy } : {}),
   });
@@ -547,6 +563,9 @@ export function CustomWidgetBuilderDialog({
     setCarrierIds([]);
     setVehicleIds([]);
     setCounterpartyKeys([]);
+    setVisibleProfitDirections(metric.key === "dashboard.directional_profitability"
+      ? ["opt", "refueling", "abroad", "transportation"]
+      : []);
     setProductTypes(
       ["warehouse.monthly_stock_economics", WAREHOUSE_PLAN_FACT_METRIC, BASIS_PLAN_FACT_METRIC, EXPENSE_EXECUTION_METRIC].includes(metric.key)
         ? ["kerosene"]
@@ -562,7 +581,7 @@ export function CustomWidgetBuilderDialog({
     setVisualization(recommendedVisualization(metric));
     setUseRecommendedVisualization(true);
     if (metric.periodType === "records") {
-      setName(`Последние сделки · ${metric.label.replace(/^Последние записи:\\s*/, "")}`);
+      setName(`Последние сделки · ${metric.label.replace(/^Последние сделки:\\s*/, "")}`);
       setDescription(`Последние операции из раздела «${MODULE_LABELS[metric.module] ?? metric.module}».`);
     }
     setPreview(null);
@@ -588,6 +607,9 @@ export function CustomWidgetBuilderDialog({
     setCarrierIds([]);
     setVehicleIds([]);
     setCounterpartyKeys([]);
+    setVisibleProfitDirections(metric.key === "dashboard.directional_profitability"
+      ? ["opt", "refueling", "abroad", "transportation"]
+      : []);
     setRowLimit(10);
     setVisibleFields(metric.periodType === "records" ? metric.fields?.map((field) => field.key) ?? [] : []);
     setBuilderDimension(metric.fields?.find((field) => field.kind === "date" || field.kind === "dimension")?.key ?? "");
@@ -1382,6 +1404,30 @@ export function CustomWidgetBuilderDialog({
                       ))}
                     </div>
                     <p className="text-xs text-muted-foreground">Для новых виджетов выбран керосин; ПВКЖ можно добавить отдельно.</p>
+                  </div>
+                )}
+                {selectedMetric?.key === "dashboard.directional_profitability" && (
+                  <div className="grid gap-2 rounded-md border p-3">
+                    <Label>Направления</Label>
+                    <div className="flex flex-wrap gap-4">
+                      {([
+                        ["opt", "ОПТ"],
+                        ["refueling", "Заправка ВС"],
+                        ["abroad", "Зарубеж"],
+                        ["transportation", "Перевозка"],
+                      ] as const).map(([direction, label]) => (
+                        <label key={direction} className="flex cursor-pointer items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={visibleProfitDirections.includes(direction)}
+                            disabled={visibleProfitDirections.includes(direction) && visibleProfitDirections.length <= 1}
+                            onCheckedChange={(checked) => setVisibleProfitDirections((current) => checked
+                              ? [...new Set([...current, direction])]
+                              : current.filter((item) => item !== direction))}
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
                   </div>
                 )}
                 {isFleetMetric && (

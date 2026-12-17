@@ -449,10 +449,12 @@ test("dashboard configurations and templates remain personal and permission-filt
     "logistics.fleet_load_by_carrier",
     "logistics.plan_route_count",
     "logistics.unplanned_route_count",
+    "logistics.weekly_plan_summary",
     "opt.margin_percent",
     "refueling.margin_percent",
     "abroad.margin_percent",
     "logistics.margin_percent",
+    "dashboard.directional_profitability",
   ]) {
     assert.ok(customCatalog.body.some((item) => item.key === metricKey), `custom metric catalog should include ${metricKey}`);
   }
@@ -467,10 +469,12 @@ test("dashboard configurations and templates remain personal and permission-filt
     "logistics.fleet_load_by_carrier",
     "logistics.plan_route_count",
     "logistics.unplanned_route_count",
+    "logistics.weekly_plan_summary",
     "opt.margin_percent",
     "refueling.margin_percent",
     "abroad.margin_percent",
     "logistics.margin_percent",
+    "dashboard.directional_profitability",
   ]) {
     const preview = await api("/api/dashboard/widgets/custom/preview", {
       method: "POST",
@@ -661,6 +665,11 @@ test("dashboard configurations and templates remain personal and permission-filt
   );
   const warehouseKerosene = warehousePlanFact("Керосин");
   assert.deepEqual(
+    [warehouseKerosene.allocatedVolumeTonnes, warehouseKerosene.limitVolumeTonnes, warehouseKerosene.limitActive],
+    [0, 20, true],
+    "warehouse plan/fact should include the selected-period allocation and active storage limit",
+  );
+  assert.deepEqual(
     [warehouseKerosene.plannedIncomeTonnes, warehouseKerosene.actualIncomeTonnes,
       warehouseKerosene.plannedExpenseTonnes, warehouseKerosene.actualExpenseTonnes],
     [7, 5, 4, 2],
@@ -725,19 +734,19 @@ test("dashboard configurations and templates remain personal and permission-filt
     body: JSON.stringify({
       metricKey: "planning.plan_fact_by_warehouse",
       visualization: "table",
-      config: { ...customConfig, warehouseIds: Array.from({ length: 9 }, () => randomUUID()) },
+      config: { ...customConfig, warehouseIds: Array.from({ length: 11 }, () => randomUUID()) },
     }),
   });
-  assert.equal(tooManyPlanFactWarehouses.response.status, 400, "plan/fact selection must enforce the eight-warehouse limit in the API");
+  assert.equal(tooManyPlanFactWarehouses.response.status, 400, "plan/fact selection must enforce the ten-warehouse limit in the API");
   const tooManyPlanFactBases = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({
       metricKey: "planning.plan_fact_by_basis",
       visualization: "table",
-      config: { ...customConfig, basisIds: Array.from({ length: 9 }, () => randomUUID()) },
+      config: { ...customConfig, basisIds: Array.from({ length: 11 }, () => randomUUID()) },
     }),
   });
-  assert.equal(tooManyPlanFactBases.response.status, 400, "airport selection must enforce the eight-basis limit in the API");
+  assert.equal(tooManyPlanFactBases.response.status, 400, "airport selection must enforce the ten-basis limit in the API");
 
   const warehousePreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
@@ -778,10 +787,11 @@ test("dashboard configurations and templates remain personal and permission-filt
     method: "POST",
     body: JSON.stringify({
       metricKey: "warehouse.monthly_stock_economics",
-      visualization: "line",
+      visualization: "bar",
       config: {
-        historyFrom: "2025-04-01",
-        historyTo: "2026-03-31",
+        range: "custom",
+        from: "2026-03-01",
+        to: "2026-03-31",
         compareFrom: "2026-02-01",
         compareTo: "2026-02-28",
         warehouseIds: [warehouseRows.rows[0].id],
@@ -793,9 +803,8 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(monthlyStockComparison.response.status, 200);
   assert.equal(monthlyStockComparison.body.value, 3);
   assert.equal(monthlyStockComparison.body.previousPeriod.value, 2);
-  assert.equal(monthlyStockComparison.body.series.length, 12, "monthly stock history should provide a full year of points");
-  assert.equal(monthlyStockComparison.body.series[0].label, "2025-04");
-  assert.equal(monthlyStockComparison.body.series.at(-1).label, "2026-03");
+  assert.equal(monthlyStockComparison.body.series.length, 1, "warehouse economics should return the selected period snapshot");
+  assert.equal(monthlyStockComparison.body.series[0].label, "2026-03");
   const warehouseEconomics = monthlyStockComparison.body.warehouseEconomySeries.find(
     (item) => item.month === "2026-03" && item.warehouseId === warehouseRows.rows[0].id,
   );
@@ -811,6 +820,12 @@ test("dashboard configurations and templates remain personal and permission-filt
       stockTonnes: 3,
       averageCostPerTonne: 150,
       stockValue: 450,
+      plannedIncomeTonnes: 0,
+      plannedExpenseTonnes: 0,
+      actualIncomeTonnes: 2,
+      actualExpenseTonnes: 0,
+      incomeCompletionPercent: null,
+      expenseCompletionPercent: null,
     },
   );
   const selectedWarehouseWidget = await api("/api/dashboard/widgets/custom", {
@@ -1164,6 +1179,25 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(unplannedRoutesPreview.body.endDate, "2026-01-31");
   const lateUnplannedRoute = unplannedRoutesPreview.body.series.find((row) => row.label === "Аэропорт В → Аэропорт Г");
   assert.deepEqual([lateUnplannedRoute.periodStart, lateUnplannedRoute.periodEnd, lateUnplannedRoute.isLate], ["2026-01-08", "2026-01-09", true]);
+  const weeklySummaryPreview = await api("/api/dashboard/widgets/custom/preview", {
+    method: "POST",
+    body: JSON.stringify({
+      metricKey: "logistics.weekly_plan_summary",
+      visualization: "bar",
+      config: customConfig,
+    }),
+  });
+  assert.equal(weeklySummaryPreview.response.status, 200);
+  assert.deepEqual(
+    [
+      weeklySummaryPreview.body.weeklyPlanSummary.loadedVehicleCount,
+      weeklySummaryPreview.body.weeklyPlanSummary.plannedRouteCount,
+      weeklySummaryPreview.body.weeklyPlanSummary.plannedVolumeTonnes,
+      weeklySummaryPreview.body.weeklyPlanSummary.unplannedRoutes.length,
+    ],
+    [1, 3, 15, 1],
+    "the combined logistics summary should report assigned vehicles, plan volume, and unscheduled routes",
+  );
   const emptyUnplannedRoutesPreview = await api("/api/dashboard/widgets/custom/preview", {
     method: "POST",
     body: JSON.stringify({
@@ -2118,6 +2152,12 @@ test("dashboard configurations and templates remain personal and permission-filt
   assert.equal(recentRecordsData.response.status, 200);
   assert.equal(recentRecordsData.body.records.length, 1);
   assert.deepEqual(Object.keys(recentRecordsData.body.records[0]), ["buyer"]);
+  const switchedRecentRecords = await api(
+    `/api/dashboard/widget/${recentRecordsWidget.body.widgetKey}?recordMetricKey=records.refueling&rowLimit=1&visibleFields=aircraft`,
+  );
+  assert.equal(switchedRecentRecords.response.status, 200);
+  assert.equal(switchedRecentRecords.body.metricKey, "records.refueling");
+  assert.deepEqual(switchedRecentRecords.body.columns, [{ key: "aircraft", label: "Борт" }]);
   const periodRecentRecords = await api(
     `/api/dashboard/widget/${recentRecordsWidget.body.widgetKey}?rowLimit=50&visibleFields=date&range=custom&from=2026-01-01&to=2026-01-31`,
   );
@@ -2418,6 +2458,11 @@ test("dashboard configurations and templates remain personal and permission-filt
   const deniedRecentRecordsData = await api(`/api/dashboard/widget/${recentRecordsWidget.body.widgetKey}`);
   assert.equal(deniedRecentRecordsData.response.status, 403,
     "recent-record data must disappear when the viewer loses source permission");
+  const deniedOtherRecentRecordsData = await api(
+    `/api/dashboard/widget/${recentRecordsWidget.body.widgetKey}?recordMetricKey=records.exchange`,
+  );
+  assert.equal(deniedOtherRecentRecordsData.response.status, 403,
+    "live source switching must enforce permission for the selected record type");
   const deniedExchangeDealsBuilderData = await api(
     `/api/dashboard/widget/${exchangeDealsBuilderWidget.body.widgetKey}`,
   );

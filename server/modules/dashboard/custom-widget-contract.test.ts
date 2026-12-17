@@ -83,12 +83,18 @@ test("delivery carrier comparison only allows route-based averages or counts", (
   }).success, false);
 });
 
-test("planning execution accepts up to eight unique airport filters", () => {
+test("planning execution accepts up to ten unique airport filters", () => {
   const ids = Array.from({ length: 10 }, (_, index) => `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`);
   assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: ids }).success, true);
   assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: [...ids, "10000000-0000-4000-8000-000000000001"] }).success, false);
   assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: [ids[0], ids[0]] }).success, false);
   assert.equal(customWidgetConfigSchema.safeParse({ range: "month", basisIds: ids.join(",") }).success, true);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    visibleProfitDirections: "opt",
+  }).success, true);
+  assert.equal(customWidgetConfigSchema.safeParse({
+    visibleProfitDirections: ["opt", "opt"],
+  }).success, false);
   assert.equal(customWidgetSupportsBreakdown(getCustomWidgetMetric("planning.expense_execution_by_basis")!, "basis"), true);
   assert.equal(customWidgetSupportsBreakdown(getCustomWidgetMetric("planning.expense_execution_by_basis")!, "warehouse"), false);
   assert.equal(hasWidgetPermissions(

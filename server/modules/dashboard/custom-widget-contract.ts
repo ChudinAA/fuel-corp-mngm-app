@@ -199,7 +199,7 @@ export type CustomWidgetModule =
 export const CUSTOM_WIDGET_RECORD_SOURCES = [
   {
     key: "records.opt",
-    label: "Последние записи: ОПТ",
+    label: "Последние сделки: ОПТ",
     module: "opt",
     unit: "записей",
     periodType: "records",
@@ -217,7 +217,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.refueling",
-    label: "Последние записи: Заправки",
+    label: "Последние сделки: Заправки",
     module: "refueling",
     unit: "записей",
     periodType: "records",
@@ -236,7 +236,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.warehouse",
-    label: "Последние записи: Склады",
+    label: "Последние сделки: Склады",
     module: "warehouse",
     unit: "записей",
     periodType: "records",
@@ -254,7 +254,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.planning",
-    label: "Последние записи: Планирование",
+    label: "Последние сделки: Планирование",
     module: "planning",
     unit: "записей",
     periodType: "records",
@@ -271,7 +271,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.exchange",
-    label: "Последние записи: Биржа",
+    label: "Последние сделки: Биржа",
     module: "exchange",
     unit: "записей",
     periodType: "records",
@@ -288,7 +288,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.abroad",
-    label: "Последние записи: Зарубеж",
+    label: "Последние сделки: Зарубеж",
     module: "abroad",
     unit: "записей",
     periodType: "records",
@@ -307,7 +307,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.logistics",
-    label: "Последние записи: Перевозка",
+    label: "Последние сделки: Перевозка",
     module: "logistics",
     unit: "записей",
     periodType: "records",
@@ -324,7 +324,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.movement",
-    label: "Последние записи: Перемещения",
+    label: "Последние сделки: Перемещения",
     module: "movement",
     unit: "записей",
     periodType: "records",
@@ -343,7 +343,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.exchange_deals",
-    label: "Последние записи: Сделки Биржи",
+    label: "Последние сделки: Сделки Биржи",
     module: "exchange-deals",
     unit: "записей",
     periodType: "records",
@@ -377,7 +377,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.abroad_advances",
-    label: "Последние записи: Зарубежные авансы",
+    label: "Последние сделки: Зарубежные авансы",
     module: "abroad-advances",
     unit: "записей",
     periodType: "records",
@@ -394,7 +394,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.budget",
-    label: "Последние записи: БДР",
+    label: "Последние сделки: БДР",
     module: "budget",
     unit: "записей",
     periodType: "records",
@@ -410,7 +410,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.prices",
-    label: "Последние записи: Цены",
+    label: "Последние сделки: Цены",
     module: "prices",
     unit: "записей",
     periodType: "records",
@@ -427,7 +427,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.delivery",
-    label: "Последние записи: Доставка",
+    label: "Последние сделки: Доставка",
     module: "delivery",
     unit: "записей",
     periodType: "snapshot",
@@ -444,7 +444,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.lik_refueling",
-    label: "Последние записи: Заправки ЛИК",
+    label: "Последние сделки: Заправки ЛИК",
     module: "lik-refueling",
     unit: "записей",
     periodType: "records",
@@ -461,7 +461,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.lik_movement",
-    label: "Последние записи: Перемещения ЛИК",
+    label: "Последние сделки: Перемещения ЛИК",
     module: "lik-movement",
     unit: "записей",
     periodType: "records",
@@ -478,7 +478,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.equipment",
-    label: "Последние записи: Средства заправки",
+    label: "Последние сделки: Средства заправки",
     module: "equipment",
     unit: "записей",
     periodType: "records",
@@ -495,7 +495,7 @@ export const CUSTOM_WIDGET_RECORD_SOURCES = [
   },
   {
     key: "records.counterparties",
-    label: "Последние записи: Контрагенты",
+    label: "Последние сделки: Контрагенты",
     module: "counterparties",
     unit: "записей",
     periodType: "records",
@@ -764,6 +764,15 @@ export const CUSTOM_WIDGET_METRICS = [
     breakdowns: ["time"],
   },
   {
+    key: "logistics.weekly_plan_summary",
+    label: "Логистика: сводка плана за период",
+    module: "logistics",
+    unit: "машин",
+    periodType: "period",
+    requiredPermissions: ["transportation.view"],
+    breakdowns: [],
+  },
+  {
     key: "logistics.plan_route_volume_tonnes",
     label: "Логистика: объём маршрутов",
     module: "logistics",
@@ -825,6 +834,15 @@ export const CUSTOM_WIDGET_METRICS = [
     periodType: "period",
     requiredPermissions: ["opt.view", "refueling.view", "counterparties.view"],
     breakdowns: ["counterparty"],
+  },
+  {
+    key: "dashboard.directional_profitability",
+    label: "Доходность по направлениям",
+    module: "counterparties",
+    unit: "%",
+    periodType: "period",
+    requiredPermissions: ["opt.view", "refueling.view", "abroad.view", "transportation.view"],
+    breakdowns: [],
   },
   {
     key: "delivery.average_cost_per_tonne",
@@ -890,6 +908,7 @@ export const customWidgetConfigSchema = z.object({
     (value) => typeof value === "string" && value.trim() ? Number(value) : value,
     z.number().int().min(1).max(50),
   ).optional(),
+  recordMetricKey: z.string().regex(/^records\.[a-z_]+$/).optional(),
   visibleFields: z.preprocess(
     (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
     z.array(z.string().min(1).max(40)).min(1).max(12),
@@ -907,21 +926,30 @@ export const customWidgetConfigSchema = z.object({
   basisId: z.string().uuid().optional(),
   groupBy: z.enum(["day", "week", "month"]).optional(),
   breakdownBy: z.enum(["time", "basis", "warehouse", "seller", "status", "carrier", "counterparty"]).optional(),
-  carrierIds: z.array(z.string().uuid()).max(500).refine(
-    (ids) => new Set(ids).size === ids.length,
-    "Перевозчики не должны повторяться",
+  carrierIds: z.preprocess(
+    (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
+    z.array(z.string().uuid()).max(500).refine(
+      (ids) => new Set(ids).size === ids.length,
+      "Перевозчики не должны повторяться",
+    ),
   ).optional(),
-  vehicleIds: z.array(z.string().uuid()).max(500).refine(
-    (ids) => new Set(ids).size === ids.length,
-    "Машины не должны повторяться",
+  vehicleIds: z.preprocess(
+    (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
+    z.array(z.string().uuid()).max(500).refine(
+      (ids) => new Set(ids).size === ids.length,
+      "Машины не должны повторяться",
+    ),
   ).optional(),
   counterpartyKeys: z.array(z.string().regex(/^(customer|supplier):[0-9a-f-]{36}$/i)).max(500).refine(
     (keys) => new Set(keys).size === keys.length,
     "Контрагенты не должны повторяться",
   ).optional(),
-  warehouseIds: z.array(z.string().uuid()).max(500).refine(
-    (ids) => new Set(ids).size === ids.length,
-    "Склады не должны повторяться",
+  warehouseIds: z.preprocess(
+    (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
+    z.array(z.string().uuid()).max(500).refine(
+      (ids) => new Set(ids).size === ids.length,
+      "Склады не должны повторяться",
+    ),
   ).optional(),
   productTypes: z.preprocess(
     (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
@@ -931,6 +959,8 @@ export const customWidgetConfigSchema = z.object({
     ),
   ).optional(),
   stockSeriesMode: z.enum(["total", "warehouse_product"]).optional(),
+  chartVisible: z.boolean().optional(),
+  chartType: z.enum(["line", "bar", "pie"]).optional(),
   visibleEconomyMetrics: z.array(z.enum([
     "stockTonnes",
     "averageCostPerTonne",
@@ -946,6 +976,17 @@ export const customWidgetConfigSchema = z.object({
   ])).max(11).refine(
     (metrics) => new Set(metrics).size === metrics.length,
     "Показатели экономики не должны повторяться",
+  ).optional(),
+  visibleFleetMetrics: z.array(z.enum(["timeUtilizationPercent", "capacityUtilizationPercent"])).max(2).refine(
+    (metrics) => new Set(metrics).size === metrics.length,
+    "Показатели загрузки не должны повторяться",
+  ).optional(),
+  visibleProfitDirections: z.preprocess(
+    (value) => typeof value === "string" ? value.split(",").filter(Boolean) : value,
+    z.array(z.enum(["opt", "refueling", "abroad", "transportation"])).max(4).refine(
+      (directions) => new Set(directions).size === directions.length,
+      "Направления не должны повторяться",
+    ),
   ).optional(),
   builder: z.object({
     dimension: z.string().min(1).max(40),

@@ -14,7 +14,7 @@ import {
 } from "recharts";
 import { Fragment, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, ChevronDown, ChevronRight } from "lucide-react";
+import { Activity, BarChart3, ChevronDown, ChevronRight, Truck, Wrench } from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { PlanFactChart, type PlanFactPoint } from "../plan-fact-chart";
 import { WarehouseEconomyView } from "./warehouse-economy-view";
@@ -73,6 +73,17 @@ interface CustomWidgetData {
       expenseCompletionPercent: number | null;
     }>;
   }>;
+  weeklyPlanSummary?: {
+    loadedVehicleCount: number;
+    plannedRouteCount: number;
+    plannedVolumeTonnes: number;
+    unplannedRoutes: Array<{
+      label: string;
+      periodStart: string | null;
+      periodEnd: string | null;
+      isLate: boolean;
+    }>;
+  };
   series: Array<{
     label: string;
     value: number;
@@ -89,6 +100,10 @@ interface CustomWidgetData {
     stockValue?: number;
     averageCostPerTonne?: number;
     allocatedVolumeTonnes?: number;
+    limitVolumeTonnes?: number | null;
+    limitProductType?: "kerosene" | "pvkj" | null;
+    limitExpiresAt?: string | null;
+    limitActive?: boolean;
     plannedIncomeTonnes?: number;
     plannedExpenseTonnes?: number;
     actualIncomeTonnes?: number;
@@ -144,6 +159,18 @@ interface CustomWidgetData {
 interface CustomWidgetBasisOption {
   id: string;
   name: string;
+}
+
+interface CustomWidgetFleetOptions {
+  carriers: Array<{ id: string; name: string }>;
+  vehicles: Array<{ id: string; regNumber: string; carrierId: string | null; carrierName: string | null }>;
+}
+
+interface CustomWidgetRecordSourceOption {
+  key: string;
+  label: string;
+  periodType: string;
+  fields: Array<{ key: string; label: string }>;
 }
 
 function formatValue(value: number, unit: string) {
@@ -238,6 +265,12 @@ export default function CustomDashboardWidget({
   const [executionBasisIds, setExecutionBasisIds] = useState<string[]>(
     Array.isArray(config?.basisIds) ? config.basisIds.filter((id: unknown): id is string => typeof id === "string") : [],
   );
+  const [selectedCarrierIds, setSelectedCarrierIds] = useState<string[]>(
+    Array.isArray(config?.carrierIds) ? config.carrierIds.filter((id: unknown): id is string => typeof id === "string") : [],
+  );
+  const [selectedVehicleIds, setSelectedVehicleIds] = useState<string[]>(
+    Array.isArray(config?.vehicleIds) ? config.vehicleIds.filter((id: unknown): id is string => typeof id === "string") : [],
+  );
   const [stockSeriesMode, setStockSeriesMode] = useState<StockSeriesMode>(
     () => getStockSeriesMode(config?.stockSeriesMode),
   );
@@ -252,6 +285,7 @@ export default function CustomDashboardWidget({
   );
   const [expandedFleetCarriers, setExpandedFleetCarriers] = useState<Set<string>>(() => new Set());
   const [planFactFiltersOpen, setPlanFactFiltersOpen] = useState(false);
+  const [fleetFiltersOpen, setFleetFiltersOpen] = useState(false);
   const selectedProductTypes: Array<"kerosene" | "pvkj"> = Array.isArray(config?.productTypes)
     ? config.productTypes.filter((productType: unknown): productType is "kerosene" | "pvkj" =>
       productType === "kerosene" || productType === "pvkj")
@@ -259,8 +293,18 @@ export default function CustomDashboardWidget({
   const selectedEconomyMetrics = Array.isArray(config?.visibleEconomyMetrics)
     ? config.visibleEconomyMetrics.filter((key: unknown): key is string => typeof key === "string")
     : undefined;
+  const selectedProfitDirections: Array<"opt" | "refueling" | "abroad" | "transportation"> =
+    Array.isArray(config?.visibleProfitDirections)
+      ? config.visibleProfitDirections.filter((key: unknown): key is "opt" | "refueling" | "abroad" | "transportation" =>
+        key === "opt" || key === "refueling" || key === "abroad" || key === "transportation")
+      : ["opt", "refueling", "abroad", "transportation"];
+  const selectedFleetMetrics: Array<"timeUtilizationPercent" | "capacityUtilizationPercent"> =
+    Array.isArray(config?.visibleFleetMetrics)
+      ? config.visibleFleetMetrics.filter((key: unknown): key is "timeUtilizationPercent" | "capacityUtilizationPercent" =>
+        key === "timeUtilizationPercent" || key === "capacityUtilizationPercent")
+      : ["timeUtilizationPercent", "capacityUtilizationPercent"];
   const params = new URLSearchParams();
-  for (const key of ["range", "from", "to", "historyFrom", "historyTo", "basisId", "groupBy"] as const) {
+  for (const key of ["range", "from", "to", "historyFrom", "historyTo", "basisId", "groupBy", "recordMetricKey"] as const) {
     const value = config?.[key];
     if (!expenseExecutionConfig && typeof value === "string" && value) params.set(key, value);
   }
@@ -281,6 +325,23 @@ export default function CustomDashboardWidget({
   if (Array.isArray(config?.productTypes)) {
     for (const productType of config.productTypes) {
       if (productType === "kerosene" || productType === "pvkj") params.append("productTypes", productType);
+    }
+  }
+  if (Array.isArray(config?.carrierIds)) {
+    for (const id of config.carrierIds) {
+      if (typeof id === "string") params.append("carrierIds", id);
+    }
+  }
+  if (Array.isArray(config?.vehicleIds)) {
+    for (const id of config.vehicleIds) {
+      if (typeof id === "string") params.append("vehicleIds", id);
+    }
+  }
+  if (Array.isArray(config?.visibleProfitDirections)) {
+    for (const direction of config.visibleProfitDirections) {
+      if (["opt", "refueling", "abroad", "transportation"].includes(direction)) {
+        params.append("visibleProfitDirections", direction);
+      }
     }
   }
   if (monthlyEconomicsConfig) {
@@ -338,6 +399,15 @@ export default function CustomDashboardWidget({
   }, [config?.warehouseIds]);
 
   useEffect(() => {
+    setSelectedCarrierIds(Array.isArray(config?.carrierIds)
+      ? config.carrierIds.filter((id: unknown): id is string => typeof id === "string")
+      : []);
+    setSelectedVehicleIds(Array.isArray(config?.vehicleIds)
+      ? config.vehicleIds.filter((id: unknown): id is string => typeof id === "string")
+      : []);
+  }, [config?.carrierIds, config?.vehicleIds]);
+
+  useEffect(() => {
     setStockSeriesMode(getStockSeriesMode(config?.stockSeriesMode));
     setHiddenWarehouseProductSeries(getHiddenSeries(config?.hiddenWarehouseProductSeries));
     setHiddenComparisonSeries(getHiddenSeries(config?.hiddenComparisonSeries));
@@ -371,8 +441,49 @@ export default function CustomDashboardWidget({
       || query.data?.metricKey === "warehouse.monthly_stock_economics",
   });
   const warehouseOptions = warehouseOptionsQuery.data ?? [];
+  const fleetOptionsQuery = useQuery<CustomWidgetFleetOptions>({
+    queryKey: ["/api/dashboard/widgets/custom/fleet-options"],
+    queryFn: async () => {
+      const response = await fetch("/api/dashboard/widgets/custom/fleet-options", { credentials: "include" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(body?.message || "Не удалось загрузить перевозчиков и машины.");
+      return body as CustomWidgetFleetOptions;
+    },
+    enabled: query.data?.metricKey === FLEET_LOAD_METRIC,
+  });
+  const recordSourcesQuery = useQuery<CustomWidgetRecordSourceOption[]>({
+    queryKey: ["/api/dashboard/widgets/custom/catalog"],
+    queryFn: async () => {
+      const response = await fetch("/api/dashboard/widgets/custom/catalog", { credentials: "include" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(body?.message || "Не удалось загрузить доступные разделы.");
+      return (body as CustomWidgetRecordSourceOption[]).filter((source) => source.periodType === "records");
+    },
+    enabled: Boolean(query.data?.metricKey.startsWith("records.")),
+  });
 
   const data = query.data;
+  const chartVisible = typeof config?.chartVisible === "boolean"
+    ? config.chartVisible
+    : Boolean(data && ["line", "bar", "pie"].includes(data.visualization));
+  const supportsOnlyBars = Boolean(data && [
+    "planning.plan_fact_by_basis",
+    "planning.plan_fact_by_warehouse",
+    "planning.expense_execution_by_basis",
+    "warehouse.monthly_stock_economics",
+    "logistics.fleet_load_by_carrier",
+    "dashboard.directional_profitability",
+    UNPLANNED_ROUTES_METRIC,
+  ].includes(data.metricKey));
+  const chartType: "line" | "bar" | "pie" = supportsOnlyBars
+    ? "bar"
+    : config?.chartType === "line"
+    || config?.chartType === "pie"
+    || config?.chartType === "bar"
+    ? config.chartType
+    : data && ["line", "bar", "pie"].includes(data.visualization)
+      ? data.visualization as "line" | "bar" | "pie"
+      : "bar";
   const isMonthlyEconomics = monthlyEconomicsConfig || data?.metricKey === "warehouse.monthly_stock_economics";
   const isExpenseExecution = expenseExecutionConfig || data?.metricKey === EXPENSE_EXECUTION_METRIC;
   const isBasisPlanFact = basisPlanFactConfig || data?.metricKey === BASIS_PLAN_FACT_METRIC;
@@ -443,6 +554,18 @@ export default function CustomDashboardWidget({
     if (next.length === 0) return;
     onConfigChange?.({ ...config, productTypes: next });
   };
+  const toggleProfitDirection = (direction: "opt" | "refueling" | "abroad" | "transportation", checked: boolean) => {
+    const next = checked
+      ? [...new Set([...selectedProfitDirections, direction])]
+      : selectedProfitDirections.filter((item) => item !== direction);
+    if (next.length) onConfigChange?.({ ...config, visibleProfitDirections: next });
+  };
+  const toggleFleetMetric = (metric: "timeUtilizationPercent" | "capacityUtilizationPercent", checked: boolean) => {
+    const next = checked
+      ? [...new Set([...selectedFleetMetrics, metric])]
+      : selectedFleetMetrics.filter((item) => item !== metric);
+    onConfigChange?.({ ...config, visibleFleetMetrics: next });
+  };
   const togglePlanFactEntity = (id: string, selectedIds: string[], kind: "warehouseIds" | "basisIds") => {
     const next = selectedIds.includes(id)
       ? selectedIds.filter((selectedId) => selectedId !== id)
@@ -450,6 +573,19 @@ export default function CustomDashboardWidget({
     if (kind === "warehouseIds") setSelectedWarehouseIds(next);
     else setExecutionBasisIds(next);
     onConfigChange?.({ ...config, [kind]: next });
+  };
+  const toggleFleetFilter = (id: string, selectedIds: string[], kind: "carrierIds" | "vehicleIds") => {
+    const next = selectedIds.includes(id)
+      ? selectedIds.filter((selectedId) => selectedId !== id)
+      : [...selectedIds, id];
+    if (kind === "carrierIds") {
+      setSelectedCarrierIds(next);
+      setSelectedVehicleIds([]);
+      onConfigChange?.({ ...config, carrierIds: next, vehicleIds: [] });
+    } else {
+      setSelectedVehicleIds(next);
+      onConfigChange?.({ ...config, vehicleIds: next });
+    }
   };
   return (
     <BaseWidget
@@ -470,8 +606,72 @@ export default function CustomDashboardWidget({
         <p className="text-sm text-muted-foreground">Нет данных для выбранной настройки.</p>
       ) : (
         <div className="space-y-3">
+          {!data.metricKey.startsWith("records.")
+            && data.metricKey !== "logistics.weekly_plan_summary" && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border bg-muted/10 px-3 py-2">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium">
+                <Checkbox
+                  checked={chartVisible}
+                  onCheckedChange={(checked) => onConfigChange?.({
+                    ...config,
+                    chartVisible: checked === true,
+                    chartType,
+                  })}
+                />
+                <span>Показывать график</span>
+              </label>
+              {chartVisible && (
+                <label className="flex items-center gap-2 text-xs">
+                  <span className="text-muted-foreground">Вид:</span>
+                  <select
+                    aria-label="Тип графика виджета"
+                    className="h-8 rounded-md border bg-background px-2"
+                    value={chartType}
+                    onChange={(event) => onConfigChange?.({
+                      ...config,
+                      chartVisible: true,
+                      chartType: event.target.value as "line" | "bar" | "pie",
+                    })}
+                  >
+                    <option value="bar">Столбчатая диаграмма</option>
+                    {!supportsOnlyBars && <option value="line">Линейный график</option>}
+                    {!supportsOnlyBars && <option value="pie">Круговая диаграмма</option>}
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
           {data.metricKey.startsWith("records.") ? (
-            data.records?.length ? (
+            <>
+              <label className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-medium">Раздел сделок:</span>
+                <select
+                  aria-label="Раздел последних сделок"
+                  className="h-8 rounded-md border bg-background px-2"
+                  value={typeof config?.recordMetricKey === "string" ? config.recordMetricKey : data.metricKey}
+                  onChange={(event) => {
+                    const source = recordSourcesQuery.data?.find((item) => item.key === event.target.value);
+                    if (!source) return;
+                    onConfigChange?.({
+                      ...config,
+                      recordMetricKey: source.key,
+                      visibleFields: source.fields.map((field) => field.key),
+                    });
+                  }}
+                >
+                  {(recordSourcesQuery.data ?? []).map((source) => (
+                    <option key={source.key} value={source.key}>
+                      {source.label.replace(/^Последние сделки:\\s*/, "")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {recordSourcesQuery.isError && (
+                <p role="alert" className="text-xs text-destructive">
+                  Не удалось загрузить список разделов сделок.
+                </p>
+              )}
+            {data.records?.length ? (
               <div className="max-h-64 overflow-auto">
                 <table className="w-full text-sm">
                   <thead className="sticky top-0 bg-background text-left text-muted-foreground">
@@ -492,9 +692,10 @@ export default function CustomDashboardWidget({
               </div>
             ) : (
               <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
-                Записей пока нет.
+                Сделок за выбранный период нет.
               </p>
-            )
+            )}
+            </>
           ) : isBasisPlanFact || isWarehousePlanFact ? (
             <div className="space-y-3">
               <div className="grid gap-2">
@@ -546,7 +747,7 @@ export default function CustomDashboardWidget({
                   )}
                 </div>}
               </div>
-              {isWarehousePlanFact && (
+              {(isWarehousePlanFact || isBasisPlanFact) && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-muted/20 px-3 py-2" role="group" aria-label="Фильтр по продукту">
                   <span className="text-xs font-medium">Продукт:</span>
                   {([
@@ -568,7 +769,7 @@ export default function CustomDashboardWidget({
                 <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">
                   Выберите объекты, чтобы увидеть план и факт.
                 </p>
-              ) : data.visualization === "bar" && data.series.length ? (
+              ) : chartVisible && chartType === "bar" && data.series.length ? (
                 <PlanFactChart
                   series={data.series as PlanFactPoint[]}
                   mode="warehouse"
@@ -583,6 +784,8 @@ export default function CustomDashboardWidget({
                     <thead className="sticky top-0 bg-background text-left text-muted-foreground">
                       <tr>
                         <th className="p-2 font-medium">{isBasisPlanFact ? "Аэропорт · продукт" : "Склад · продукт"}</th>
+                        {isWarehousePlanFact && <th className="p-2 text-right font-medium">Выделено, т</th>}
+                        {isWarehousePlanFact && <th className="p-2 text-right font-medium">Лимит, т</th>}
                         <th className="p-2 text-right font-medium">Поступление, план / факт</th>
                         <th className="p-2 text-right font-medium">Исполнение</th>
                         <th className="p-2 text-right font-medium">Расход, план / факт</th>
@@ -593,6 +796,18 @@ export default function CustomDashboardWidget({
                       {data.series.map((point) => (
                         <tr key={point.label} className="border-t">
                           <td className="p-2">{point.label}</td>
+                          {isWarehousePlanFact && (
+                            <td className="p-2 text-right tabular-nums">{formatValue(point.allocatedVolumeTonnes ?? 0, "т")}</td>
+                          )}
+                          {isWarehousePlanFact && (
+                            <td className="p-2 text-right tabular-nums">
+                              {point.limitVolumeTonnes == null ? "—" : (
+                                <span title={point.limitExpiresAt ? `Срок действия до ${point.limitExpiresAt}` : undefined}>
+                                  {formatValue(point.limitVolumeTonnes, "т")}{point.limitActive ? "" : " · истёк"}
+                                </span>
+                              )}
+                            </td>
+                          )}
                           <td className="p-2 text-right tabular-nums">
                             {formatValue(point.plannedIncomeTonnes ?? 0, "т")} / {formatValue(point.actualIncomeTonnes ?? 0, "т")}
                           </td>
@@ -674,7 +889,7 @@ export default function CustomDashboardWidget({
                 <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">
                   Выберите аэропорты, чтобы увидеть исполнение плана.
                 </p>
-              ) : data.visualization === "bar" && data.series.length ? (
+              ) : chartVisible && chartType === "bar" && data.series.length ? (
                 <PlanFactChart
                   series={data.series as PlanFactPoint[]}
                   mode="expense"
@@ -710,7 +925,7 @@ export default function CustomDashboardWidget({
             </div>
           ) : isMonthlyEconomics ? (
             <p className="text-xs text-muted-foreground">История остатков следует периоду дашборда: {data.startDate} — {data.endDate}</p>
-          ) : data.visualization === "kpi" ? (
+          ) : data.visualization === "kpi" && !chartVisible ? (
             <div>
               <div className="text-3xl font-semibold">{formatValue(data.value, data.unit)}</div>
               <div className="mt-1 text-xs text-muted-foreground">{data.metricLabel} · {data.startDate} — {data.endDate}</div>
@@ -748,10 +963,117 @@ export default function CustomDashboardWidget({
           {data.metricKey === FLEET_LOAD_METRIC ? (
             data.series.length ? (
               <div className="space-y-2">
+                <div className="rounded-md border bg-muted/10">
+                  <button
+                    type="button"
+                    aria-expanded={fleetFiltersOpen}
+                    onClick={() => setFleetFiltersOpen((open) => !open)}
+                    className="flex min-h-10 w-full items-center justify-between px-3 text-left text-sm font-medium hover:bg-accent"
+                  >
+                    <span>Фильтры автопарка · перевозчики: {selectedCarrierIds.length || "все"} · машины: {selectedVehicleIds.length || "все"}</span>
+                    {fleetFiltersOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                  </button>
+                  {fleetFiltersOpen && (
+                    <div className="grid gap-4 border-t p-3 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold">Перевозчики</p>
+                        <button type="button" className="text-xs text-primary hover:underline" onClick={() => {
+                          setSelectedCarrierIds([]);
+                          setSelectedVehicleIds([]);
+                          onConfigChange?.({ ...config, carrierIds: [], vehicleIds: [] });
+                        }}>Все перевозчики</button>
+                        <div className="max-h-40 space-y-2 overflow-y-auto">
+                          {(fleetOptionsQuery.data?.carriers ?? []).map((carrier) => (
+                            <label key={carrier.id} className="flex cursor-pointer items-center gap-2 text-xs">
+                              <Checkbox
+                                checked={selectedCarrierIds.includes(carrier.id)}
+                                onCheckedChange={() => toggleFleetFilter(carrier.id, selectedCarrierIds, "carrierIds")}
+                              />
+                              <span>{carrier.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold">Машины</p>
+                        <button type="button" className="text-xs text-primary hover:underline" onClick={() => {
+                          setSelectedVehicleIds([]);
+                          onConfigChange?.({ ...config, vehicleIds: [] });
+                        }}>Все машины выбранных перевозчиков</button>
+                        <div className="max-h-40 space-y-2 overflow-y-auto">
+                          {(fleetOptionsQuery.data?.vehicles ?? [])
+                            .filter((vehicle) => !selectedCarrierIds.length || (vehicle.carrierId && selectedCarrierIds.includes(vehicle.carrierId)))
+                            .map((vehicle) => (
+                              <label key={vehicle.id} className="flex cursor-pointer items-center gap-2 text-xs">
+                                <Checkbox
+                                  checked={selectedVehicleIds.includes(vehicle.id)}
+                                  onCheckedChange={() => toggleFleetFilter(vehicle.id, selectedVehicleIds, "vehicleIds")}
+                                />
+                                <span>{vehicle.regNumber}{vehicle.carrierName ? ` · ${vehicle.carrierName}` : ""}</span>
+                              </label>
+                            ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
                 <div className="space-y-1 text-xs text-muted-foreground">
                   <p>Загрузка за период дашборда: {data.startDate} — {data.endDate}</p>
                   <p>Пересекающиеся маршруты учитываются один раз. Ремонт, ТО и другие ограничения вычитаются из доступного времени и вместимости.</p>
                 </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {[
+                    { label: "Машины на маршрутах", value: data.series.reduce((sum, item) => sum + (item.loadedVehicleCount ?? 0), 0), icon: Truck, tone: "text-blue-700" },
+                    { label: "Свободные машины", value: data.series.reduce((sum, item) => sum + (item.idleVehicleCount ?? 0), 0), icon: Activity, tone: "text-emerald-700" },
+                    { label: "Машины на ремонте или ТО", value: data.series.reduce((sum, item) => sum + (item.repairVehicleCount ?? 0) + (item.maintenanceVehicleCount ?? 0), 0), icon: Wrench, tone: "text-amber-700" },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <div key={item.label} className="flex items-center gap-3 rounded-md border bg-muted/20 p-3">
+                        <Icon className={`h-5 w-5 shrink-0 ${item.tone}`} aria-hidden="true" />
+                        <div>
+                          <p className="text-[11px] leading-tight text-muted-foreground">{item.label}</p>
+                          <p className="text-lg font-semibold tabular-nums">{item.value}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {chartVisible && chartType === "bar" && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-3 text-xs" role="group" aria-label="Показатели графика автопарка">
+                      {([
+                        ["timeUtilizationPercent", "Занятое время"],
+                        ["capacityUtilizationPercent", "Использование вместимости"],
+                      ] as const).map(([metric, label]) => (
+                        <label key={metric} className="flex items-center gap-2">
+                          <Checkbox
+                            checked={selectedFleetMetrics.includes(metric)}
+                            disabled={selectedFleetMetrics.includes(metric) && selectedFleetMetrics.length <= 1}
+                            onCheckedChange={(checked) => toggleFleetMetric(metric, checked === true)}
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                    <div className="h-48 w-full" role="img" aria-label="Загрузка времени и вместимости по перевозчикам">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={data.series} margin={{ top: 8, right: 10, bottom: 8, left: 4 }}>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                          <XAxis dataKey="label" tick={{ fontSize: 11, fontWeight: 700 }} />
+                          <YAxis width={52} tick={{ fontSize: 10 }} tickFormatter={(value) => `${formatDashboardNumber(value)}%`} />
+                          <Tooltip formatter={(value, name) => [`${formatDashboardNumber(Number(value))}%`, name]} />
+                          {selectedFleetMetrics.includes("timeUtilizationPercent") && (
+                            <Bar dataKey="timeUtilizationPercent" name="Занятое время" fill="#2563eb" radius={[4, 4, 0, 0]} />
+                          )}
+                          {selectedFleetMetrics.includes("capacityUtilizationPercent") && (
+                            <Bar dataKey="capacityUtilizationPercent" name="Использование вместимости" fill="#0f766e" radius={[4, 4, 0, 0]} />
+                          )}
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[720px] text-xs">
                     <thead className="sticky top-0 bg-background text-left text-muted-foreground">
@@ -868,10 +1190,114 @@ export default function CustomDashboardWidget({
                 </div>
               </div>
             ) : <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">Нет активных машин за выбранный период.</p>
+          ) : data.metricKey === "logistics.weekly_plan_summary" && data.weeklyPlanSummary ? (
+            <div className="space-y-3">
+              <div className="text-xs text-muted-foreground">План логистики · {data.startDate} — {data.endDate}</div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {[
+                  { label: "Машины с назначенными маршрутами", value: data.weeklyPlanSummary.loadedVehicleCount, unit: "шт." },
+                  { label: "Маршруты по плану", value: data.weeklyPlanSummary.plannedRouteCount, unit: "шт." },
+                  { label: "Объём по плану", value: data.weeklyPlanSummary.plannedVolumeTonnes, unit: "т" },
+                ].map((item) => (
+                  <div key={item.label} className="rounded-md border bg-muted/20 p-3">
+                    <p className="text-[11px] leading-tight text-muted-foreground">{item.label}</p>
+                    <p className="mt-1 text-xl font-semibold tabular-nums">{formatValue(item.value, item.unit)}</p>
+                  </div>
+                ))}
+              </div>
+              <section className="rounded-md border">
+                <header className="flex items-center justify-between gap-2 border-b px-3 py-2">
+                  <h4 className="text-sm font-semibold">Нерасписанные маршруты</h4>
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                    data.weeklyPlanSummary.unplannedRoutes.length
+                      ? "bg-amber-100 text-amber-900 dark:bg-amber-900/30 dark:text-amber-200"
+                      : "bg-emerald-100 text-emerald-900 dark:bg-emerald-900/30 dark:text-emerald-200"
+                  }`}>
+                    {data.weeklyPlanSummary.unplannedRoutes.length
+                      ? `${data.weeklyPlanSummary.unplannedRoutes.length} требуют назначения`
+                      : "Нет"}
+                  </span>
+                </header>
+                {data.weeklyPlanSummary.unplannedRoutes.length ? (
+                  <ul className="max-h-48 divide-y overflow-auto">
+                    {data.weeklyPlanSummary.unplannedRoutes.map((route, index) => (
+                      <li key={`${route.label}-${index}`} className="flex items-start justify-between gap-3 px-3 py-2 text-xs">
+                        <span className="min-w-0 font-medium">{route.label}</span>
+                        <span className="shrink-0 text-right text-muted-foreground">
+                          {route.periodStart ?? "Без даты"} — {route.periodEnd ?? "Без срока"}
+                          {route.isLate && <span className="ml-1 font-semibold text-destructive">Просрочен</span>}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="p-3 text-xs text-muted-foreground">Все маршруты периода назначены.</p>}
+              </section>
+            </div>
+          ) : data.metricKey === "dashboard.directional_profitability" ? (
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">Прибыль ÷ сумма продажи · {data.startDate} — {data.endDate}</p>
+              <div className="flex flex-wrap gap-x-4 gap-y-2 rounded-md bg-muted/20 px-3 py-2" role="group" aria-label="Направления доходности">
+                {([
+                  ["opt", "ОПТ"],
+                  ["refueling", "Заправка ВС"],
+                  ["abroad", "Зарубеж"],
+                  ["transportation", "Перевозка"],
+                ] as const).map(([direction, label]) => (
+                  <label key={direction} className="flex cursor-pointer items-center gap-2 text-xs">
+                    <Checkbox
+                      checked={selectedProfitDirections.includes(direction)}
+                      disabled={selectedProfitDirections.includes(direction) && selectedProfitDirections.length <= 1}
+                      onCheckedChange={(checked) => toggleProfitDirection(direction, checked === true)}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+              {chartVisible && chartType === "bar" && data.series.length ? (
+                <div className="h-48 w-full" role="img" aria-label="Доходность по направлениям, в процентах">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={data.series} margin={{ top: 8, right: 12, bottom: 8, left: 4 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 11, fontWeight: 700 }} />
+                      <YAxis width={52} tick={{ fontSize: 10 }} tickFormatter={(value) => `${formatDashboardNumber(value)}%`} />
+                      <Tooltip formatter={(value) => [`${formatDashboardNumber(Number(value))}%`, "Доходность"]} />
+                      <Bar dataKey="value" name="Доходность" fill="hsl(var(--primary))" radius={[5, 5, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : data.series.length ? (
+                <div className="overflow-x-auto rounded-md border">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/40 text-left">
+                      <tr><th className="p-2">Направление</th><th className="p-2 text-right">Доходность</th></tr>
+                    </thead>
+                    <tbody>{data.series.map((point) => (
+                      <tr key={point.label} className="border-t">
+                        <td className="p-2 font-medium">{point.label}</td>
+                        <td className="p-2 text-right font-semibold tabular-nums">{formatValue(point.value, "%")}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              ) : <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">Нет продаж за выбранный период.</p>}
+            </div>
           ) : data.metricKey === UNPLANNED_ROUTES_METRIC ? (
             data.series.length ? (
               <div className="space-y-2">
                 <p className="text-xs text-muted-foreground">Маршруты без расписания · {data.startDate} — {data.endDate}</p>
+                {chartVisible && chartType === "bar" && (
+                  <div className="h-56 w-full" role="img" aria-label="Нерасписанные маршруты по направлениям">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={data.series} layout="vertical" margin={{ top: 4, right: 16, bottom: 4, left: 12 }}>
+                        <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+                        <XAxis type="number" allowDecimals={false} tick={{ fontSize: 10 }} />
+                        <YAxis type="category" dataKey="label" width={170} tick={{ fontSize: 10 }} />
+                        <Tooltip formatter={(value) => [formatDashboardNumber(Number(value)), "Маршрутов"]} />
+                        <Bar dataKey="value" name="Маршруты без расписания" fill="#d97706" radius={[0, 4, 4, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
                 <div className="max-h-56 overflow-auto">
                   <table className="w-full text-xs">
                     <thead className="sticky top-0 bg-background text-left text-muted-foreground">
@@ -894,13 +1320,15 @@ export default function CustomDashboardWidget({
                 </div>
               </div>
             ) : <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">Нерасписанных маршрутов за выбранный период нет.</p>
-          ) : data.visualization !== "kpi"
+          ) : (chartVisible || data.visualization !== "kpi")
             && !data.metricKey.startsWith("records.")
             && !isExpenseExecution
             && !isBasisPlanFact
             && !isWarehousePlanFact
+            && data.metricKey !== "logistics.weekly_plan_summary"
+            && data.metricKey !== "dashboard.directional_profitability"
             && (
-            data.series.length === 0 ? (
+            data.series.length === 0 && !isMonthlyEconomics ? (
               <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
                 {data.metricKey.startsWith("logistics.plan_")
                   ? "Запланированных маршрутов за выбранный период нет."
@@ -914,6 +1342,7 @@ export default function CustomDashboardWidget({
                   selectedWarehouseIds={selectedWarehouseIds}
                   selectedProductTypes={selectedProductTypes}
                   visibleMetrics={selectedEconomyMetrics}
+                  showCharts={chartVisible && chartType === "bar"}
                   periodFrom={data.startDate}
                   periodTo={data.endDate}
                   onWarehouseIdsChange={(ids) => {
@@ -1147,7 +1576,7 @@ export default function CustomDashboardWidget({
                 </p>
                 </div>
               </div>
-            ) : data.visualization === "table" && comparisonSeriesLabels.length ? (
+            ) : !chartVisible && comparisonSeriesLabels.length ? (
               <div className="max-h-52 overflow-auto">
                 <table className="w-full text-sm">
                   <thead className="sticky top-0 bg-background text-left text-muted-foreground">
@@ -1168,7 +1597,7 @@ export default function CustomDashboardWidget({
                   </tbody>
                 </table>
               </div>
-            ) : data.visualization === "table" ? (
+            ) : !chartVisible ? (
               <div className="max-h-52 overflow-auto">
                 <table className="w-full text-sm">
                   <thead className="sticky top-0 bg-background text-left text-muted-foreground">
@@ -1193,7 +1622,7 @@ export default function CustomDashboardWidget({
               <div className="space-y-2">
                 <div className="h-52 w-full" role="group" aria-label={`${data.metricLabel} по периодам`}>
                   <ResponsiveContainer width="100%" height="100%">
-                    {data.visualization === "bar" && comparisonSeriesLabels.length ? (
+                    {chartType === "bar" && comparisonSeriesLabels.length ? (
                       <BarChart data={comparisonChartData} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" />
                         <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
@@ -1202,7 +1631,7 @@ export default function CustomDashboardWidget({
                           tick={{ fontSize: 10 }}
                           tickFormatter={(value) => formatValue(Number(value), data.unit)}
                         />
-                        <Tooltip formatter={(value, name) => [formatValue(Number(value), data.unit), name || data.metricLabel]} />
+                        <Tooltip formatter={(value, name) => [formatValue(Number(value), data.unit), !name || name === "value" ? data.metricLabel : name]} />
                         {comparisonSeriesLabels.map((label, index) => (
                           <Bar
                             key={label}
@@ -1214,9 +1643,9 @@ export default function CustomDashboardWidget({
                           />
                         ))}
                       </BarChart>
-                    ) : data.visualization === "pie" ? (
+                    ) : chartType === "pie" ? (
                       <PieChart>
-                        <Tooltip formatter={(value, name) => [formatValue(Number(value), data.unit), name || data.metricLabel]} />
+                        <Tooltip formatter={(value, name) => [formatValue(Number(value), data.unit), !name || name === "value" ? data.metricLabel : name]} />
                         <Pie
                           data={visiblePieSeries}
                           dataKey="value"
@@ -1233,7 +1662,7 @@ export default function CustomDashboardWidget({
                           ))}
                         </Pie>
                       </PieChart>
-                    ) : data.visualization === "line" ? (
+                    ) : chartType === "line" ? (
                       <LineChart data={comparisonSeriesLabels.length ? comparisonChartData : data.series} margin={{ top: 8, right: 10, bottom: 4, left: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" />
                         <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={16} />
@@ -1269,13 +1698,13 @@ export default function CustomDashboardWidget({
                           tick={{ fontSize: 10 }}
                           tickFormatter={(value) => formatValue(Number(value), data.unit)}
                         />
-                        <Tooltip formatter={(value, name) => [formatValue(Number(value), data.unit), name || data.metricLabel]} />
+                        <Tooltip formatter={(value, name) => [formatValue(Number(value), data.unit), !name || name === "value" ? data.metricLabel : name]} />
                         <Bar dataKey="value" name={data.metricLabel} fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
                       </BarChart>
                     )}
                   </ResponsiveContainer>
                 </div>
-                {data.visualization === "pie" ? (
+                {chartVisible && chartType === "pie" ? (
                   <CustomWidgetComparisonLegend
                     items={pieLegendItems}
                     hiddenKeys={hiddenPieSeries}

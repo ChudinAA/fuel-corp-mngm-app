@@ -694,17 +694,26 @@ export function registerDashboardRoutes(app: Express) {
           customWidgetId,
         );
         if (!customWidget) return res.status(404).json({ message: "Виджет не найден" });
-        const metric = getCustomWidgetMetric(customWidget.metricKey);
-        if (!metric) return res.status(404).json({ message: "Показатель виджета больше не поддерживается" });
-        if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
-          return res.status(403).json({ message: "Недостаточно прав для этого виджета" });
-        }
+        const storedMetric = getCustomWidgetMetric(customWidget.metricKey);
+        if (!storedMetric) return res.status(404).json({ message: "Показатель виджета больше не поддерживается" });
         const parsedConfig = customWidgetConfigSchema.safeParse({
           ...customWidget.defaultConfig,
           ...req.query,
         });
         if (!parsedConfig.success) {
           return res.status(400).json({ message: parsedConfig.error.issues[0]?.message ?? "Недопустимый фильтр" });
+        }
+        const requestedMetricKey = storedMetric.periodType === "records"
+          ? parsedConfig.data.recordMetricKey ?? storedMetric.key
+          : storedMetric.key;
+        const metric = getCustomWidgetMetric(requestedMetricKey);
+        if (!metric
+          || (storedMetric.periodType === "records" && metric.periodType !== "records")
+          || (storedMetric.periodType !== "records" && metric.key !== storedMetric.key)) {
+          return res.status(400).json({ message: "Для этого виджета нельзя выбрать указанный раздел записей" });
+        }
+        if (!hasWidgetPermissions([...metric.requiredPermissions], access.permissions, access.isSuperuser)) {
+          return res.status(403).json({ message: "Недостаточно прав для этого раздела записей" });
         }
         if (!customWidgetSupportsBreakdown(metric, parsedConfig.data.breakdownBy)) {
           return res.status(400).json({ message: "Для этого показателя недоступна выбранная группировка" });
@@ -715,7 +724,11 @@ export function registerDashboardRoutes(app: Express) {
           parsedConfig.data,
         );
         if (configError) return res.status(400).json({ message: configError });
-        const data = await storage.dashboard.getCustomWidgetData(customWidget, parsedConfig.data, userId);
+        const data = await storage.dashboard.getCustomWidgetData(
+          { ...customWidget, metricKey: metric.key },
+          parsedConfig.data,
+          userId,
+        );
         return res.json(data);
       }
 

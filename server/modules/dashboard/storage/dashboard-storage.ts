@@ -545,6 +545,7 @@ export class DashboardStorage implements IDashboardStorage {
         warehouseEconomySeries: result.warehouseEconomySeries,
       } : {}),
       ...("columns" in result ? { columns: result.columns, records: result.records } : {}),
+      ...("weeklyPlanSummary" in result ? { weeklyPlanSummary: result.weeklyPlanSummary } : {}),
       ...(previousPeriod ? {
         previousPeriod,
         changes: {

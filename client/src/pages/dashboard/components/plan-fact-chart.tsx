@@ -16,6 +16,8 @@ export interface PlanFactPoint {
   actualIncomeTonnes?: number;
   plannedExpenseTonnes?: number;
   actualExpenseTonnes?: number;
+  allocatedVolumeTonnes?: number | null;
+  limitVolumeTonnes?: number | null;
 }
 
 interface PlanFactChartProps {
@@ -58,6 +60,8 @@ export function PlanFactChart({
       actualIncomeTonnes: current?.actualIncomeTonnes ?? 0,
       plannedExpenseTonnes: current?.plannedExpenseTonnes ?? 0,
       actualExpenseTonnes: current?.actualExpenseTonnes ?? 0,
+      allocatedVolumeTonnes: current?.allocatedVolumeTonnes ?? null,
+      limitVolumeTonnes: current?.limitVolumeTonnes ?? null,
       comparisonPlannedIncomeTonnes: comparison?.plannedIncomeTonnes ?? 0,
       comparisonActualIncomeTonnes: comparison?.actualIncomeTonnes ?? 0,
       comparisonPlannedExpenseTonnes: comparison?.plannedExpenseTonnes ?? 0,
@@ -70,6 +74,8 @@ export function PlanFactChart({
         : 0,
     };
   });
+  const hasAllocatedVolume = series.some((point) => point.allocatedVolumeTonnes != null);
+  const hasWarehouseLimit = series.some((point) => point.limitVolumeTonnes != null);
   const primaryMonth = formatMonthLabel(primaryPeriodStart);
   const comparisonMonth = formatMonthLabel(comparisonPeriodStart);
   const formatTooltip = (value: unknown, name: string) => [
@@ -160,6 +166,12 @@ export function PlanFactChart({
                 <Line yAxisId="percent" type="monotone" dataKey="expenseCompletionPercent" name="Исполнение расходов" stroke={colors[3]} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 3 }} />
               </>
             )}
+            {mode === "warehouse" && hasAllocatedVolume && (
+              <Line yAxisId="tonnes" type="monotone" dataKey="allocatedVolumeTonnes" name="Выделенный объём" stroke="#0e7490" strokeWidth={2} strokeDasharray="3 3" dot={{ r: 3 }} />
+            )}
+            {mode === "warehouse" && hasWarehouseLimit && (
+              <Line yAxisId="tonnes" type="monotone" dataKey="limitVolumeTonnes" name="Лимит склада" stroke="#a16207" strokeWidth={2} strokeDasharray="2 4" dot={{ r: 3 }} />
+            )}
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -174,6 +186,18 @@ export function PlanFactChart({
             <span>{item.label}</span>
           </span>
         ))}
+        {mode === "warehouse" && hasAllocatedVolume && (
+          <span className="inline-flex items-center gap-1">
+            <span aria-hidden="true" className="h-0.5 w-3 shrink-0 border-t-2 border-dashed" style={{ borderColor: "#0e7490" }} />
+            <span>Выделенный объём</span>
+          </span>
+        )}
+        {mode === "warehouse" && hasWarehouseLimit && (
+          <span className="inline-flex items-center gap-1">
+            <span aria-hidden="true" className="h-0.5 w-3 shrink-0 border-t-2 border-dashed" style={{ borderColor: "#a16207" }} />
+            <span>Лимит склада</span>
+          </span>
+        )}
         <span className="inline-flex items-center gap-1">
           <span aria-hidden="true" className="h-0.5 w-3 shrink-0 border-t-2 border-dashed" style={{ borderColor: colors[3] }} />
           <span>Исполнение, %</span>

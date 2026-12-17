@@ -89,6 +89,7 @@ export function WarehouseEconomyView({
   selectedWarehouseIds,
   selectedProductTypes,
   visibleMetrics,
+  showCharts,
   periodFrom,
   periodTo,
   onWarehouseIdsChange,
@@ -100,6 +101,7 @@ export function WarehouseEconomyView({
   selectedWarehouseIds: string[];
   selectedProductTypes: Array<"kerosene" | "pvkj">;
   visibleMetrics?: string[];
+  showCharts: boolean;
   periodFrom: string;
   periodTo: string;
   onWarehouseIdsChange: (ids: string[]) => void;
@@ -245,7 +247,7 @@ export function WarehouseEconomyView({
         <span className="font-medium tabular-nums">{periodLabel}</span>
       </div>
 
-      {metricData.length > 0 ? (
+      {showCharts && metricData.length > 0 ? (
         <div className="grid gap-3 md:grid-cols-2">
           {metricData.map((metric) => (
             <section key={metric.key} className="min-w-0 rounded-md border p-2">
@@ -278,9 +280,9 @@ export function WarehouseEconomyView({
             </section>
           ))}
         </div>
-      ) : (
+      ) : showCharts ? (
         <p className="rounded-md border py-8 text-center text-sm text-muted-foreground">Включите показатели для графиков.</p>
-      )}
+      ) : null}
 
       <div className="overflow-x-auto rounded-md border">
         <table className="w-full min-w-max text-xs">
@@ -291,14 +293,16 @@ export function WarehouseEconomyView({
                 const metric = METRICS.find((item) => item.key === key)!;
                 return <th key={key} className="p-2 text-right font-semibold">{metric.label}, {metric.unit}</th>;
               })}
-              <th className="p-2 font-semibold">Лимит</th>
+              {!selected.includes("limitVolumeTonnes") && <th className="p-2 font-semibold">Лимит</th>}
             </tr>
           </thead>
           <tbody>
             {rows.flatMap((warehouse) => warehouse.products
               .filter((product) => selectedProductTypes.includes(product.productType))
-              .map((product) => (
-                <tr key={`${warehouse.warehouseId}:${product.productType}`} className="border-t">
+               .map((product) => {
+                 const firstVisibleProduct = warehouse.products.find((item) => selectedProductTypes.includes(item.productType));
+                 return (
+                 <tr key={`${warehouse.warehouseId}:${product.productType}`} className="border-t">
                   <td className="sticky left-0 bg-background p-2 font-medium">
                     {warehouse.warehouseName}
                     <span className="block text-[10px] font-normal text-muted-foreground">{productLabel(product.productType)}</span>
@@ -306,7 +310,7 @@ export function WarehouseEconomyView({
                   {selected.map((key) => {
                     const metric = METRICS.find((item) => item.key === key)!;
                     const value = key === "allocatedVolumeTonnes"
-                      ? product.productType === warehouse.products[0]?.productType ? warehouse.allocatedVolumeTonnes : null
+                      ? product.productType === firstVisibleProduct?.productType ? warehouse.allocatedVolumeTonnes : null
                       : key === "limitVolumeTonnes"
                         ? warehouse.limitProductType === product.productType ? warehouse.limitVolumeTonnes : null
                         : product[key as keyof EconomyProduct] as number | null;
@@ -316,13 +320,16 @@ export function WarehouseEconomyView({
                       </td>
                     );
                   })}
-                  <td className="whitespace-nowrap p-2 text-right tabular-nums">
-                    {warehouse.limitProductType === product.productType && warehouse.limitVolumeTonnes != null
-                      ? `${formatValue(warehouse.limitVolumeTonnes, "т")}${warehouse.limitActive ? "" : " · истёк"}`
-                      : "—"}
-                  </td>
+                  {!selected.includes("limitVolumeTonnes") && (
+                    <td className="whitespace-nowrap p-2 text-right tabular-nums">
+                      {warehouse.limitProductType === product.productType && warehouse.limitVolumeTonnes != null
+                        ? `${formatValue(warehouse.limitVolumeTonnes, "т")}${warehouse.limitActive ? "" : " · истёк"}`
+                        : "—"}
+                    </td>
+                  )}
                 </tr>
-              )))}
+                 );
+               }))}
             {!rows.length && (
               <tr><td colSpan={selected.length + 2} className="p-4 text-center text-muted-foreground">Нет данных по выбранным складам.</td></tr>
             )}
