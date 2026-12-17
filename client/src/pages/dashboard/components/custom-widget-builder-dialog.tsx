@@ -415,8 +415,12 @@ export function CustomWidgetBuilderDialog({
       setActiveStep(0);
       setName(widget.name);
       setDescription(widget.description ?? "");
-      setMetricKey(widget.metricKey ?? "");
-      setSelectedModule(widget.metricKey?.split(".")[0] ?? "");
+      const configuredRecordMetricKey = typeof config.recordMetricKey === "string"
+        && config.recordMetricKey.startsWith("records.")
+        ? config.recordMetricKey
+        : widget.metricKey;
+      setMetricKey(configuredRecordMetricKey ?? "");
+      setSelectedModule(configuredRecordMetricKey?.split(".")[0] ?? "");
       setVisualization(widget.visualization ?? "kpi");
       setGroupBy((config.groupBy as "day" | "week" | "month") ?? "day");
       setBreakdownBy((config.breakdownBy as "time" | "basis" | "warehouse" | "seller" | "status" | "carrier" | "counterparty") ?? "");
@@ -516,10 +520,13 @@ export function CustomWidgetBuilderDialog({
   }, [builderDimensions, builderDimension, builderMeasures, isBuilderSource]);
 
   useEffect(() => {
-    if (selectedMetric?.periodType === "records" && visibleFields.length === 0) {
-      setVisibleFields(selectedMetric.fields?.map((field) => field.key) ?? []);
-    }
-  }, [selectedMetric, visibleFields.length]);
+    if (selectedMetric?.periodType !== "records") return;
+    const availableFields = selectedMetric.fields?.map((field) => field.key) ?? [];
+    setVisibleFields((current) => {
+      const validFields = current.filter((field) => availableFields.includes(field));
+      return validFields.length ? validFields : availableFields;
+    });
+  }, [selectedMetric]);
 
   const buildConfig = () => ({
     ...(isBuilderSource ? {
@@ -1137,35 +1144,53 @@ export function CustomWidgetBuilderDialog({
                     </div>
                   </div>
                 ) : selectedMetric?.periodType === "records" ? (
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-4">
                     <div className="grid gap-2">
-                      <Label>Число последних строк</Label>
-                      <Select value={String(rowLimit)} onValueChange={(value) => { setRowLimit(Number(value)); setPreview(null); }}>
-                        <SelectTrigger aria-label="Число строк"><SelectValue /></SelectTrigger>
+                      <Label>Таблица сделок</Label>
+                      <Select value={metricKey} onValueChange={selectMetricByKey}>
+                        <SelectTrigger aria-label="Таблица последних сделок" data-testid="custom-widget-record-source">
+                          <SelectValue placeholder="Выберите таблицу" />
+                        </SelectTrigger>
                         <SelectContent>
-                          {[5, 10, 20, 50].map((count) => <SelectItem key={count} value={String(count)}>{count} строк</SelectItem>)}
+                          {operationRecordMetrics.map((metric) => (
+                            <SelectItem key={metric.key} value={metric.key}>
+                              {metric.label.replace(/^Последние сделки:\s*/, "")}
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
+                      <p className="text-xs text-muted-foreground">Список полей ниже соответствует выбранной таблице.</p>
                     </div>
-                    <div className="grid gap-2">
-                      <Label>Видимые поля</Label>
-                      <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
-                        {(selectedMetric.fields ?? []).map((field) => (
-                          <label key={field.key} className="flex cursor-pointer items-center gap-2 text-sm">
-                            <Checkbox
-                              checked={visibleFields.includes(field.key)}
-                              onCheckedChange={(checked) => {
-                                setVisibleFields((current) => checked
-                                  ? [...current, field.key]
-                                  : current.filter((key) => key !== field.key));
-                                setPreview(null);
-                              }}
-                            />
-                            <span>{field.label}</span>
-                          </label>
-                        ))}
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="grid gap-2">
+                        <Label>Число последних строк</Label>
+                        <Select value={String(rowLimit)} onValueChange={(value) => { setRowLimit(Number(value)); setPreview(null); }}>
+                          <SelectTrigger aria-label="Число строк"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            {[5, 10, 20, 50].map((count) => <SelectItem key={count} value={String(count)}>{count} строк</SelectItem>)}
+                          </SelectContent>
+                        </Select>
                       </div>
-                      {!visibleFields.length && <p role="alert" className="text-xs text-destructive">Выберите хотя бы одно поле.</p>}
+                      <div className="grid gap-2">
+                        <Label>Видимые поля</Label>
+                        <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+                          {(selectedMetric.fields ?? []).map((field) => (
+                            <label key={field.key} className="flex cursor-pointer items-center gap-2 text-sm">
+                              <Checkbox
+                                checked={visibleFields.includes(field.key)}
+                                onCheckedChange={(checked) => {
+                                  setVisibleFields((current) => checked
+                                    ? [...current, field.key]
+                                    : current.filter((key) => key !== field.key));
+                                  setPreview(null);
+                                }}
+                              />
+                              <span>{field.label}</span>
+                            </label>
+                          ))}
+                        </div>
+                        {!visibleFields.length && <p role="alert" className="text-xs text-destructive">Выберите хотя бы одно поле.</p>}
+                      </div>
                     </div>
                   </div>
                 ) : selectedMetric?.periodType === "snapshot" || selectedMetric?.periodType === "monthly_snapshot" ? (

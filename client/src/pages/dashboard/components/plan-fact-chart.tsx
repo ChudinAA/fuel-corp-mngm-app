@@ -2,6 +2,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  LabelList,
   Line,
   ResponsiveContainer,
   Tooltip,
@@ -9,16 +10,9 @@ import {
   YAxis,
 } from "recharts";
 import { formatDashboardNumber } from "../dashboard-value-formatting";
-
-export interface PlanFactPoint {
-  label: string;
-  plannedIncomeTonnes?: number;
-  actualIncomeTonnes?: number;
-  plannedExpenseTonnes?: number;
-  actualExpenseTonnes?: number;
-  allocatedVolumeTonnes?: number | null;
-  limitVolumeTonnes?: number | null;
-}
+import { buildPlanFactChartData, formatPlanFactTooltipValue } from "./plan-fact-chart-data";
+import type { PlanFactPoint } from "./plan-fact-chart-data";
+export type { PlanFactPoint } from "./plan-fact-chart-data";
 
 interface PlanFactChartProps {
   series: PlanFactPoint[];
@@ -48,40 +42,18 @@ export function PlanFactChart({
   comparisonPeriodStart,
 }: PlanFactChartProps) {
   const hasComparison = comparisonSeries !== undefined;
-  const comparisonByLabel = new Map((comparisonSeries ?? []).map((point) => [point.label, point]));
-  const primaryByLabel = new Map(series.map((point) => [point.label, point]));
-  const labels = [...new Set([...series.map((point) => point.label), ...(comparisonSeries ?? []).map((point) => point.label)])];
-  const chartData = labels.map((label) => {
-    const current = primaryByLabel.get(label);
-    const comparison = comparisonByLabel.get(label);
-    return {
-      label,
-      plannedIncomeTonnes: current?.plannedIncomeTonnes ?? 0,
-      actualIncomeTonnes: current?.actualIncomeTonnes ?? 0,
-      plannedExpenseTonnes: current?.plannedExpenseTonnes ?? 0,
-      actualExpenseTonnes: current?.actualExpenseTonnes ?? 0,
-      allocatedVolumeTonnes: current?.allocatedVolumeTonnes ?? null,
-      limitVolumeTonnes: current?.limitVolumeTonnes ?? null,
-      comparisonPlannedIncomeTonnes: comparison?.plannedIncomeTonnes ?? 0,
-      comparisonActualIncomeTonnes: comparison?.actualIncomeTonnes ?? 0,
-      comparisonPlannedExpenseTonnes: comparison?.plannedExpenseTonnes ?? 0,
-      comparisonActualExpenseTonnes: comparison?.actualExpenseTonnes ?? 0,
-      incomeCompletionPercent: current?.plannedIncomeTonnes
-        ? ((current.actualIncomeTonnes ?? 0) / current.plannedIncomeTonnes) * 100
-        : 0,
-      expenseCompletionPercent: current?.plannedExpenseTonnes
-        ? ((current.actualExpenseTonnes ?? 0) / current.plannedExpenseTonnes) * 100
-        : 0,
-    };
-  });
-  const hasAllocatedVolume = series.some((point) => point.allocatedVolumeTonnes != null);
+  const chartData = buildPlanFactChartData(series, comparisonSeries);
+  const hasAllocatedVolume = series.some((point) => (point.allocatedVolumeTonnes ?? 0) > 0);
   const hasWarehouseLimit = series.some((point) => point.limitVolumeTonnes != null);
   const primaryMonth = formatMonthLabel(primaryPeriodStart);
   const comparisonMonth = formatMonthLabel(comparisonPeriodStart);
-  const formatTooltip = (value: unknown, name: string) => [
-    `${formatDashboardNumber(value as number | string)}${name.includes("исполнения") ? "%" : " т"}`,
-    name,
-  ] as const;
+  const formatTooltip = formatPlanFactTooltipValue;
+  const formatPercentLabel = (value: unknown) => value == null
+    ? ""
+    : `${formatDashboardNumber(value as number | string)}%`;
+  const formatTonnesLabel = (value: unknown) => value == null || Number(value) <= 0
+    ? ""
+    : `${formatDashboardNumber(value as number | string)} т`;
   const periodName = (measure: string, month: string) => `${measure}${month ? ` · ${month}` : ""}`;
   const chartLabel = mode === "expense"
     ? "Сравнение плана и факта расходов"
@@ -135,7 +107,10 @@ export function PlanFactChart({
               tickFormatter={(value) => `${formatDashboardNumber(value)}%`}
               domain={[0, "auto"]}
             />
-            <Tooltip formatter={formatTooltip} />
+            <Tooltip
+              formatter={formatTooltip}
+              labelFormatter={(label) => `${mode === "expense" ? "Аэропорт" : "Склад"}: ${label}`}
+            />
             {mode === "expense" ? (
               <>
                 <Bar yAxisId="tonnes" dataKey="plannedExpenseTonnes" name={periodName("План расходов", primaryMonth)} fill={colors[0]} radius={[3, 3, 0, 0]} />
@@ -146,7 +121,9 @@ export function PlanFactChart({
                     <Bar yAxisId="tonnes" dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill={colors[1]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
                   </>
                 )}
-                <Line yAxisId="percent" type="monotone" dataKey="expenseCompletionPercent" name="Исполнение расходов" stroke={colors[3]} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 3 }} />
+                <Line yAxisId="percent" type="monotone" dataKey="expenseCompletionPercent" name="Исполнение расходов" stroke={colors[3]} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 4 }}>
+                  <LabelList dataKey="expenseCompletionPercent" position="top" formatter={formatPercentLabel} fill={colors[3]} fontSize={10} fontWeight={700} />
+                </Line>
               </>
             ) : (
               <>
@@ -162,12 +139,18 @@ export function PlanFactChart({
                     <Bar yAxisId="tonnes" dataKey="comparisonActualExpenseTonnes" name={periodName("Факт расходов", comparisonMonth)} fill={colors[3]} fillOpacity={0.48} radius={[3, 3, 0, 0]} />
                   </>
                 )}
-                <Line yAxisId="percent" type="monotone" dataKey="incomeCompletionPercent" name="Исполнение поступлений" stroke={colors[0]} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 3 }} />
-                <Line yAxisId="percent" type="monotone" dataKey="expenseCompletionPercent" name="Исполнение расходов" stroke={colors[3]} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 3 }} />
+                <Line yAxisId="percent" type="monotone" dataKey="incomeCompletionPercent" name="Исполнение поступлений" stroke={colors[0]} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 4 }}>
+                  <LabelList dataKey="incomeCompletionPercent" position="top" formatter={formatPercentLabel} fill={colors[0]} fontSize={10} fontWeight={700} />
+                </Line>
+                <Line yAxisId="percent" type="monotone" dataKey="expenseCompletionPercent" name="Исполнение расходов" stroke={colors[3]} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 4 }}>
+                  <LabelList dataKey="expenseCompletionPercent" position="top" formatter={formatPercentLabel} fill={colors[3]} fontSize={10} fontWeight={700} />
+                </Line>
               </>
             )}
             {mode === "warehouse" && hasAllocatedVolume && (
-              <Line yAxisId="tonnes" type="monotone" dataKey="allocatedVolumeTonnes" name="Выделенный объём" stroke="#0e7490" strokeWidth={2} strokeDasharray="3 3" dot={{ r: 3 }} />
+              <Line yAxisId="tonnes" type="monotone" dataKey="allocatedVolumeTonnes" name="Выделенный объём" stroke="#0e7490" strokeWidth={2} strokeDasharray="3 3" dot={{ r: 4 }}>
+                <LabelList dataKey="allocatedVolumeTonnes" position="top" formatter={formatTonnesLabel} fill="#0e7490" fontSize={10} fontWeight={700} />
+              </Line>
             )}
             {mode === "warehouse" && hasWarehouseLimit && (
               <Line yAxisId="tonnes" type="monotone" dataKey="limitVolumeTonnes" name="Лимит склада" stroke="#a16207" strokeWidth={2} strokeDasharray="2 4" dot={{ r: 3 }} />

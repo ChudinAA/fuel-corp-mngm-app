@@ -73,6 +73,15 @@ const DEFAULT_VISIBLE_METRICS: EconomyMetricKey[] = [
   "limitVolumeTonnes",
 ];
 
+function emptyMetricMessage(metric: EconomyMetricKey) {
+  if (metric === "allocatedVolumeTonnes") return "Для выбранных складов не задан выделенный объём.";
+  if (metric === "limitVolumeTonnes") return "Для выбранного продукта лимит не задан.";
+  if (metric === "averageCostPerTonne" || metric === "stockValue") {
+    return "Нет сохранённых данных о себестоимости для выбранного периода.";
+  }
+  return "Нет значений по выбранным складам и продуктам за этот период.";
+}
+
 function formatValue(value: number | null | undefined, unit: string) {
   if (value == null || !Number.isFinite(value)) return "—";
   const digits = unit === "₽" ? 0 : 2;
@@ -275,7 +284,7 @@ export function WarehouseEconomyView({
                   </ResponsiveContainer>
                 </div>
               ) : (
-                <p className="py-8 text-center text-xs text-muted-foreground">Нет данных за выбранный период.</p>
+                <p className="py-8 text-center text-xs text-muted-foreground">{emptyMetricMessage(metric.key)}</p>
               )}
             </section>
           ))}
@@ -331,7 +340,15 @@ export function WarehouseEconomyView({
                  );
                }))}
             {!rows.length && (
-              <tr><td colSpan={selected.length + 2} className="p-4 text-center text-muted-foreground">Нет данных по выбранным складам.</td></tr>
+              <tr>
+                <td colSpan={selected.length + 2} className="p-4 text-center text-muted-foreground">
+                  {!warehouseOptions.length
+                    ? "Нет доступных активных складов для вашей роли."
+                    : selectedWarehouseIds.length && !selectedWarehouseIds.some((id) => warehouseOptions.some((item) => item.id === id))
+                      ? "Выбранные склады недоступны или отключены."
+                      : "Сервер не вернул детализацию остатков для выбранных складов и периода."}
+                </td>
+              </tr>
             )}
           </tbody>
         </table>

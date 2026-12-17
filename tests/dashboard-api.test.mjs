@@ -828,6 +828,27 @@ test("dashboard configurations and templates remain personal and permission-filt
       expenseCompletionPercent: null,
     },
   );
+  const warehouseEconomicsWidget = await api("/api/dashboard/widgets/custom", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Экономика остатков без режима в сохранённой настройке",
+      metricKey: "warehouse.monthly_stock_economics",
+      visualization: "bar",
+      defaultConfig: {
+        warehouseIds: [warehouseRows.rows[0].id],
+        productTypes: ["kerosene"],
+      },
+    }),
+  });
+  assert.equal(warehouseEconomicsWidget.response.status, 201);
+  const warehouseEconomicsWidgetData = await api(
+    `/api/dashboard/widget/${warehouseEconomicsWidget.body.widgetKey}?range=custom&from=2026-03-01&to=2026-03-31&warehouseIds=${warehouseRows.rows[0].id}&productTypes=kerosene&stockSeriesMode=warehouse_product`,
+  );
+  assert.equal(warehouseEconomicsWidgetData.response.status, 200);
+  assert.ok(
+    warehouseEconomicsWidgetData.body.warehouseEconomySeries?.some((item) => item.warehouseId === warehouseRows.rows[0].id),
+    "the dashboard query mode must return detailed warehouse economy rows even when the saved config has no mode",
+  );
   const selectedWarehouseWidget = await api("/api/dashboard/widgets/custom", {
     method: "POST",
     body: JSON.stringify({

@@ -14,11 +14,21 @@ import {
 } from "recharts";
 import { Fragment, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, BarChart3, ChevronDown, ChevronRight, Truck, Wrench } from "lucide-react";
+import {
+  Activity,
+  BarChart3,
+  ChevronDown,
+  ChevronRight,
+  LineChart as LineChartIcon,
+  PieChart as PieChartIcon,
+  Truck,
+  Wrench,
+} from "lucide-react";
 import { BaseWidget } from "../base-widget";
 import { PlanFactChart, type PlanFactPoint } from "../plan-fact-chart";
 import { WarehouseEconomyView } from "./warehouse-economy-view";
 import { CustomWidgetComparisonLegend } from "../custom-widget-comparison-legend";
+import { getNextChartControlState, type DashboardChartType } from "../chart-control-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -164,13 +174,6 @@ interface CustomWidgetBasisOption {
 interface CustomWidgetFleetOptions {
   carriers: Array<{ id: string; name: string }>;
   vehicles: Array<{ id: string; regNumber: string; carrierId: string | null; carrierName: string | null }>;
-}
-
-interface CustomWidgetRecordSourceOption {
-  key: string;
-  label: string;
-  periodType: string;
-  fields: Array<{ key: string; label: string }>;
 }
 
 function formatValue(value: number, unit: string) {
@@ -354,8 +357,11 @@ export default function CustomDashboardWidget({
       params.set("compareFrom", dashboardPeriod.compareFrom);
       params.set("compareTo", dashboardPeriod.compareTo);
     }
-    params.set("stockSeriesMode", stockSeriesMode);
   }
+  // Older dashboard instances may not have metricKey in their local config.
+  // Always request the selected mode so stock-economy detail rows are returned
+  // even when the metric is only known from the widget definition.
+  params.set("stockSeriesMode", stockSeriesMode);
   if (expenseExecutionConfig) {
     params.set("range", "custom");
     if (dashboardPeriod?.from) params.set("from", dashboardPeriod.from);
@@ -451,17 +457,6 @@ export default function CustomDashboardWidget({
     },
     enabled: query.data?.metricKey === FLEET_LOAD_METRIC,
   });
-  const recordSourcesQuery = useQuery<CustomWidgetRecordSourceOption[]>({
-    queryKey: ["/api/dashboard/widgets/custom/catalog"],
-    queryFn: async () => {
-      const response = await fetch("/api/dashboard/widgets/custom/catalog", { credentials: "include" });
-      const body = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(body?.message || "Не удалось загрузить доступные разделы.");
-      return (body as CustomWidgetRecordSourceOption[]).filter((source) => source.periodType === "records");
-    },
-    enabled: Boolean(query.data?.metricKey.startsWith("records.")),
-  });
-
   const data = query.data;
   const chartVisible = typeof config?.chartVisible === "boolean"
     ? config.chartVisible
@@ -608,69 +603,46 @@ export default function CustomDashboardWidget({
         <div className="space-y-3">
           {!data.metricKey.startsWith("records.")
             && data.metricKey !== "logistics.weekly_plan_summary" && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border bg-muted/10 px-3 py-2">
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium">
-                <Checkbox
-                  checked={chartVisible}
-                  onCheckedChange={(checked) => onConfigChange?.({
-                    ...config,
-                    chartVisible: checked === true,
-                    chartType,
-                  })}
-                />
-                <span>Показывать график</span>
-              </label>
-              {chartVisible && (
-                <label className="flex items-center gap-2 text-xs">
-                  <span className="text-muted-foreground">Вид:</span>
-                  <select
-                    aria-label="Тип графика виджета"
-                    className="h-8 rounded-md border bg-background px-2"
-                    value={chartType}
-                    onChange={(event) => onConfigChange?.({
+            <div className="flex items-center justify-end gap-1" role="group" aria-label="Вид графика">
+              <span className="sr-only">График: выберите вид или отключите его</span>
+              {([
+                { type: "bar", label: "Столбчатая диаграмма", Icon: BarChart3 },
+                { type: "line", label: "Линейный график", Icon: LineChartIcon },
+                { type: "pie", label: "Круговая диаграмма", Icon: PieChartIcon },
+              ] as const).map(({ type, label, Icon }) => {
+                const disabled = type !== "bar" && supportsOnlyBars;
+                const selected = chartVisible && chartType === type;
+                const selectedTone = type === "bar"
+                  ? "border-sky-600 bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300"
+                  : type === "line"
+                    ? "border-emerald-600 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    : "border-violet-600 bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300";
+                return (
+                  <button
+                    key={type}
+                    type="button"
+                    title={disabled ? `${label} недоступен для этого виджета` : label}
+                    aria-label={disabled ? `${label}, недоступен` : `${selected ? "Выключить" : "Включить"}: ${label}`}
+                    aria-pressed={selected}
+                    disabled={disabled}
+                    onClick={() => onConfigChange?.({
                       ...config,
-                      chartVisible: true,
-                      chartType: event.target.value as "line" | "bar" | "pie",
+                      ...getNextChartControlState(chartVisible, chartType, type as DashboardChartType),
                     })}
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+                      selected
+                        ? selectedTone
+                        : "border-transparent text-muted-foreground hover:border-border hover:bg-accent hover:text-foreground"
+                    }`}
                   >
-                    <option value="bar">Столбчатая диаграмма</option>
-                    {!supportsOnlyBars && <option value="line">Линейный график</option>}
-                    {!supportsOnlyBars && <option value="pie">Круговая диаграмма</option>}
-                  </select>
-                </label>
-              )}
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                );
+              })}
             </div>
           )}
           {data.metricKey.startsWith("records.") ? (
             <>
-              <label className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-medium">Раздел сделок:</span>
-                <select
-                  aria-label="Раздел последних сделок"
-                  className="h-8 rounded-md border bg-background px-2"
-                  value={typeof config?.recordMetricKey === "string" ? config.recordMetricKey : data.metricKey}
-                  onChange={(event) => {
-                    const source = recordSourcesQuery.data?.find((item) => item.key === event.target.value);
-                    if (!source) return;
-                    onConfigChange?.({
-                      ...config,
-                      recordMetricKey: source.key,
-                      visibleFields: source.fields.map((field) => field.key),
-                    });
-                  }}
-                >
-                  {(recordSourcesQuery.data ?? []).map((source) => (
-                    <option key={source.key} value={source.key}>
-                      {source.label.replace(/^Последние сделки:\\s*/, "")}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {recordSourcesQuery.isError && (
-                <p role="alert" className="text-xs text-destructive">
-                  Не удалось загрузить список разделов сделок.
-                </p>
-              )}
             {data.records?.length ? (
               <div className="max-h-64 overflow-auto">
                 <table className="w-full text-sm">
