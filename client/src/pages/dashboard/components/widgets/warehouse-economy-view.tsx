@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   Bar,
   BarChart,
@@ -8,8 +8,6 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Checkbox } from "@/components/ui/checkbox";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import type { DashboardChartAppearance } from "../../types";
 
 type EconomyMetricKey =
@@ -103,9 +101,6 @@ export function WarehouseEconomyView({
   showCharts,
   periodFrom,
   periodTo,
-  onWarehouseIdsChange,
-  onProductTypesChange,
-  onVisibleMetricsChange,
 }: {
   rows: EconomyWarehouse[];
   warehouseOptions: WarehouseOption[];
@@ -116,12 +111,7 @@ export function WarehouseEconomyView({
   showCharts: boolean;
   periodFrom: string;
   periodTo: string;
-  onWarehouseIdsChange: (ids: string[]) => void;
-  onProductTypesChange: (types: Array<"kerosene" | "pvkj">) => void;
-  onVisibleMetricsChange: (metrics: EconomyMetricKey[]) => void;
 }) {
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [metricsOpen, setMetricsOpen] = useState(false);
   const selected: EconomyMetricKey[] = visibleMetrics
     ? visibleMetrics.filter((key): key is EconomyMetricKey => WAREHOUSE_ECONOMY_METRICS.some((metric) => metric.key === key))
     : DEFAULT_VISIBLE_METRICS;
@@ -159,108 +149,12 @@ export function WarehouseEconomyView({
       return { ...metric, chartLabel, chartColor, data };
     }), [rows, selected, selectedProductTypes, appearance]);
 
-  const toggleMetric = (metric: EconomyMetricKey, checked: boolean) => {
-    const next = checked
-      ? [...new Set([...selected, metric])]
-      : selected.filter((item) => item !== metric);
-    onVisibleMetricsChange(next);
-  };
-
-  const allWarehouses = selectedWarehouseIds.length === 0;
-  const selectedWarehouseLabel = allWarehouses
-    ? "Все доступные"
-    : `${selectedWarehouseIds.length} выбрано`;
   const periodLabel = periodFrom === periodTo
     ? periodFrom
     : `${periodFrom} — ${periodTo}`;
 
   return (
     <div className="space-y-3">
-      <div className="rounded-md border bg-muted/10">
-        <button
-          type="button"
-          aria-expanded={filtersOpen}
-          onClick={() => setFiltersOpen((open) => !open)}
-          className="flex min-h-10 w-full items-center justify-between px-3 text-left text-sm font-medium hover:bg-accent"
-        >
-          <span>Фильтры · склады: {selectedWarehouseLabel} · продукты: {selectedProductTypes.map(productLabel).join(", ") || "нет"}</span>
-          {filtersOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-        </button>
-        {filtersOpen && (
-          <div className="grid gap-4 border-t p-3 sm:grid-cols-2">
-            <div className="space-y-2">
-              <p className="text-xs font-semibold">Склады</p>
-              <label className="flex cursor-pointer items-center gap-2 text-sm">
-                <Checkbox checked={allWarehouses} onCheckedChange={() => onWarehouseIdsChange([])} />
-                <span>Все доступные склады</span>
-              </label>
-              <div className="max-h-40 space-y-2 overflow-y-auto border-l pl-3">
-                {warehouseOptions.map((warehouse) => (
-                  <label key={warehouse.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                    <Checkbox
-                      checked={selectedWarehouseIds.includes(warehouse.id)}
-                      onCheckedChange={(checked) => {
-                        const next = checked
-                          ? [...selectedWarehouseIds, warehouse.id]
-                          : selectedWarehouseIds.filter((id) => id !== warehouse.id);
-                        onWarehouseIdsChange(next);
-                      }}
-                    />
-                    <span>{warehouse.name}</span>
-                  </label>
-                ))}
-                {!warehouseOptions.length && <p className="text-xs text-muted-foreground">Нет доступных складов.</p>}
-              </div>
-            </div>
-            <div className="space-y-2">
-              <p className="text-xs font-semibold">Продукты</p>
-              {([
-                ["kerosene", "Керосин"],
-                ["pvkj", "ПВКЖ"],
-              ] as const).map(([type, label]) => (
-                <label key={type} className="flex cursor-pointer items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={selectedProductTypes.includes(type)}
-                    onCheckedChange={(checked) => {
-                      const next = checked
-                        ? [...new Set([...selectedProductTypes, type])]
-                        : selectedProductTypes.filter((item) => item !== type);
-                      if (next.length) onProductTypesChange(next);
-                    }}
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="rounded-md border bg-muted/10">
-        <button
-          type="button"
-          aria-expanded={metricsOpen}
-          onClick={() => setMetricsOpen((open) => !open)}
-          className="flex min-h-10 w-full items-center justify-between px-3 text-left text-sm font-medium hover:bg-accent"
-        >
-          <span>Показатели · {selected.length} выбрано</span>
-          {metricsOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-        </button>
-        {metricsOpen && (
-          <div className="flex flex-wrap gap-x-4 gap-y-2 border-t p-3">
-            {WAREHOUSE_ECONOMY_METRICS.map((metric) => (
-              <label key={metric.key} className="flex cursor-pointer items-center gap-2 text-xs">
-                <Checkbox
-                  checked={selected.includes(metric.key)}
-                  onCheckedChange={(checked) => toggleMetric(metric.key, checked === true)}
-                />
-                <span>{metric.label}</span>
-              </label>
-            ))}
-          </div>
-        )}
-      </div>
-
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>Экономика за выбранный период</span>
         <span className="font-medium tabular-nums">{periodLabel}</span>

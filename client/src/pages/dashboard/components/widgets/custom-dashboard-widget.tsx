@@ -19,8 +19,11 @@ import {
   BarChart3,
   ChevronDown,
   ChevronRight,
+  Filter,
   LineChart as LineChartIcon,
   PieChart as PieChartIcon,
+  Palette,
+  SlidersHorizontal,
   Truck,
   Wrench,
 } from "lucide-react";
@@ -33,6 +36,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { DashboardChartAppearance, StockSeriesMode, WidgetProps } from "../../types";
 import { dashboardCustomWidgetRefreshInterval } from "../../dashboard-realtime";
 import { formatDashboardNumber, formatDashboardRecordValue } from "../../dashboard-value-formatting";
@@ -290,11 +294,7 @@ function ChartAppearanceEditor({
   const hasChanges = JSON.stringify(draft) !== JSON.stringify(appearance);
 
   return (
-    <details className="rounded-md border bg-muted/10">
-      <summary className="cursor-pointer px-3 py-2 text-sm font-medium">
-        Оформление графика
-      </summary>
-      <div className="space-y-3 border-t p-3">
+    <div className="w-[min(22rem,calc(100vw-2rem))] space-y-3">
         <p className="text-xs text-muted-foreground">
           Подписи и цвета сохраняются только в этом блоке и не меняют расчёты.
         </p>
@@ -349,8 +349,7 @@ function ChartAppearanceEditor({
           </button>
         )}
         </div>
-      </div>
-    </details>
+    </div>
   );
 }
 
@@ -392,8 +391,6 @@ export default function CustomDashboardWidget({
     () => getHiddenSeries(config?.hiddenPieSeries),
   );
   const [expandedFleetCarriers, setExpandedFleetCarriers] = useState<Set<string>>(() => new Set());
-  const [planFactFiltersOpen, setPlanFactFiltersOpen] = useState(false);
-  const [fleetFiltersOpen, setFleetFiltersOpen] = useState(false);
   const selectedProductTypes: Array<"kerosene" | "pvkj"> = Array.isArray(config?.productTypes)
     ? config.productTypes.filter((productType: unknown): productType is "kerosene" | "pvkj" =>
       productType === "kerosene" || productType === "pvkj")
@@ -791,7 +788,142 @@ export default function CustomDashboardWidget({
         <div className="space-y-3">
           {!data.metricKey.startsWith("records.")
             && data.metricKey !== "logistics.weekly_plan_summary" && (
-            <div className="flex items-center justify-end gap-1" role="group" aria-label="Вид графика">
+            <div className="flex items-center gap-1" role="group" aria-label="Настройки и вид графика">
+              {chartAppearanceItems.length > 0 && (
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button type="button" title="Оформление графика" aria-label="Оформление графика"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100 dark:border-violet-800 dark:bg-violet-950/50 dark:text-violet-300 dark:hover:bg-violet-900/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <Palette className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-auto p-3">
+                    <ChartAppearanceEditor items={chartAppearanceItems} appearance={chartAppearance} onChange={updateChartAppearance} />
+                  </PopoverContent>
+                </Popover>
+              )}
+              {(isBasisPlanFact || isWarehousePlanFact || isExpenseExecution || isMonthlyEconomics || data.metricKey === FLEET_LOAD_METRIC) && (
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button type="button" title="Фильтры виджета" aria-label="Открыть фильтры виджета"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-teal-200 bg-teal-50 text-teal-700 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-900/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <Filter className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-[min(22rem,calc(100vw-2rem))] space-y-3 p-3">
+                    {data.metricKey === FLEET_LOAD_METRIC && (
+                      <p className="text-[11px] text-muted-foreground">
+                        Перевозчики: {selectedCarrierIds.length || "все"} · машины: {selectedVehicleIds.length || "все"}
+                      </p>
+                    )}
+                    {(isBasisPlanFact || isWarehousePlanFact || isExpenseExecution) && (
+                      <section className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-semibold">{isBasisPlanFact || isExpenseExecution ? "Аэропорты" : "Склады"}</p>
+                          <span className="text-[11px] text-muted-foreground">{isBasisPlanFact || isExpenseExecution ? executionBasisIds.length : selectedWarehouseIds.length} выбрано · максимум 10</span>
+                        </div>
+                        <div className="max-h-40 space-y-1 overflow-y-auto">
+                          {(isBasisPlanFact || isExpenseExecution ? basisOptions : warehouseOptions).map((option) => {
+                            const selectedIds = isBasisPlanFact || isExpenseExecution ? executionBasisIds : selectedWarehouseIds;
+                            return <label key={option.id} className="flex cursor-pointer items-center gap-2 text-xs">
+                              <Checkbox checked={selectedIds.includes(option.id)}
+                                disabled={!selectedIds.includes(option.id) && selectedIds.length >= 10}
+                                onCheckedChange={() => togglePlanFactEntity(option.id, selectedIds, isBasisPlanFact || isExpenseExecution ? "basisIds" : "warehouseIds")} />
+                              <span>{option.name}</span>
+                            </label>;
+                          })}
+                          {(isBasisPlanFact || isExpenseExecution) && basisOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка аэропортов…</p>}
+                          {(isBasisPlanFact || isExpenseExecution) && basisOptionsQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить аэропорты.</p>}
+                          {isWarehousePlanFact && warehouseOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка складов…</p>}
+                          {isWarehousePlanFact && warehouseOptionsQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить склады.</p>}
+                          {(isBasisPlanFact || isExpenseExecution) && !basisOptionsQuery.isLoading && !basisOptionsQuery.isError && !basisOptions.length && <p className="text-xs text-muted-foreground">Нет доступных аэропортов.</p>}
+                          {isWarehousePlanFact && !warehouseOptionsQuery.isLoading && !warehouseOptionsQuery.isError && !warehouseOptions.length && <p className="text-xs text-muted-foreground">Нет доступных складов.</p>}
+                        </div>
+                      </section>
+                    )}
+                    {(isBasisPlanFact || isWarehousePlanFact || isExpenseExecution || isMonthlyEconomics) && (
+                      <section className="space-y-2 border-t pt-2" role="group" aria-label="Выбор продуктов">
+                        <p className="text-xs font-semibold">Продукты</p>
+                        {([["kerosene", "Керосин"], ["pvkj", "ПВКЖ"]] as const).map(([productType, label]) => (
+                          <label key={productType} className="flex cursor-pointer items-center gap-2 text-xs">
+                            <Checkbox checked={selectedProductTypes.includes(productType)} onCheckedChange={(checked) => toggleProductType(productType, checked === true)} />
+                            <span>{label}</span>
+                          </label>
+                        ))}
+                      </section>
+                    )}
+                    {isMonthlyEconomics && (
+                      <section className="space-y-2 border-t pt-2">
+                        <div className="flex items-center justify-between"><p className="text-xs font-semibold">Склады</p><span className="text-[11px] text-muted-foreground">{selectedWarehouseIds.length ? `${selectedWarehouseIds.length} выбрано` : "Все доступные"}</span></div>
+                        <label className="flex cursor-pointer items-center gap-2 text-xs"><Checkbox checked={!selectedWarehouseIds.length} onCheckedChange={() => { setSelectedWarehouseIds([]); onConfigChange?.({ ...config, warehouseIds: [] }); }} /><span>Все доступные склады</span></label>
+                        <div className="max-h-36 space-y-1 overflow-y-auto">
+                          {warehouseOptions.map((option) => <label key={option.id} className="flex cursor-pointer items-center gap-2 text-xs">
+                            <Checkbox checked={selectedWarehouseIds.includes(option.id)} onCheckedChange={(checked) => {
+                              const next = checked ? [...selectedWarehouseIds, option.id] : selectedWarehouseIds.filter((id) => id !== option.id);
+                              setSelectedWarehouseIds(next); onConfigChange?.({ ...config, warehouseIds: next });
+                            }} />
+                            <span>{option.name}</span>
+                          </label>)}
+                          {!warehouseOptionsQuery.isLoading && !warehouseOptionsQuery.isError && !warehouseOptions.length && <p className="text-xs text-muted-foreground">Нет доступных складов.</p>}
+                        </div>
+                      </section>
+                    )}
+                    {data.metricKey === FLEET_LOAD_METRIC && (
+                      <div className="grid grid-cols-2 gap-3 border-t pt-2">
+                        <section className="space-y-2"><p className="text-xs font-semibold">Перевозчики · {selectedCarrierIds.length || "все"}</p>
+                          <button type="button" className="text-[11px] text-primary underline" onClick={() => { setSelectedCarrierIds([]); setSelectedVehicleIds([]); onConfigChange?.({ ...config, carrierIds: [], vehicleIds: [] }); }}>Все перевозчики</button>
+                          <div className="max-h-36 space-y-1 overflow-y-auto">{(fleetOptionsQuery.data?.carriers ?? []).map((carrier) => <label key={carrier.id} className="flex cursor-pointer items-center gap-1.5 text-xs"><Checkbox checked={selectedCarrierIds.includes(carrier.id)} onCheckedChange={() => toggleFleetFilter(carrier.id, selectedCarrierIds, "carrierIds")} /><span>{carrier.name}</span></label>)}</div>
+                        </section>
+                        <section className="space-y-2"><p className="text-xs font-semibold">Машины · {selectedVehicleIds.length || "все"}</p>
+                          <button type="button" className="text-[11px] text-primary underline" onClick={() => { setSelectedVehicleIds([]); onConfigChange?.({ ...config, vehicleIds: [] }); }}>Все машины</button>
+                          <div className="max-h-36 space-y-1 overflow-y-auto">{(fleetOptionsQuery.data?.vehicles ?? []).filter((vehicle) => !selectedCarrierIds.length || (vehicle.carrierId && selectedCarrierIds.includes(vehicle.carrierId))).map((vehicle) => <label key={vehicle.id} className="flex cursor-pointer items-center gap-1.5 text-xs"><Checkbox checked={selectedVehicleIds.includes(vehicle.id)} onCheckedChange={() => toggleFleetFilter(vehicle.id, selectedVehicleIds, "vehicleIds")} /><span>{vehicle.regNumber}{vehicle.carrierName ? ` · ${vehicle.carrierName}` : ""}</span></label>)}</div>
+                        </section>
+                      </div>
+                    )}
+                  </PopoverContent>
+                </Popover>
+              )}
+              {(isMonthlyEconomics
+                || data.metricKey === FLEET_LOAD_METRIC
+                || data.metricKey === "dashboard.directional_profitability"
+                || comparisonSeriesLabels.length > 0
+                || (chartVisible && chartType === "pie" && pieLegendItems.length > 0)) && (
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button type="button" title="Показатели" aria-label="Настроить показатели"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-64 space-y-2 p-3">
+                    <p className="text-xs font-semibold">Показатели · {isMonthlyEconomics
+                      ? selectedEconomyMetrics?.length ?? 5
+                      : data.metricKey === FLEET_LOAD_METRIC
+                        ? selectedFleetMetrics.length
+                        : data.metricKey === "dashboard.directional_profitability"
+                          ? selectedProfitDirections.length
+                          : chartVisible && chartType === "pie"
+                            ? pieLegendItems.length - hiddenPieSeries.filter((key) => pieLegendItems.some((item) => item.key === key)).length
+                            : comparisonSeriesLabels.length - hiddenComparisonSeries.filter((key) => comparisonSeriesLabels.includes(key)).length} выбрано</p>
+                    {isMonthlyEconomics && WAREHOUSE_ECONOMY_METRICS.map((metric) => {
+                      const selected: string[] = selectedEconomyMetrics ?? ["stockTonnes", "plannedIncomeTonnes", "actualIncomeTonnes", "allocatedVolumeTonnes", "limitVolumeTonnes"];
+                      return <label key={metric.key} className="flex items-center gap-2 text-xs"><Checkbox checked={selected.includes(metric.key)} onCheckedChange={(checked) => {
+                        const next = checked ? [...new Set([...selected, metric.key])] : selected.filter((key) => key !== metric.key);
+                        onConfigChange?.({ ...config, visibleEconomyMetrics: next });
+                      }} /><span>{metric.label}</span></label>;
+                    })}
+                    {data.metricKey === FLEET_LOAD_METRIC && ([["timeUtilizationPercent", "Занятое время"], ["capacityUtilizationPercent", "Использование вместимости"]] as const).map(([metric, label]) => <label key={metric} className="flex items-center gap-2 text-xs"><Checkbox checked={selectedFleetMetrics.includes(metric)} disabled={selectedFleetMetrics.includes(metric) && selectedFleetMetrics.length <= 1} onCheckedChange={(checked) => toggleFleetMetric(metric, checked === true)} /><span>{label}</span></label>)}
+                    {data.metricKey === "dashboard.directional_profitability" && ([["opt", "ОПТ"], ["refueling", "Заправка ВС"], ["abroad", "Зарубеж"], ["transportation", "Перевозка"]] as const).map(([direction, label]) => <label key={direction} className="flex items-center gap-2 text-xs"><Checkbox checked={selectedProfitDirections.includes(direction)} disabled={selectedProfitDirections.includes(direction) && selectedProfitDirections.length <= 1} onCheckedChange={(checked) => toggleProfitDirection(direction, checked === true)} /><span>{label}</span></label>)}
+                    {chartVisible && chartType === "pie" && pieLegendItems.length > 0 && (
+                      <CustomWidgetComparisonLegend items={pieLegendItems} hiddenKeys={hiddenPieSeries} onToggle={togglePieSeries} />
+                    )}
+                    {!(chartVisible && chartType === "pie") && comparisonLegendItems.length > 0 && (
+                      <CustomWidgetComparisonLegend items={comparisonLegendItems} hiddenKeys={hiddenComparisonSeries} onToggle={toggleComparisonSeries} />
+                    )}
+                  </PopoverContent>
+                </Popover>
+              )}
+              <span className="flex-1" />
               <span className="sr-only">График: выберите вид или отключите его</span>
               {([
                 { type: "bar", label: "Столбчатая диаграмма", Icon: BarChart3 },
@@ -829,13 +961,6 @@ export default function CustomDashboardWidget({
               })}
             </div>
           )}
-          {chartAppearanceItems.length > 0 && (
-            <ChartAppearanceEditor
-              items={chartAppearanceItems}
-              appearance={chartAppearance}
-              onChange={updateChartAppearance}
-            />
-          )}
           {data.metricKey.startsWith("records.") ? (
             <>
             {data.records?.length ? (
@@ -865,72 +990,6 @@ export default function CustomDashboardWidget({
             </>
           ) : isBasisPlanFact || isWarehousePlanFact ? (
             <div className="space-y-3">
-              <div className="grid gap-2">
-                <button
-                  type="button"
-                  aria-expanded={planFactFiltersOpen}
-                  onClick={() => setPlanFactFiltersOpen((open) => !open)}
-                  className="flex min-h-10 w-full items-center justify-between rounded-md border bg-muted/20 px-3 text-left text-sm font-medium hover:bg-accent"
-                >
-                  <span>
-                    {isBasisPlanFact ? "Выбрать аэропорты" : "Выбрать склады"}
-                    <span className="ml-2 text-xs font-normal text-muted-foreground">
-                      · {isBasisPlanFact ? executionBasisIds.length : selectedWarehouseIds.length} выбрано · максимум 10
-                    </span>
-                  </span>
-                  {planFactFiltersOpen
-                    ? <ChevronDown className="h-4 w-4 shrink-0" />
-                    : <ChevronRight className="h-4 w-4 shrink-0" />}
-                </button>
-                {planFactFiltersOpen && <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-2">
-                  {isBasisPlanFact && basisOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка аэропортов…</p>}
-                  {isBasisPlanFact && basisOptionsQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить аэропорты.</p>}
-                  {isWarehousePlanFact && warehouseOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка складов…</p>}
-                  {isWarehousePlanFact && warehouseOptionsQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить склады.</p>}
-                  {(isBasisPlanFact ? basisOptions : warehouseOptions).map((option) => {
-                    const selectedIds = isBasisPlanFact ? executionBasisIds : selectedWarehouseIds;
-                    return (
-                      <label key={option.id} className="flex cursor-pointer items-center gap-2 text-xs">
-                        <Checkbox
-                          checked={selectedIds.includes(option.id)}
-                          disabled={!selectedIds.includes(option.id) && selectedIds.length >= 10}
-                          onCheckedChange={(checked) => {
-                            togglePlanFactEntity(
-                              option.id,
-                              selectedIds,
-                              isBasisPlanFact ? "basisIds" : "warehouseIds",
-                            );
-                          }}
-                        />
-                        <span>{option.name}</span>
-                      </label>
-                    );
-                  })}
-                  {isBasisPlanFact && !basisOptionsQuery.isLoading && !basisOptionsQuery.isError && !basisOptions.length && (
-                    <p className="text-xs text-muted-foreground">Нет доступных аэропортов.</p>
-                  )}
-                  {isWarehousePlanFact && !warehouseOptionsQuery.isLoading && !warehouseOptionsQuery.isError && !warehouseOptions.length && (
-                    <p className="text-xs text-muted-foreground">Нет доступных складов.</p>
-                  )}
-                </div>}
-              </div>
-              {(isWarehousePlanFact || isBasisPlanFact) && (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-muted/20 px-3 py-2" role="group" aria-label="Фильтр по продукту">
-                  <span className="text-xs font-medium">Продукт:</span>
-                  {([
-                    ["kerosene", "Керосин"],
-                    ["pvkj", "ПВКЖ"],
-                  ] as const).map(([productType, label]) => (
-                    <label key={productType} className="flex cursor-pointer items-center gap-2 text-xs">
-                      <Checkbox
-                        checked={selectedProductTypes.includes(productType)}
-                        onCheckedChange={(checked) => toggleProductType(productType, checked === true)}
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
-              )}
               <div className="text-xs text-muted-foreground">Период дашборда: {data.startDate} — {data.endDate}</div>
               {!(isBasisPlanFact ? executionBasisIds.length : selectedWarehouseIds.length) ? (
                 <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">
@@ -1002,56 +1061,6 @@ export default function CustomDashboardWidget({
             </div>
           ) : isExpenseExecution ? (
             <div className="space-y-3">
-              <div className="grid gap-2">
-                <button
-                  type="button"
-                  aria-expanded={planFactFiltersOpen}
-                  onClick={() => setPlanFactFiltersOpen((open) => !open)}
-                  className="flex min-h-10 w-full items-center justify-between rounded-md border bg-muted/20 px-3 text-left text-sm font-medium hover:bg-accent"
-                >
-                  <span>
-                    Выбрать аэропорты
-                    <span className="ml-2 text-xs font-normal text-muted-foreground">
-                      · {executionBasisIds.length} выбрано · максимум 10
-                    </span>
-                  </span>
-                  {planFactFiltersOpen
-                    ? <ChevronDown className="h-4 w-4 shrink-0" />
-                    : <ChevronRight className="h-4 w-4 shrink-0" />}
-                </button>
-                {planFactFiltersOpen && <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-2">
-                  {basisOptionsQuery.isLoading && <p className="text-xs text-muted-foreground">Загрузка аэропортов…</p>}
-                  {basisOptionsQuery.isError && <p role="alert" className="text-xs text-destructive">Не удалось загрузить аэропорты.</p>}
-                  {basisOptions.map((basis) => (
-                    <label key={basis.id} className="flex cursor-pointer items-center gap-2 text-xs">
-                      <Checkbox
-                        checked={executionBasisIds.includes(basis.id)}
-                        disabled={!executionBasisIds.includes(basis.id) && executionBasisIds.length >= 10}
-                        onCheckedChange={() => togglePlanFactEntity(basis.id, executionBasisIds, "basisIds")}
-                      />
-                      <span>{basis.name}</span>
-                    </label>
-                  ))}
-                  {!basisOptionsQuery.isLoading && !basisOptionsQuery.isError && !basisOptions.length && (
-                    <p className="text-xs text-muted-foreground">Нет доступных аэропортов.</p>
-                  )}
-                </div>}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-muted/20 px-3 py-2" role="group" aria-label="Фильтр по продукту">
-                <span className="text-xs font-medium">Продукт:</span>
-                {([
-                  ["kerosene", "Керосин"],
-                  ["pvkj", "ПВКЖ"],
-                ] as const).map(([productType, label]) => (
-                  <label key={productType} className="flex cursor-pointer items-center gap-2 text-xs">
-                    <Checkbox
-                      checked={selectedProductTypes.includes(productType)}
-                      onCheckedChange={(checked) => toggleProductType(productType, checked === true)}
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </div>
               <div className="text-xs text-muted-foreground">Период дашборда: {data.startDate} — {data.endDate}</div>
               {!executionBasisIds.length ? (
                 <p className="rounded-md border border-dashed p-3 text-center text-sm text-muted-foreground">
@@ -1132,60 +1141,6 @@ export default function CustomDashboardWidget({
           {data.metricKey === FLEET_LOAD_METRIC ? (
             data.series.length ? (
               <div className="space-y-2">
-                <div className="rounded-md border bg-muted/10">
-                  <button
-                    type="button"
-                    aria-expanded={fleetFiltersOpen}
-                    onClick={() => setFleetFiltersOpen((open) => !open)}
-                    className="flex min-h-10 w-full items-center justify-between px-3 text-left text-sm font-medium hover:bg-accent"
-                  >
-                    <span>Фильтры автопарка · перевозчики: {selectedCarrierIds.length || "все"} · машины: {selectedVehicleIds.length || "все"}</span>
-                    {fleetFiltersOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                  </button>
-                  {fleetFiltersOpen && (
-                    <div className="grid gap-4 border-t p-3 sm:grid-cols-2">
-                      <div className="space-y-2">
-                        <p className="text-xs font-semibold">Перевозчики</p>
-                        <button type="button" className="text-xs text-primary hover:underline" onClick={() => {
-                          setSelectedCarrierIds([]);
-                          setSelectedVehicleIds([]);
-                          onConfigChange?.({ ...config, carrierIds: [], vehicleIds: [] });
-                        }}>Все перевозчики</button>
-                        <div className="max-h-40 space-y-2 overflow-y-auto">
-                          {(fleetOptionsQuery.data?.carriers ?? []).map((carrier) => (
-                            <label key={carrier.id} className="flex cursor-pointer items-center gap-2 text-xs">
-                              <Checkbox
-                                checked={selectedCarrierIds.includes(carrier.id)}
-                                onCheckedChange={() => toggleFleetFilter(carrier.id, selectedCarrierIds, "carrierIds")}
-                              />
-                              <span>{carrier.name}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        <p className="text-xs font-semibold">Машины</p>
-                        <button type="button" className="text-xs text-primary hover:underline" onClick={() => {
-                          setSelectedVehicleIds([]);
-                          onConfigChange?.({ ...config, vehicleIds: [] });
-                        }}>Все машины выбранных перевозчиков</button>
-                        <div className="max-h-40 space-y-2 overflow-y-auto">
-                          {(fleetOptionsQuery.data?.vehicles ?? [])
-                            .filter((vehicle) => !selectedCarrierIds.length || (vehicle.carrierId && selectedCarrierIds.includes(vehicle.carrierId)))
-                            .map((vehicle) => (
-                              <label key={vehicle.id} className="flex cursor-pointer items-center gap-2 text-xs">
-                                <Checkbox
-                                  checked={selectedVehicleIds.includes(vehicle.id)}
-                                  onCheckedChange={() => toggleFleetFilter(vehicle.id, selectedVehicleIds, "vehicleIds")}
-                                />
-                                <span>{vehicle.regNumber}{vehicle.carrierName ? ` · ${vehicle.carrierName}` : ""}</span>
-                              </label>
-                            ))}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
                 <div className="space-y-1 text-xs text-muted-foreground">
                   <p>Загрузка за период дашборда: {data.startDate} — {data.endDate}</p>
                   <p>Пересекающиеся маршруты учитываются один раз. Ремонт, ТО и другие ограничения вычитаются из доступного времени и вместимости.</p>
@@ -1210,21 +1165,6 @@ export default function CustomDashboardWidget({
                 </div>
                 {chartVisible && chartType === "bar" && (
                   <div className="space-y-2">
-                    <div className="flex flex-wrap gap-3 text-xs" role="group" aria-label="Показатели графика автопарка">
-                      {([
-                        ["timeUtilizationPercent", "Занятое время"],
-                        ["capacityUtilizationPercent", "Использование вместимости"],
-                      ] as const).map(([metric, label]) => (
-                        <label key={metric} className="flex items-center gap-2">
-                          <Checkbox
-                            checked={selectedFleetMetrics.includes(metric)}
-                            disabled={selectedFleetMetrics.includes(metric) && selectedFleetMetrics.length <= 1}
-                            onCheckedChange={(checked) => toggleFleetMetric(metric, checked === true)}
-                          />
-                          <span>{label}</span>
-                        </label>
-                      ))}
-                    </div>
                     <div className="h-48 w-full" role="img" aria-label="Загрузка времени и вместимости по перевозчикам">
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={data.series} margin={{ top: 8, right: 10, bottom: 8, left: 4 }}>
@@ -1415,23 +1355,6 @@ export default function CustomDashboardWidget({
           ) : data.metricKey === "dashboard.directional_profitability" ? (
             <div className="space-y-3">
               <p className="text-xs text-muted-foreground">Прибыль ÷ сумма продажи · {data.startDate} — {data.endDate}</p>
-              <div className="flex flex-wrap gap-x-4 gap-y-2 rounded-md bg-muted/20 px-3 py-2" role="group" aria-label="Направления доходности">
-                {([
-                  ["opt", "ОПТ"],
-                  ["refueling", "Заправка ВС"],
-                  ["abroad", "Зарубеж"],
-                  ["transportation", "Перевозка"],
-                ] as const).map(([direction, label]) => (
-                  <label key={direction} className="flex cursor-pointer items-center gap-2 text-xs">
-                    <Checkbox
-                      checked={selectedProfitDirections.includes(direction)}
-                      disabled={selectedProfitDirections.includes(direction) && selectedProfitDirections.length <= 1}
-                      onCheckedChange={(checked) => toggleProfitDirection(direction, checked === true)}
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </div>
               {chartVisible && chartType === "bar" && data.series.length ? (
                 <div className="h-48 w-full" role="img" aria-label="Доходность по направлениям, в процентах">
                   <ResponsiveContainer width="100%" height="100%">
@@ -1538,12 +1461,6 @@ export default function CustomDashboardWidget({
                   showCharts={chartVisible && chartType === "bar"}
                   periodFrom={data.startDate}
                   periodTo={data.endDate}
-                  onWarehouseIdsChange={(ids) => {
-                    setSelectedWarehouseIds(ids);
-                    onConfigChange?.({ ...config, warehouseIds: ids });
-                  }}
-                  onProductTypesChange={(types) => onConfigChange?.({ ...config, productTypes: types })}
-                  onVisibleMetricsChange={(metrics) => onConfigChange?.({ ...config, visibleEconomyMetrics: metrics })}
                 />
                 <div hidden>
                 <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Режим графика остатков">
@@ -1909,19 +1826,6 @@ export default function CustomDashboardWidget({
                     )}
                   </ResponsiveContainer>
                 </div>
-                {chartVisible && chartType === "pie" ? (
-                  <CustomWidgetComparisonLegend
-                    items={pieLegendItems}
-                    hiddenKeys={hiddenPieSeries}
-                    onToggle={togglePieSeries}
-                  />
-                ) : comparisonSeriesLabels.length > 0 ? (
-                  <CustomWidgetComparisonLegend
-                    items={comparisonLegendItems}
-                    hiddenKeys={hiddenComparisonSeries}
-                    onToggle={toggleComparisonSeries}
-                  />
-                ) : null}
               </div>
             )
           )}

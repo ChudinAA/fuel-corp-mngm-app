@@ -115,13 +115,33 @@ async function clickQuickStartPreset(title) {
 async function clickWidgetChartControl(widgetId, chartLabel) {
   const clicked = await cdp.evaluate(`(() => {
     const card = document.querySelector('[data-widget-id="${widgetId}"]');
-    const button = [...(card?.querySelectorAll('[role="group"][aria-label="Вид графика"] button') ?? [])]
+    const button = [...(card?.querySelectorAll('[role="group"][aria-label="Настройки и вид графика"] button') ?? [])]
       .find((item) => item.title === ${JSON.stringify(chartLabel)});
     if (!button || button.disabled) return false;
     button.click();
     return true;
   })()`);
   assert.equal(clicked, true, `Could not click the "${chartLabel}" chart control`);
+}
+
+async function toggleWidgetPopover(widgetTitle, ariaLabel) {
+  const clicked = await cdp.evaluate(`(() => {
+    const card = [...document.querySelectorAll("[data-widget-id]")]
+      .find((item) => item.innerText.includes(${JSON.stringify(widgetTitle)}));
+    const button = card?.querySelector('button[aria-label="${ariaLabel}"]');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(clicked, true, `Could not toggle "${ariaLabel}" for "${widgetTitle}"`);
+}
+
+async function toggleWidgetIndicators(widgetTitle) {
+  return toggleWidgetPopover(widgetTitle, "Настроить показатели");
+}
+
+async function toggleWidgetAppearance(widgetTitle) {
+  return toggleWidgetPopover(widgetTitle, "Оформление графика");
 }
 
 async function pressCtrlZ() {
@@ -505,10 +525,10 @@ test("browser renders comparison chart and table series and blocks incompatible 
       item.childElementCount === 0 && item.innerText.trim() === ${JSON.stringify(widgetName)}
     );
     const card = title?.closest('[class*="rounded-xl"], [class*="rounded-lg"]') ?? title?.parentElement?.parentElement?.parentElement;
-    const text = card?.innerText ?? "";
+    const indicators = card?.querySelector('button[aria-label="Настроить показатели"]');
     const lines = card?.querySelectorAll(".recharts-line-curve");
     return {
-      found: Boolean(title && text.includes("Сумма, ₽") && text.includes("Прибыль, ₽")),
+      found: Boolean(title && indicators),
       lineCount: lines?.length ?? 0,
       svg: card?.querySelector("svg")?.outerHTML?.slice(0, 1800) ?? "",
     };
@@ -518,11 +538,31 @@ test("browser renders comparison chart and table series and blocks incompatible 
     return state?.found;
   });
   const savedChart = await cdp.evaluate(savedChartExpression);
-  assert.equal(savedChart.found, true, "saved chart must show both comparison legend entries");
+  assert.equal(savedChart.found, true, "saved chart must expose its indicators popover");
   assert.ok(
     savedChart.lineCount >= 2,
     `saved chart must render separate comparison lines: ${JSON.stringify(savedChart)}`,
   );
+  await toggleWidgetAppearance(widgetName);
+  await waitFor("chart appearance controls in popover", async () => cdp.evaluate(`(() => {
+    const content = document.querySelector('[data-radix-popper-content-wrapper]');
+    return Boolean(content?.innerText.includes("Сохранить оформление")
+      && content.querySelectorAll('input[type="color"]').length > 0);
+  })()`));
+  await toggleWidgetAppearance(widgetName);
+  await waitFor("chart appearance popover closed", async () => cdp.evaluate(
+    `!document.querySelector('[data-radix-popper-content-wrapper]')`,
+  ));
+  await toggleWidgetIndicators(widgetName);
+  await waitFor("comparison indicators in popover", async () => cdp.evaluate(`(() => {
+    const legend = document.querySelector('[data-radix-popper-content-wrapper] [aria-label="Показатели графика"]');
+    const text = legend?.innerText ?? "";
+    return Boolean(text.includes("Сумма, ₽") && text.includes("Прибыль, ₽"));
+  })()`));
+  await toggleWidgetIndicators(widgetName);
+  await waitFor("comparison indicators popover closed", async () => cdp.evaluate(
+    `!document.querySelector('[data-radix-popper-content-wrapper] [aria-label="Показатели графика"]')`,
+  ));
 
   const lineDefinitionResponse = await fetch(new URL("/api/dashboard/widgets/custom", baseUrl), {
     headers: { Cookie: sessionCookie },
@@ -537,7 +577,7 @@ test("browser renders comparison chart and table series and blocks incompatible 
 
   const chartButtonsState = `(() => {
     const card = document.querySelector('[data-widget-id="${lineWidget.id}"]');
-    const buttons = [...(card?.querySelectorAll('[role="group"][aria-label="Вид графика"] button') ?? [])];
+    const buttons = [...(card?.querySelectorAll('[role="group"][aria-label="Настройки и вид графика"] button') ?? [])];
     return {
       dialogOpen: Boolean(document.querySelector('[role="dialog"]')),
       linePressed: buttons.find((button) => button.title === "Линейный график")?.getAttribute("aria-pressed"),
@@ -853,33 +893,34 @@ test("browser renders comparison chart and table series and blocks incompatible 
     );
     const card = title?.closest('[class*="rounded-xl"], [class*="rounded-lg"]')
       ?? title?.parentElement?.parentElement?.parentElement;
-    const legend = card?.querySelector('[aria-label="Показатели графика"]');
-    const chart = legend?.previousElementSibling;
+    const indicators = card?.querySelector('button[aria-label="Настроить показатели"]');
     const sectors = card?.querySelectorAll(".recharts-sector");
-    return Boolean(legend
-      && chart
-      && legend.getBoundingClientRect().top >= chart.getBoundingClientRect().bottom - 1
-      && (sectors?.length ?? 0) >= 2);
+    return Boolean(indicators && (sectors?.length ?? 0) >= 2);
   })()`;
-  await waitFor("saved pie chart and separated legend", async () => cdp.evaluate(savedPieExpression));
+  await waitFor("saved pie chart with indicators control", async () => cdp.evaluate(savedPieExpression));
   await cdp.send("Emulation.setDeviceMetricsOverride", {
     width: 390,
     height: 844,
     deviceScaleFactor: 1,
     mobile: true,
   });
+  await toggleWidgetIndicators(pieName);
   await waitFor("mobile pie chart legend layout", async () => cdp.evaluate(`(() => {
-    const title = [...document.querySelectorAll("div")].find((item) =>
-      item.childElementCount === 0 && item.innerText.trim() === ${JSON.stringify(pieName)}
-    );
-    const card = title?.closest('[class*="rounded-xl"], [class*="rounded-lg"]') ?? title?.parentElement?.parentElement?.parentElement;
-    const legend = card?.querySelector('[aria-label="Показатели графика"]');
-    const chart = legend?.previousElementSibling;
+    const legend = document.querySelector('[data-radix-popper-content-wrapper] [aria-label="Показатели графика"]');
+    const popover = legend?.closest('[role="dialog"]');
+    const bounds = popover?.getBoundingClientRect();
     return Boolean(legend
-      && chart
-      && chart.getBoundingClientRect().width < 390
-      && legend.getBoundingClientRect().top >= chart.getBoundingClientRect().bottom - 1);
+      && legend.innerText.includes(${JSON.stringify(`comparison-basis-a-${suffix}`)})
+      && legend.innerText.includes(${JSON.stringify(`comparison-basis-b-${suffix}`)})
+      && bounds
+      && bounds.width <= 390
+      && bounds.left >= 0
+      && bounds.right <= 391);
   })()`));
+  await toggleWidgetIndicators(pieName);
+  await waitFor("mobile indicators popover closed", async () => cdp.evaluate(
+    `!document.querySelector('[data-radix-popper-content-wrapper] [aria-label="Показатели графика"]')`,
+  ));
   await cdp.send("Emulation.clearDeviceMetricsOverride");
   const savedPieWidgetResponse = await fetch(new URL("/api/dashboard/configuration", baseUrl), {
     headers: { Cookie: sessionCookie },
