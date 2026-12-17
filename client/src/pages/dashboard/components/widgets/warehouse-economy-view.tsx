@@ -10,6 +10,7 @@ import {
 } from "recharts";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import type { DashboardChartAppearance } from "../../types";
 
 type EconomyMetricKey =
   | "stockTonnes"
@@ -51,7 +52,7 @@ type EconomyWarehouse = {
 
 type WarehouseOption = { id: string; name: string };
 
-const METRICS: Array<{ key: EconomyMetricKey; label: string; unit: string; tone: string }> = [
+export const WAREHOUSE_ECONOMY_METRICS: Array<{ key: EconomyMetricKey; label: string; unit: string; tone: string }> = [
   { key: "stockTonnes", label: "Остаток", unit: "т", tone: "#0f766e" },
   { key: "averageCostPerTonne", label: "Себестоимость", unit: "₽/т", tone: "#2563eb" },
   { key: "stockValue", label: "Стоимость остатка", unit: "₽", tone: "#7c3aed" },
@@ -98,6 +99,7 @@ export function WarehouseEconomyView({
   selectedWarehouseIds,
   selectedProductTypes,
   visibleMetrics,
+  appearance,
   showCharts,
   periodFrom,
   periodTo,
@@ -110,6 +112,7 @@ export function WarehouseEconomyView({
   selectedWarehouseIds: string[];
   selectedProductTypes: Array<"kerosene" | "pvkj">;
   visibleMetrics?: string[];
+  appearance?: DashboardChartAppearance;
   showCharts: boolean;
   periodFrom: string;
   periodTo: string;
@@ -120,11 +123,18 @@ export function WarehouseEconomyView({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [metricsOpen, setMetricsOpen] = useState(false);
   const selected: EconomyMetricKey[] = visibleMetrics
-    ? visibleMetrics.filter((key): key is EconomyMetricKey => METRICS.some((metric) => metric.key === key))
+    ? visibleMetrics.filter((key): key is EconomyMetricKey => WAREHOUSE_ECONOMY_METRICS.some((metric) => metric.key === key))
     : DEFAULT_VISIBLE_METRICS;
-  const metricData = useMemo(() => METRICS
+  const metricData = useMemo(() => WAREHOUSE_ECONOMY_METRICS
     .filter((metric) => selected.includes(metric.key))
     .map((metric) => {
+      const override = appearance?.[metric.key];
+      const chartLabel = typeof override?.label === "string" && override.label.trim()
+        ? override.label.trim()
+        : metric.label;
+      const chartColor = typeof override?.color === "string" && /^#[\da-f]{6}$/i.test(override.color)
+        ? override.color
+        : metric.tone;
       const data = rows.flatMap((warehouse) => {
         const products = warehouse.products.filter((product) => selectedProductTypes.includes(product.productType));
         if (metric.key === "allocatedVolumeTonnes") {
@@ -146,8 +156,8 @@ export function WarehouseEconomyView({
           value: product[metric.key as keyof EconomyProduct] as number | null,
         })).filter((item): item is { label: string; value: number } => item.value != null);
       });
-      return { ...metric, data };
-    }), [rows, selected, selectedProductTypes]);
+      return { ...metric, chartLabel, chartColor, data };
+    }), [rows, selected, selectedProductTypes, appearance]);
 
   const toggleMetric = (metric: EconomyMetricKey, checked: boolean) => {
     const next = checked
@@ -238,7 +248,7 @@ export function WarehouseEconomyView({
         </button>
         {metricsOpen && (
           <div className="flex flex-wrap gap-x-4 gap-y-2 border-t p-3">
-            {METRICS.map((metric) => (
+            {WAREHOUSE_ECONOMY_METRICS.map((metric) => (
               <label key={metric.key} className="flex cursor-pointer items-center gap-2 text-xs">
                 <Checkbox
                   checked={selected.includes(metric.key)}
@@ -260,9 +270,9 @@ export function WarehouseEconomyView({
         <div className="grid gap-3 md:grid-cols-2">
           {metricData.map((metric) => (
             <section key={metric.key} className="min-w-0 rounded-md border p-2">
-              <h4 className="mb-1 text-sm font-semibold">{metric.label}</h4>
+              <h4 className="mb-1 text-sm font-semibold">{metric.chartLabel}</h4>
               {metric.data.length ? (
-                <div className="h-44 w-full" role="img" aria-label={`${metric.label} по выбранным складам`}>
+                <div className="h-44 w-full" role="img" aria-label={`${metric.chartLabel} по выбранным складам`}>
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={metric.data} margin={{ top: 4, right: 8, bottom: 42, left: 8 }}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} />
@@ -276,10 +286,10 @@ export function WarehouseEconomyView({
                       />
                       <YAxis width={58} tick={{ fontSize: 9 }} tickFormatter={(value) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(value)} />
                       <Tooltip
-                        formatter={(value) => [formatValue(Number(value), metric.unit), metric.label]}
+                        formatter={(value) => [formatValue(Number(value), metric.unit), metric.chartLabel]}
                         labelStyle={{ fontWeight: 700 }}
                       />
-                      <Bar dataKey="value" name={metric.label} fill={metric.tone} radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="value" name={metric.chartLabel} fill={metric.chartColor} radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -299,7 +309,7 @@ export function WarehouseEconomyView({
             <tr>
               <th className="sticky left-0 bg-muted/90 p-2 font-semibold">Склад · продукт</th>
               {selected.map((key) => {
-                const metric = METRICS.find((item) => item.key === key)!;
+                const metric = WAREHOUSE_ECONOMY_METRICS.find((item) => item.key === key)!;
                 return <th key={key} className="p-2 text-right font-semibold">{metric.label}, {metric.unit}</th>;
               })}
               {!selected.includes("limitVolumeTonnes") && <th className="p-2 font-semibold">Лимит</th>}
@@ -317,7 +327,7 @@ export function WarehouseEconomyView({
                     <span className="block text-[10px] font-normal text-muted-foreground">{productLabel(product.productType)}</span>
                   </td>
                   {selected.map((key) => {
-                    const metric = METRICS.find((item) => item.key === key)!;
+                    const metric = WAREHOUSE_ECONOMY_METRICS.find((item) => item.key === key)!;
                     const value = key === "allocatedVolumeTonnes"
                       ? product.productType === firstVisibleProduct?.productType ? warehouse.allocatedVolumeTonnes : null
                       : key === "limitVolumeTonnes"

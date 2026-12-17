@@ -25,14 +25,15 @@ import {
   Wrench,
 } from "lucide-react";
 import { BaseWidget } from "../base-widget";
-import { PlanFactChart, type PlanFactPoint } from "../plan-fact-chart";
-import { WarehouseEconomyView } from "./warehouse-economy-view";
+import { PLAN_FACT_SERIES_APPEARANCE, PlanFactChart, type PlanFactPoint } from "../plan-fact-chart";
+import { WAREHOUSE_ECONOMY_METRICS, WarehouseEconomyView } from "./warehouse-economy-view";
 import { CustomWidgetComparisonLegend } from "../custom-widget-comparison-legend";
 import { getNextChartControlState, type DashboardChartType } from "../chart-control-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import type { StockSeriesMode, WidgetProps } from "../../types";
+import { Input } from "@/components/ui/input";
+import type { DashboardChartAppearance, StockSeriesMode, WidgetProps } from "../../types";
 import { dashboardCustomWidgetRefreshInterval } from "../../dashboard-realtime";
 import { formatDashboardNumber, formatDashboardRecordValue } from "../../dashboard-value-formatting";
 
@@ -247,6 +248,110 @@ function getStockSeriesMode(configValue: unknown): StockSeriesMode {
   return configValue === "total" || configValue === "warehouse_product"
     ? configValue
     : "warehouse_product";
+}
+
+function toColorInputValue(color: string) {
+  if (/^#[\da-f]{6}$/i.test(color)) return color;
+  if (typeof document !== "undefined") {
+    const probe = document.createElement("span");
+    probe.style.color = color;
+    document.body.appendChild(probe);
+    const resolved = window.getComputedStyle(probe).color;
+    probe.remove();
+    const channels = resolved.match(/[\d.]+/g)?.slice(0, 3).map(Number);
+    if (channels?.length === 3 && channels.every(Number.isFinite)) {
+      return `#${channels.map((value) => Math.round(value).toString(16).padStart(2, "0")).join("")}`;
+    }
+  }
+  return "#2563eb";
+}
+
+function ChartAppearanceEditor({
+  items,
+  appearance,
+  onChange,
+}: {
+  items: Array<{ key: string; label: string; color: string }>;
+  appearance: DashboardChartAppearance;
+  onChange: (next: DashboardChartAppearance) => void;
+}) {
+  const [draft, setDraft] = useState<DashboardChartAppearance>(appearance);
+  useEffect(() => setDraft(appearance), [appearance]);
+
+  const update = (key: string, field: "label" | "color", value: string) => {
+    const next = { ...draft };
+    const current = { ...next[key] };
+    if (field === "label" && !value.trim()) delete current.label;
+    else current[field] = value;
+    if (!current.label && !current.color) delete next[key];
+    else next[key] = current;
+    setDraft(next);
+  };
+  const hasChanges = JSON.stringify(draft) !== JSON.stringify(appearance);
+
+  return (
+    <details className="rounded-md border bg-muted/10">
+      <summary className="cursor-pointer px-3 py-2 text-sm font-medium">
+        Оформление графика
+      </summary>
+      <div className="space-y-3 border-t p-3">
+        <p className="text-xs text-muted-foreground">
+          Подписи и цвета сохраняются только в этом блоке и не меняют расчёты.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {items.map((item) => (
+            <div key={item.key} className="flex min-w-0 items-end gap-2">
+              <Label className="min-w-0 flex-1 text-xs">
+                <span className="mb-1 block truncate" title={item.label}>{item.label}</span>
+                <Input
+                  value={draft[item.key]?.label ?? ""}
+                  maxLength={40}
+                  placeholder={item.label}
+                  aria-label={`Подпись серии ${item.label}`}
+                  onChange={(event) => update(item.key, "label", event.target.value)}
+                  className="h-8 text-xs"
+                />
+              </Label>
+              <Label className="shrink-0 text-xs">
+                <span className="sr-only">Цвет серии {item.label}</span>
+                <input
+                  type="color"
+                  value={/^#[\da-f]{6}$/i.test(draft[item.key]?.color ?? "")
+                    ? draft[item.key].color!
+                    : toColorInputValue(item.color)}
+                  aria-label={`Цвет серии ${item.label}`}
+                  onChange={(event) => update(item.key, "color", event.target.value)}
+                  className="h-8 w-10 cursor-pointer rounded border bg-background p-1"
+                />
+              </Label>
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={!hasChanges}
+            className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={() => onChange(draft)}
+          >
+            Сохранить оформление
+          </button>
+        {Object.keys(draft).length > 0 && (
+          <button
+            type="button"
+            className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            onClick={() => {
+              setDraft({});
+              onChange({});
+            }}
+          >
+            Сбросить оформление
+          </button>
+        )}
+        </div>
+      </div>
+    </details>
+  );
 }
 
 export default function CustomDashboardWidget({
@@ -479,6 +584,25 @@ export default function CustomDashboardWidget({
     : data && ["line", "bar", "pie"].includes(data.visualization)
       ? data.visualization as "line" | "bar" | "pie"
       : "bar";
+  const chartAppearance: DashboardChartAppearance = config?.chartSeriesAppearance
+    && typeof config.chartSeriesAppearance === "object"
+    && !Array.isArray(config.chartSeriesAppearance)
+    ? config.chartSeriesAppearance
+    : {};
+  const chartSeriesLabel = (key: string, fallback: string) => {
+    const label = chartAppearance[key]?.label;
+    return typeof label === "string" && label.trim() ? label.trim() : fallback;
+  };
+  const chartSeriesColor = (key: string, fallback: string) => {
+    const color = chartAppearance[key]?.color;
+    return typeof color === "string" && /^#[\da-f]{6}$/i.test(color) ? color : fallback;
+  };
+  const updateChartAppearance = (next: DashboardChartAppearance) => {
+    const nextConfig = { ...config };
+    if (Object.keys(next).length) nextConfig.chartSeriesAppearance = next;
+    else delete nextConfig.chartSeriesAppearance;
+    onConfigChange?.(nextConfig);
+  };
   const isMonthlyEconomics = monthlyEconomicsConfig || data?.metricKey === "warehouse.monthly_stock_economics";
   const isExpenseExecution = expenseExecutionConfig || data?.metricKey === EXPENSE_EXECUTION_METRIC;
   const isBasisPlanFact = basisPlanFactConfig || data?.metricKey === BASIS_PLAN_FACT_METRIC;
@@ -508,15 +632,79 @@ export default function CustomDashboardWidget({
     : [];
   const comparisonLegendItems = comparisonSeriesLabels.map((label, index) => ({
     key: label,
-    label,
-    color: `hsl(${(index * 67 + 18) % 360} 65% 48%)`,
+    label: chartSeriesLabel(`comparison:${label}`, label),
+    color: chartSeriesColor(`comparison:${label}`, `hsl(${(index * 67 + 18) % 360} 65% 48%)`),
   }));
   const pieLegendItems = (data?.series ?? []).map((point, index) => ({
     key: point.label,
-    label: point.label,
-    color: `hsl(${(index * 67) % 360} 65% 52%)`,
+    label: chartSeriesLabel(`series:${point.label}`, point.label),
+    color: chartSeriesColor(`series:${point.label}`, `hsl(${(index * 67) % 360} 65% 52%)`),
   }));
-  const visiblePieSeries = (data?.series ?? []).filter((point) => !hiddenPieSeries.includes(point.label));
+  const visiblePieSeries = (data?.series ?? [])
+    .filter((point) => !hiddenPieSeries.includes(point.label))
+    .map((point) => ({
+      ...point,
+      appearanceKey: point.label,
+      label: chartSeriesLabel(`series:${point.label}`, point.label),
+    }));
+  const supportsChartAppearance = Boolean(data
+    && !data.metricKey.startsWith("records.")
+    && data.metricKey !== "logistics.weekly_plan_summary"
+    && (data.metricKey === "warehouse.monthly_stock_economics"
+      || data.metricKey === BASIS_PLAN_FACT_METRIC
+      || data.metricKey === WAREHOUSE_PLAN_FACT_METRIC
+      || data.metricKey === EXPENSE_EXECUTION_METRIC
+      || data.metricKey === FLEET_LOAD_METRIC
+      || data.metricKey === "dashboard.directional_profitability"
+      || data.metricKey === UNPLANNED_ROUTES_METRIC
+      || data.visualization !== "table"));
+  const chartAppearanceItems = !supportsChartAppearance
+    ? []
+    : data?.metricKey === "warehouse.monthly_stock_economics"
+      ? WAREHOUSE_ECONOMY_METRICS.map((metric) => ({
+      key: metric.key,
+      label: metric.label,
+      color: metric.tone,
+    }))
+      : data?.metricKey === FLEET_LOAD_METRIC
+        ? [
+          { key: "timeUtilizationPercent", label: "Занятое время", color: "#2563eb" },
+          { key: "capacityUtilizationPercent", label: "Использование вместимости", color: "#0f766e" },
+        ]
+        : data?.metricKey === "dashboard.directional_profitability"
+          ? [{ key: "profitability", label: "Доходность", color: "#2563eb" }]
+          : data?.metricKey === UNPLANNED_ROUTES_METRIC
+            ? [{ key: "unplannedRoutes", label: "Маршруты без расписания", color: "#d97706" }]
+      : data?.metricKey === BASIS_PLAN_FACT_METRIC
+        || data?.metricKey === WAREHOUSE_PLAN_FACT_METRIC
+        || data?.metricKey === EXPENSE_EXECUTION_METRIC
+        ? PLAN_FACT_SERIES_APPEARANCE
+          .filter((item) => data.metricKey !== EXPENSE_EXECUTION_METRIC
+            || ["plannedExpenseTonnes", "actualExpenseTonnes", "expenseCompletionPercent"].includes(item.key))
+          .map((item) => ({
+            key: item.key,
+            label: item.label,
+            color: data.metricKey === EXPENSE_EXECUTION_METRIC && item.key === "plannedExpenseTonnes"
+              ? PLAN_FACT_SERIES_APPEARANCE[0].color
+              : data.metricKey === EXPENSE_EXECUTION_METRIC && item.key === "actualExpenseTonnes"
+                ? PLAN_FACT_SERIES_APPEARANCE[1].color
+                : item.color,
+          }))
+        : data
+          ? chartType === "pie"
+            ? data.series.map((point, index) => ({
+              key: `series:${point.label}`,
+              label: point.label,
+              color: `hsl(${(index * 67) % 360} 65% 52%)`,
+            }))
+            : comparisonSeriesLabels.length
+              ? comparisonSeriesLabels.map((label, index) => ({
+                key: `comparison:${label}`,
+                label,
+                color: `hsl(${(index * 67 + 18) % 360} 65% 48%)`,
+              }))
+              : [{ key: "metric", label: data.metricLabel, color: "#3b82f6" }]
+          : [];
   const toggleComparisonSeries = (label: string) => {
     const nextHiddenSeries = hiddenComparisonSeries.includes(label)
       ? hiddenComparisonSeries.filter((item) => item !== label)
@@ -641,6 +829,13 @@ export default function CustomDashboardWidget({
               })}
             </div>
           )}
+          {chartAppearanceItems.length > 0 && (
+            <ChartAppearanceEditor
+              items={chartAppearanceItems}
+              appearance={chartAppearance}
+              onChange={updateChartAppearance}
+            />
+          )}
           {data.metricKey.startsWith("records.") ? (
             <>
             {data.records?.length ? (
@@ -749,6 +944,7 @@ export default function CustomDashboardWidget({
                   primaryPeriodStart={data.startDate}
                   comparisonSeries={data.comparisonSeries}
                   comparisonPeriodStart={data.previousPeriod?.startDate}
+                  appearance={chartAppearance}
                 />
               ) : data.series.length ? (
                 <div className="overflow-auto">
@@ -866,6 +1062,7 @@ export default function CustomDashboardWidget({
                   series={data.series as PlanFactPoint[]}
                   mode="expense"
                   height={240}
+                  appearance={chartAppearance}
                 />
               ) : data.series.length ? (
                 <div className="overflow-auto">
@@ -1036,10 +1233,20 @@ export default function CustomDashboardWidget({
                           <YAxis width={52} tick={{ fontSize: 10 }} tickFormatter={(value) => `${formatDashboardNumber(value)}%`} />
                           <Tooltip formatter={(value, name) => [`${formatDashboardNumber(Number(value))}%`, name]} />
                           {selectedFleetMetrics.includes("timeUtilizationPercent") && (
-                            <Bar dataKey="timeUtilizationPercent" name="Занятое время" fill="#2563eb" radius={[4, 4, 0, 0]} />
+                            <Bar
+                              dataKey="timeUtilizationPercent"
+                              name={chartSeriesLabel("timeUtilizationPercent", "Занятое время")}
+                              fill={chartSeriesColor("timeUtilizationPercent", "#2563eb")}
+                              radius={[4, 4, 0, 0]}
+                            />
                           )}
                           {selectedFleetMetrics.includes("capacityUtilizationPercent") && (
-                            <Bar dataKey="capacityUtilizationPercent" name="Использование вместимости" fill="#0f766e" radius={[4, 4, 0, 0]} />
+                            <Bar
+                              dataKey="capacityUtilizationPercent"
+                              name={chartSeriesLabel("capacityUtilizationPercent", "Использование вместимости")}
+                              fill={chartSeriesColor("capacityUtilizationPercent", "#0f766e")}
+                              radius={[4, 4, 0, 0]}
+                            />
                           )}
                         </BarChart>
                       </ResponsiveContainer>
@@ -1232,8 +1439,16 @@ export default function CustomDashboardWidget({
                       <CartesianGrid strokeDasharray="3 3" vertical={false} />
                       <XAxis dataKey="label" tick={{ fontSize: 11, fontWeight: 700 }} />
                       <YAxis width={52} tick={{ fontSize: 10 }} tickFormatter={(value) => `${formatDashboardNumber(value)}%`} />
-                      <Tooltip formatter={(value) => [`${formatDashboardNumber(Number(value))}%`, "Доходность"]} />
-                      <Bar dataKey="value" name="Доходность" fill="hsl(var(--primary))" radius={[5, 5, 0, 0]} />
+                      <Tooltip formatter={(value) => [
+                        `${formatDashboardNumber(Number(value))}%`,
+                        chartSeriesLabel("profitability", "Доходность"),
+                      ]} />
+                      <Bar
+                        dataKey="value"
+                        name={chartSeriesLabel("profitability", "Доходность")}
+                        fill={chartSeriesColor("profitability", "hsl(var(--primary))")}
+                        radius={[5, 5, 0, 0]}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -1265,7 +1480,12 @@ export default function CustomDashboardWidget({
                         <XAxis type="number" allowDecimals={false} tick={{ fontSize: 10 }} />
                         <YAxis type="category" dataKey="label" width={170} tick={{ fontSize: 10 }} />
                         <Tooltip formatter={(value) => [formatDashboardNumber(Number(value)), "Маршрутов"]} />
-                        <Bar dataKey="value" name="Маршруты без расписания" fill="#d97706" radius={[0, 4, 4, 0]} />
+                        <Bar
+                          dataKey="value"
+                          name={chartSeriesLabel("unplannedRoutes", "Маршруты без расписания")}
+                          fill={chartSeriesColor("unplannedRoutes", "#d97706")}
+                          radius={[0, 4, 4, 0]}
+                        />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -1314,6 +1534,7 @@ export default function CustomDashboardWidget({
                   selectedWarehouseIds={selectedWarehouseIds}
                   selectedProductTypes={selectedProductTypes}
                   visibleMetrics={selectedEconomyMetrics}
+                  appearance={chartAppearance}
                   showCharts={chartVisible && chartType === "bar"}
                   periodFrom={data.startDate}
                   periodTo={data.endDate}
@@ -1375,8 +1596,8 @@ export default function CustomDashboardWidget({
                         <Line
                           type="monotone"
                           dataKey="stockTonnes"
-                          name={`Остаток: ${getProductLabels(data.stockProductTypes)}`}
-                          stroke="hsl(var(--primary))"
+                          name={chartSeriesLabel("stockTonnes", `Остаток: ${getProductLabels(data.stockProductTypes)}`)}
+                          stroke={chartSeriesColor("stockTonnes", "#3b82f6")}
                           strokeWidth={2}
                           dot
                         />
@@ -1387,8 +1608,8 @@ export default function CustomDashboardWidget({
                               key={item.key}
                               type="monotone"
                               dataKey={item.key}
-                              name={item.label}
-                              stroke={`hsl(${(index * 67 + 18) % 360} 65% 48%)`}
+                              name={chartSeriesLabel(`warehouse:${item.key}`, item.label)}
+                              stroke={chartSeriesColor(`warehouse:${item.key}`, `hsl(${(index * 67 + 18) % 360} 65% 48%)`)}
                               strokeWidth={2}
                               dot={false}
                               connectNulls
@@ -1422,9 +1643,9 @@ export default function CustomDashboardWidget({
                           <span
                             aria-hidden="true"
                             className="h-0.5 w-3 shrink-0"
-                            style={{ backgroundColor: `hsl(${(index * 67 + 18) % 360} 65% 48%)` }}
+                            style={{ backgroundColor: chartSeriesColor(`warehouse:${item.key}`, `hsl(${(index * 67 + 18) % 360} 65% 48%)`) }}
                           />
-                          {item.label}
+                          {chartSeriesLabel(`warehouse:${item.key}`, item.label)}
                         </button>
                       );
                     })}
@@ -1608,7 +1829,7 @@ export default function CustomDashboardWidget({
                           <Bar
                             key={label}
                             dataKey={comparisonSeriesKeys.get(label)!}
-                            name={label}
+                            name={comparisonLegendItems[index].label}
                             fill={comparisonLegendItems[index].color}
                             radius={[3, 3, 0, 0]}
                             hide={hiddenComparisonSeries.includes(label)}
@@ -1629,7 +1850,7 @@ export default function CustomDashboardWidget({
                           {visiblePieSeries.map((point) => (
                             <Cell
                               key={point.label}
-                              fill={pieLegendItems.find((item) => item.key === point.label)!.color}
+                              fill={pieLegendItems.find((item) => item.key === point.appearanceKey)!.color}
                             />
                           ))}
                         </Pie>
@@ -1650,7 +1871,7 @@ export default function CustomDashboardWidget({
                               key={label}
                               type="monotone"
                               dataKey={comparisonSeriesKeys.get(label)!}
-                              name={label}
+                              name={comparisonLegendItems[index].label}
                               stroke={comparisonLegendItems[index].color}
                               strokeWidth={2}
                               dot={false}
@@ -1658,7 +1879,14 @@ export default function CustomDashboardWidget({
                             />
                           ))
                         ) : (
-                          <Line type="monotone" dataKey="value" name={data.metricLabel} stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
+                          <Line
+                            type="monotone"
+                            dataKey="value"
+                            name={chartSeriesLabel("metric", data.metricLabel)}
+                            stroke={chartSeriesColor("metric", "hsl(var(--primary))")}
+                            strokeWidth={2}
+                            dot={false}
+                          />
                         )}
                       </LineChart>
                     ) : (
@@ -1671,7 +1899,12 @@ export default function CustomDashboardWidget({
                           tickFormatter={(value) => formatValue(Number(value), data.unit)}
                         />
                         <Tooltip formatter={(value, name) => [formatValue(Number(value), data.unit), !name || name === "value" ? data.metricLabel : name]} />
-                        <Bar dataKey="value" name={data.metricLabel} fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
+                        <Bar
+                          dataKey="value"
+                          name={chartSeriesLabel("metric", data.metricLabel)}
+                          fill={chartSeriesColor("metric", "hsl(var(--primary))")}
+                          radius={[3, 3, 0, 0]}
+                        />
                       </BarChart>
                     )}
                   </ResponsiveContainer>

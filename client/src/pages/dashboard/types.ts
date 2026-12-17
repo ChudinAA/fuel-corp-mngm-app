@@ -30,6 +30,13 @@ export interface DashboardWidget {
   config?: any;
 }
 
+export interface DashboardChartSeriesAppearance {
+  color?: string;
+  label?: string;
+}
+
+export type DashboardChartAppearance = Record<string, DashboardChartSeriesAppearance>;
+
 export interface DashboardLayout {
   i: string;
   x: number;
