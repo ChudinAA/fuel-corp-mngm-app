@@ -2167,6 +2167,9 @@ test("dashboard configurations and templates remain personal and permission-filt
     }),
   });
   assert.equal(recentRecordsWidget.response.status, 201);
+  assert.equal(recentRecordsWidget.body.defaultConfig.recordMetricKey, undefined);
+  assert.equal(recentRecordsWidget.body.defaultConfig.chartType, undefined);
+  assert.equal(recentRecordsWidget.body.defaultConfig.chartVisible, undefined);
   const recentRecordsData = await api(
     `/api/dashboard/widget/${recentRecordsWidget.body.widgetKey}?rowLimit=1&visibleFields=buyer`,
   );

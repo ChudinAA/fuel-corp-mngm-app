@@ -101,6 +101,29 @@ async function clickButton(label, scope = "document") {
   assert.equal(clicked, true, `Could not click button "${label}"`);
 }
 
+async function clickQuickStartPreset(title) {
+  const clicked = await cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    const button = [...(dialog?.querySelectorAll("button") ?? [])]
+      .find((item) => item.innerText.trim().startsWith(${JSON.stringify(title)}));
+    button?.click();
+    return Boolean(button);
+  })()`);
+  assert.equal(clicked, true, `Could not click quick-start preset "${title}"`);
+}
+
+async function clickWidgetChartControl(widgetId, chartLabel) {
+  const clicked = await cdp.evaluate(`(() => {
+    const card = document.querySelector('[data-widget-id="${widgetId}"]');
+    const button = [...(card?.querySelectorAll('[role="group"][aria-label="Вид графика"] button') ?? [])]
+      .find((item) => item.title === ${JSON.stringify(chartLabel)});
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  assert.equal(clicked, true, `Could not click the "${chartLabel}" chart control`);
+}
+
 async function pressCtrlZ() {
   await cdp.send("Input.dispatchKeyEvent", {
     type: "keyDown",
@@ -323,7 +346,7 @@ test("browser renders comparison chart and table series and blocks incompatible 
 
   const role = await pool.query(
     "INSERT INTO roles (name, permissions) VALUES ($1, $2) RETURNING id",
-    [`dashboard-comparison-ui-${suffix}`, ["opt.view"]],
+    [`dashboard-comparison-ui-${suffix}`, ["opt.view", "refueling.view"]],
   );
   await pool.query("UPDATE users SET role_id = $1 WHERE id = $2", [role.rows[0].id, user.rows[0].id]);
   const bases = await pool.query(
@@ -446,6 +469,13 @@ test("browser renders comparison chart and table series and blocks incompatible 
 
   await createComparisonWidget({ name: widgetName, visualization: "line" });
   await waitFor("automatic dashboard save", (page) => page.body.includes("Сохранено"));
+  await waitFor("new custom widget actions", async () => cdp.evaluate(`(() => {
+    const title = [...document.querySelectorAll("div")].find((item) =>
+      item.childElementCount === 0 && item.innerText.trim() === ${JSON.stringify(widgetName)}
+    );
+    const card = title?.closest("[data-widget-id]");
+    return Boolean(card?.querySelector('button[aria-label^="Изменить блок: custom-"]'));
+  })()`));
   const openedCreatedWidget = await cdp.evaluate(`(() => {
     const title = [...document.querySelectorAll("div")].find((item) =>
       item.childElementCount === 0 && item.innerText.trim() === ${JSON.stringify(widgetName)}
@@ -493,6 +523,64 @@ test("browser renders comparison chart and table series and blocks incompatible 
     savedChart.lineCount >= 2,
     `saved chart must render separate comparison lines: ${JSON.stringify(savedChart)}`,
   );
+
+  const lineDefinitionResponse = await fetch(new URL("/api/dashboard/widgets/custom", baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(lineDefinitionResponse.status, 200);
+  const lineDefinitions = await lineDefinitionResponse.json();
+  const lineDefinition = lineDefinitions.find((item) => item.name === widgetName);
+  const lineWidget = savedDashboard.widgets.find((item) => item.widgetKey === lineDefinition?.widgetKey);
+  assert.ok(lineWidget, "the comparison widget should be available for chart-control checks");
+  assert.equal(lineWidget.config?.chartType, undefined, "the initial chart type should be absent from widget config");
+  assert.equal(lineWidget.config?.chartVisible, undefined, "the initial chart visibility should be absent from widget config");
+
+  const chartButtonsState = `(() => {
+    const card = document.querySelector('[data-widget-id="${lineWidget.id}"]');
+    const buttons = [...(card?.querySelectorAll('[role="group"][aria-label="Вид графика"] button') ?? [])];
+    return {
+      dialogOpen: Boolean(document.querySelector('[role="dialog"]')),
+      linePressed: buttons.find((button) => button.title === "Линейный график")?.getAttribute("aria-pressed"),
+      barPressed: buttons.find((button) => button.title === "Столбчатая диаграмма")?.getAttribute("aria-pressed"),
+      piePressed: buttons.find((button) => button.title === "Круговая диаграмма")?.getAttribute("aria-pressed"),
+      chartCount: card?.querySelectorAll(".recharts-wrapper").length ?? 0,
+    };
+  })()`;
+  let chartState = await cdp.evaluate(chartButtonsState);
+  assert.equal(chartState.dialogOpen, false, "chart controls must be usable without opening the widget editor");
+  assert.equal(chartState.linePressed, "true", "the saved line visualization should be selected by default");
+  assert.ok(chartState.chartCount > 0, "the saved line visualization should be visible");
+
+  await clickWidgetChartControl(lineWidget.id, "Линейный график");
+  await waitFor("turning off the selected line chart", async () => {
+    chartState = await cdp.evaluate(chartButtonsState);
+    return chartState.linePressed === "false" && chartState.chartCount === 0 && !chartState.dialogOpen;
+  });
+  await clickWidgetChartControl(lineWidget.id, "Столбчатая диаграмма");
+  await waitFor("switching directly to a bar chart", async () => {
+    chartState = await cdp.evaluate(chartButtonsState);
+    return chartState.barPressed === "true" && chartState.chartCount > 0 && !chartState.dialogOpen;
+  });
+  await clickWidgetChartControl(lineWidget.id, "Столбчатая диаграмма");
+  await waitFor("turning off the selected bar chart", async () => {
+    chartState = await cdp.evaluate(chartButtonsState);
+    return chartState.barPressed === "false" && chartState.chartCount === 0 && !chartState.dialogOpen;
+  });
+  await clickWidgetChartControl(lineWidget.id, "Круговая диаграмма");
+  await waitFor("switching directly to a pie chart", async () => {
+    chartState = await cdp.evaluate(chartButtonsState);
+    return chartState.piePressed === "true" && chartState.chartCount > 0 && !chartState.dialogOpen;
+  });
+  await clickWidgetChartControl(lineWidget.id, "Круговая диаграмма");
+  await waitFor("turning off the selected pie chart", async () => {
+    chartState = await cdp.evaluate(chartButtonsState);
+    return chartState.piePressed === "false" && chartState.chartCount === 0 && !chartState.dialogOpen;
+  });
+  await clickWidgetChartControl(lineWidget.id, "Линейный график");
+  await waitFor("restoring the line chart", async () => {
+    chartState = await cdp.evaluate(chartButtonsState);
+    return chartState.linePressed === "true" && chartState.chartCount > 0 && !chartState.dialogOpen;
+  });
 
   await createComparisonWidget({ name: tableName, visualization: "table" });
   const savedTableExpression = `(() => {
@@ -858,4 +946,79 @@ test("browser renders comparison chart and table series and blocks incompatible 
     refreshedDashboard.widgets.some((item) => item.id === savedPieWidget.id),
     "the undone widget removal should remain saved after refreshing the page",
   );
+
+  await clickButton("Создать новый виджет");
+  await waitFor("quick-start widget builder", (page) => page.dialog.includes("Быстрый старт из шаблона"));
+  await clickQuickStartPreset("Последние сделки");
+  await waitFor("quick-start recent deals fields", async () => cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    return dialog?.innerText.includes("Таблица сделок")
+      && dialog?.innerText.includes("Поставщик")
+      && dialog?.innerText.includes("Покупатель");
+  })()`));
+  const wholesaleRecordFields = await cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    return {
+      source: dialog?.querySelector('[data-testid="custom-widget-record-source"]')?.innerText ?? "",
+      text: dialog?.innerText ?? "",
+    };
+  })()`);
+  assert.match(wholesaleRecordFields.source, /ОПТ/);
+  assert.match(wholesaleRecordFields.text, /Поставщик/);
+  assert.doesNotMatch(wholesaleRecordFields.text, /Борт/);
+
+  await selectOption(
+    '[data-testid="custom-widget-record-source"]',
+    "records.refueling",
+    "recent refueling table",
+    "Заправки",
+    "Заправки",
+  );
+  await waitFor("refueling-specific record fields", async () => cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    return dialog?.querySelector('[data-testid="custom-widget-record-source"]')?.innerText.includes("Заправки")
+      && dialog?.innerText.includes("Борт")
+      && !dialog?.innerText.includes("Поставщик");
+  })()`));
+
+  await selectOption(
+    '[data-testid="custom-widget-record-source"]',
+    "records.opt",
+    "recent wholesale table",
+    "ОПТ",
+    "ОПТ",
+  );
+  await waitFor("wholesale-specific record fields after switching back", async () => cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    return dialog?.querySelector('[data-testid="custom-widget-record-source"]')?.innerText.includes("ОПТ")
+      && dialog?.innerText.includes("Поставщик")
+      && !dialog?.innerText.includes("Борт");
+  })()`));
+  await clickButton("Далее", "dialog");
+  await waitFor("recent deals preview", (page) => page.dialog.includes("Предпросмотр"));
+  await clickButton("Далее", "dialog");
+  await waitFor("recent deals naming step", (page) => page.dialog.includes("Добавить на дашборд"));
+  const recentDealsName = `Быстрый старт сделок ${suffix.slice(0, 8)}`;
+  await setInput("#custom-widget-name", recentDealsName);
+  await clickButton("Добавить на дашборд", "dialog");
+  await waitFor(`saved quick-start widget "${recentDealsName}"`, (page) =>
+    !page.dialog && page.body.includes(recentDealsName), 30_000);
+  const recentDealsDefinitionsResponse = await fetch(new URL("/api/dashboard/widgets/custom", baseUrl), {
+    headers: { Cookie: sessionCookie },
+  });
+  assert.equal(recentDealsDefinitionsResponse.status, 200);
+  const recentDealsDefinitions = await recentDealsDefinitionsResponse.json();
+  const recentDealsDefinition = recentDealsDefinitions.find((item) => item.name === recentDealsName);
+  assert.ok(recentDealsDefinition, "the quick-start widget should be saved");
+  assert.equal(recentDealsDefinition.metricKey, "records.opt");
+  assert.equal(recentDealsDefinition.defaultConfig?.recordMetricKey, undefined);
+  assert.equal(recentDealsDefinition.defaultConfig?.chartType, undefined);
+  assert.equal(recentDealsDefinition.defaultConfig?.chartVisible, undefined);
+  await waitFor("quick-start widget uses its source without a recordMetricKey", async () => cdp.evaluate(`(() => {
+    const title = [...document.querySelectorAll("div")].find((item) =>
+      item.childElementCount === 0 && item.innerText.trim() === ${JSON.stringify(recentDealsName)}
+    );
+    const card = title?.closest('[data-widget-id]');
+    return Boolean(card?.querySelector("table")?.innerText.includes("Поставщик"));
+  })()`));
 });
