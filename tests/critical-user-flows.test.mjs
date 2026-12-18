@@ -1706,6 +1706,182 @@ test("authenticated refueling and OPT flows reconcile inventory, audit, and retr
   assert.equal(Number(createdReceiptLedger.rows[0].sum), 20_000);
   assert.equal(Number(createdReceiptLedger.rows[0].price_per_tonne), 20_000);
   assert.equal(createdReceiptLedger.rows[0].deleted_at, null);
+  const legacyWarehouseVatLock = await pool.query(
+    `SELECT vat_rate_assigned, vat_rate_id, vat_rate
+     FROM warehouses WHERE id = $1`,
+    [receiptRestoreWarehouse.id],
+  );
+  assert.deepEqual(legacyWarehouseVatLock.rows[0], {
+    vat_rate_assigned: true,
+    vat_rate_id: null,
+    vat_rate: null,
+  });
+
+  const vatRates = await pool.query(
+    `INSERT INTO vat_rates (name, rate)
+     VALUES ('critical-flow VAT 20%', 20), ('critical-flow VAT 10%', 10)
+     RETURNING id, rate`,
+  );
+  const vat20 = vatRates.rows.find((row) => Number(row.rate) === 20);
+  const vat10 = vatRates.rows.find((row) => Number(row.rate) === 10);
+  assert.ok(vat20?.id && vat10?.id);
+  const createVatReceipt = (toWarehouseId, vatRate, note) => api("/api/movement", {
+    method: "POST",
+    expectedStatus: 201,
+    body: {
+      movementDate: "2026-10-15T13:00:00.000Z",
+      movementType: "supply",
+      productType: "kerosene",
+      nomenclatureId: nomenclatureIdByProductType.kerosene,
+      supplierId: supplier.id,
+      toWarehouseId,
+      quantityTonnes: 1,
+      purchasePricePerTonne: 12_000,
+      totalCost: 12_000,
+      costPerTonne: 12_000,
+      vatRateId: vatRate.id,
+      vatRate: Number(vatRate.rate),
+      vatPerTonne: 12_000 * Number(vatRate.rate) / (100 + Number(vatRate.rate)),
+      isDraft: false,
+      notes: note,
+    },
+  });
+  const legacyNoLedgerWarehouse = (
+    await pool.query(
+      `INSERT INTO warehouses
+         (name, current_balance_tonnes, average_cost_per_tonne,
+          pvkj_balance_tonnes, pvkj_average_cost_per_tonne)
+       VALUES ($1, 0.2, 12_000, 0, 0)
+       RETURNING id`,
+      [`critical-flow-legacy-stock-${randomUUID()}`],
+    )
+  ).rows[0];
+  await createVatReceipt(legacyNoLedgerWarehouse.id, vat10, "first VAT receipt for legacy balance");
+  const legacyStockVatAssignment = await pool.query(
+    `SELECT vat_rate_assigned, vat_rate_id
+     FROM warehouses WHERE id = $1`,
+    [legacyNoLedgerWarehouse.id],
+  );
+  assert.deepEqual(legacyStockVatAssignment.rows[0], {
+    vat_rate_assigned: true,
+    vat_rate_id: vat10.id,
+  });
+  const vat20Warehouse = (
+    await pool.query(
+      `INSERT INTO warehouses
+         (name, current_balance_tonnes, average_cost_per_tonne,
+          pvkj_balance_tonnes, pvkj_average_cost_per_tonne)
+       VALUES ($1, 0, 0, 0, 0)
+       RETURNING id`,
+      [`critical-flow-vat-20-${randomUUID()}`],
+    )
+  ).rows[0];
+  await createVatReceipt(vat20Warehouse.id, vat20, "first 20% VAT receipt");
+  const savedVat20Warehouse = await pool.query(
+    `SELECT vat_rate_assigned, vat_rate_id, vat_rate
+     FROM warehouses WHERE id = $1`,
+    [vat20Warehouse.id],
+  );
+  assert.deepEqual(savedVat20Warehouse.rows[0], {
+    vat_rate_assigned: true,
+    vat_rate_id: vat20.id,
+    vat_rate: "20.0000",
+  });
+  const sameRateTransferWarehouse = (
+    await pool.query(
+      `INSERT INTO warehouses
+         (name, current_balance_tonnes, average_cost_per_tonne,
+          pvkj_balance_tonnes, pvkj_average_cost_per_tonne)
+       VALUES ($1, 0, 0, 0, 0)
+       RETURNING id`,
+      [`critical-flow-vat-transfer-${randomUUID()}`],
+    )
+  ).rows[0];
+  const sameRateTransfer = await api("/api/movement", {
+    method: "POST",
+    expectedStatus: 201,
+    body: {
+      movementDate: "2026-10-15T14:00:00.000Z",
+      movementType: "internal",
+      productType: "kerosene",
+      nomenclatureId: nomenclatureIdByProductType.kerosene,
+      fromWarehouseId: vat20Warehouse.id,
+      toWarehouseId: sameRateTransferWarehouse.id,
+      quantityTonnes: 0.25,
+      totalCost: 3_000,
+      costPerTonne: 12_000,
+      isDraft: false,
+      notes: "same-rate transfer carries VAT identity",
+    },
+  });
+  assert.equal(sameRateTransfer.vatRateId, vat20.id);
+  const transferredVat = await pool.query(
+    `SELECT transaction.vat_rate_id, transaction.vat_rate,
+            warehouse.vat_rate_assigned, warehouse.vat_rate_id AS warehouse_vat_rate_id
+     FROM warehouse_transactions transaction
+     JOIN warehouses warehouse ON warehouse.id = transaction.warehouse_id
+     WHERE transaction.source_type = 'movement' AND transaction.source_id = $1
+       AND transaction.transaction_type = 'transfer_in'`,
+    [sameRateTransfer.id],
+  );
+  assert.deepEqual(transferredVat.rows[0], {
+    vat_rate_id: vat20.id,
+    vat_rate: "20.0000",
+    vat_rate_assigned: true,
+    warehouse_vat_rate_id: vat20.id,
+  });
+  const mismatchedSupply = await api("/api/movement", {
+    method: "POST",
+    expectedStatus: 400,
+    body: {
+      movementDate: "2026-10-16T13:00:00.000Z",
+      movementType: "supply",
+      productType: "kerosene",
+      nomenclatureId: nomenclatureIdByProductType.kerosene,
+      supplierId: supplier.id,
+      toWarehouseId: vat20Warehouse.id,
+      quantityTonnes: 1,
+      purchasePricePerTonne: 12_000,
+      totalCost: 12_000,
+      costPerTonne: 12_000,
+      vatRateId: vat10.id,
+      vatRate: 10,
+      vatPerTonne: 12_000 * 10 / 110,
+      isDraft: false,
+      notes: "must reject mixed VAT rate",
+    },
+  });
+  assert.match(mismatchedSupply.message, /закреплена ставка НДС 20%/);
+
+  const vat10Warehouse = (
+    await pool.query(
+      `INSERT INTO warehouses
+         (name, current_balance_tonnes, average_cost_per_tonne,
+          pvkj_balance_tonnes, pvkj_average_cost_per_tonne)
+       VALUES ($1, 0, 0, 0, 0)
+       RETURNING id`,
+      [`critical-flow-vat-10-${randomUUID()}`],
+    )
+  ).rows[0];
+  await createVatReceipt(vat10Warehouse.id, vat10, "first 10% VAT receipt");
+  const mismatchedTransfer = await api("/api/movement", {
+    method: "POST",
+    expectedStatus: 400,
+    body: {
+      movementDate: "2026-10-17T13:00:00.000Z",
+      movementType: "internal",
+      productType: "kerosene",
+      nomenclatureId: nomenclatureIdByProductType.kerosene,
+      fromWarehouseId: vat20Warehouse.id,
+      toWarehouseId: vat10Warehouse.id,
+      quantityTonnes: 0.25,
+      totalCost: 3_000,
+      costPerTonne: 12_000,
+      isDraft: false,
+      notes: "must reject transfer between different VAT rates",
+    },
+  });
+  assert.match(mismatchedTransfer.message, /закреплена ставка НДС 10%/);
   await waitForAuditOperations("movement", receiptForRestore.id, ["CREATE"]);
 
   await api(`/api/movement/${receiptForRestore.id}`, { method: "DELETE" });

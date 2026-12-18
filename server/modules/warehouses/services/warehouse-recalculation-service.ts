@@ -12,6 +12,9 @@ import { PRODUCT_TYPE, TRANSACTION_TYPE, SOURCE_TYPE } from "@shared/constants";
 import { EquipmentRecalculationService } from "server/modules/warehouses-equipment/services/equipment-recalculation-service";
 import { calculateStockMovement, calculateVatStockMovement } from "./stock-transaction-calculations";
 import { amountOfVat } from "@shared/vat";
+import { WarehouseTransactionService } from "./warehouse-transaction-service";
+import { WarehouseVatRateError } from "./warehouse-vat-rate";
+import type { VatRateIdentity } from "./warehouse-vat-rate";
 
 type WarehouseCascade = {
   warehouseId: string;
@@ -696,6 +699,18 @@ export class WarehouseRecalculationService {
     const vatChanged =
       Math.abs(newSourceAverageVatPerTonne - Number(movementRecord.vatPerTonne ?? 0)) > 0.0001;
     if (costChanged || vatChanged) {
+      let sourceVatRate: VatRateIdentity = {
+        vatRateId: movementRecord.vatRateId,
+        vatRate: movementRecord.vatRate,
+      };
+      try {
+        sourceVatRate = await WarehouseTransactionService.getWarehouseVatRateSnapshot(
+          tx,
+          movementRecord.fromWarehouseId,
+        );
+      } catch (error) {
+        if (!(error instanceof WarehouseVatRateError)) throw error;
+      }
       console.log(
         `        Обновление цены закупки перемещения: ${movementRecord.purchasePricePerTonne} -> ${newSourceAverageCostPerTonne}`,
       );
@@ -716,8 +731,8 @@ export class WarehouseRecalculationService {
           totalCost: newTotalCost.toFixed(2),
           costPerTonne: costPerTonne.toFixed(6),
           vatPerTonne: newSourceAverageVatPerTonne.toFixed(6),
-          vatRateId: null,
-          vatRate: null,
+          vatRateId: sourceVatRate.vatRateId ?? null,
+          vatRate: sourceVatRate.vatRate == null ? null : String(sourceVatRate.vatRate),
           updatedAt: sql`NOW()`,
         })
         .where(eq(movement.id, movementId));
@@ -743,6 +758,12 @@ export class WarehouseRecalculationService {
         });
 
       if (destinationTransaction) {
+        await tx.update(warehouseTransactions).set({
+          vatRateId: sourceVatRate.vatRateId ?? null,
+          vatRate: sourceVatRate.vatRate == null ? null : String(sourceVatRate.vatRate),
+          vatPerTonne: newSourceAverageVatPerTonne.toFixed(6),
+          updatedAt: sql`NOW()`,
+        }).where(eq(warehouseTransactions.id, destinationTransaction.id));
         const txDate =
           destinationTransaction.transactionDate ||
           destinationTransaction.createdAt;

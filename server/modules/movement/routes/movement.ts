@@ -10,6 +10,7 @@ import { z } from "zod";
 import { auditLog, auditView } from "../../audit/middleware/audit-middleware";
 import { ENTITY_TYPES, AUDIT_OPERATIONS } from "../../audit/entities/audit";
 import { SSEService } from "../../../services/sse-service";
+import { WarehouseVatRateError } from "../../warehouses/services/warehouse-vat-rate";
 import {
   MovementApiInputError,
   normalizeMovementInput,
@@ -144,6 +145,9 @@ export function registerMovementRoutes(app: Express) {
         SSEService.notifyEntityChanged("movement", SSEService.extractClientId(req.headers["x-client-id"]));
         res.status(201).json(movementRecord);
       } catch (error) {
+        if (error instanceof WarehouseVatRateError) {
+          return res.status(400).json({ message: error.message });
+        }
         if (error instanceof MovementApiInputError) {
           return res.status(400).json({ message: error.message });
         }
@@ -245,6 +249,9 @@ export function registerMovementRoutes(app: Express) {
         SSEService.notifyEntityChanged("movement", SSEService.extractClientId(req.headers["x-client-id"]));
         res.json(item);
       } catch (error) {
+        if (error instanceof WarehouseVatRateError) {
+          return res.status(400).json({ message: error.message });
+        }
         if (error instanceof MovementApiInputError) {
           return res.status(400).json({ message: error.message });
         }

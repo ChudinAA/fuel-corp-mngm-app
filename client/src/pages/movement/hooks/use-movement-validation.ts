@@ -20,6 +20,7 @@ interface UseMovementValidationProps {
   };
   toast: any;
   sameBasis?: boolean;
+  vatRateMismatchMessage?: string | null;
 }
 
 export function useMovementValidation({
@@ -34,8 +35,13 @@ export function useMovementValidation({
   supplierContractVolumeStatus,
   toast,
   sameBasis = false,
+  vatRateMismatchMessage = null,
 }: UseMovementValidationProps) {
   const validateForm = (): boolean => {
+    if (vatRateMismatchMessage) {
+      throw new Error(vatRateMismatchMessage);
+    }
+
     // Check quantity
     if (!calculatedTonnes || tonnesNum <= 0) {
       throw new Error("Укажите корректное количество топлива");

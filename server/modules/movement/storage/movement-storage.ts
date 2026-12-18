@@ -225,13 +225,25 @@ export class MovementStorage implements IMovementStorage {
       const quantityTonnes = movementQuantityTonnes(created);
       const totalCost = parseFloat(created.totalCost || "0");
       if (created.movementType === MOVEMENT_TYPE.INTERNAL && created.fromWarehouseId) {
+        await WarehouseTransactionService.lockWarehouseVatRates(tx, [
+          created.fromWarehouseId,
+          created.toWarehouseId,
+        ]);
         const averageVatPerTonne = await WarehouseTransactionService.getAverageVatPerTonne(
           tx,
           created.fromWarehouseId,
           created.productType,
         );
+        const sourceVatRate = await WarehouseTransactionService.getWarehouseVatRateSnapshot(
+          tx,
+          created.fromWarehouseId,
+        );
         const [updatedMovement] = await tx.update(movement)
-          .set({ vatRateId: null, vatRate: null, vatPerTonne: averageVatPerTonne.toFixed(6) })
+          .set({
+            vatRateId: sourceVatRate.vatRateId ?? null,
+            vatRate: sourceVatRate.vatRate == null ? null : String(sourceVatRate.vatRate),
+            vatPerTonne: averageVatPerTonne.toFixed(6),
+          })
           .where(eq(movement.id, created.id))
           .returning();
         created = updatedMovement;
@@ -311,6 +323,29 @@ export class MovementStorage implements IMovementStorage {
 
       // Логика перехода из черновика в готовую запись
       const transitioningFromDraft = currentMovement.isDraft && data.isDraft === false;
+      const movementType = data.movementType ?? currentMovement.movementType;
+      const fromWarehouseId = data.fromWarehouseId ?? currentMovement.fromWarehouseId;
+      const toWarehouseId = data.toWarehouseId ?? currentMovement.toWarehouseId;
+      const productType = data.productType ?? currentMovement.productType;
+
+      if (movementType === MOVEMENT_TYPE.INTERNAL && fromWarehouseId) {
+        await WarehouseTransactionService.lockWarehouseVatRates(tx, [
+          fromWarehouseId,
+          toWarehouseId,
+        ]);
+        const sourceVatRate = await WarehouseTransactionService.getWarehouseVatRateSnapshot(
+          tx,
+          fromWarehouseId,
+        );
+        const averageVatPerTonne = await WarehouseTransactionService.getAverageVatPerTonne(
+          tx,
+          fromWarehouseId,
+          productType,
+        );
+        data.vatRateId = sourceVatRate.vatRateId ?? null;
+        data.vatRate = sourceVatRate.vatRate ?? null;
+        data.vatPerTonne = averageVatPerTonne.toFixed(6);
+      }
 
       if (data.productType && data.productType !== currentMovement.productType && !currentMovement.isDraft) {
         throw new Error(
@@ -387,10 +422,12 @@ export class MovementStorage implements IMovementStorage {
             data.fromWarehouseId,
             data.productType,
           );
-          data.vatRateId = null;
-          data.vatRate = null;
           data.vatPerTonne = averageVatPerTonne.toFixed(6);
-          vatSnapshot = { vatRateId: null, vatRate: null, vatPerTonne: averageVatPerTonne };
+          vatSnapshot = {
+            vatRateId: data.vatRateId ?? null,
+            vatRate: data.vatRate ?? null,
+            vatPerTonne: averageVatPerTonne,
+          };
         }
 
         // Обработка склада назначения (приход)
@@ -465,7 +502,8 @@ export class MovementStorage implements IMovementStorage {
             currentMovement.productType,
             data.updatedById || undefined,
             data.movementDate || undefined,
-            currentMovement.movementType === MOVEMENT_TYPE.SUPPLY
+            (currentMovement.movementType === MOVEMENT_TYPE.SUPPLY ||
+              currentMovement.movementType === MOVEMENT_TYPE.INTERNAL)
               ? {
                   vatRateId: data.vatRateId ?? currentMovement.vatRateId,
                   vatRate: data.vatRate ?? currentMovement.vatRate,

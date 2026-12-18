@@ -31,6 +31,7 @@ interface MovementDestinationSectionProps {
   };
   sameBasis?: boolean;
   matchedDeliveryCost?: DeliveryCostApiRecord | null;
+  vatRateMismatchMessage?: string | null;
 }
 
 export function MovementDestinationSection({
@@ -43,6 +44,7 @@ export function MovementDestinationSection({
   supplierContractVolumeStatus,
   sameBasis = false,
   matchedDeliveryCost,
+  vatRateMismatchMessage,
 }: MovementDestinationSectionProps) {
   const { hasPermission } = useAuth();
   const [addDeliveryCostOpen, setAddDeliveryCostOpen] = useState(false);
@@ -72,6 +74,11 @@ export function MovementDestinationSection({
                 />
               </div>
             </FormControl>
+            {vatRateMismatchMessage && (
+              <p className="text-sm text-destructive" role="alert">
+                {vatRateMismatchMessage}
+              </p>
+            )}
             <FormMessage />
           </FormItem>
         )}

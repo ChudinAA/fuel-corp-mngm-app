@@ -47,6 +47,9 @@ export const warehouses = pgTable(
       scale: 6,
     }),
     averageVatPerTonne: decimal("average_vat_per_tonne", { precision: 22, scale: 6 }).notNull().default("0"),
+    vatRateId: uuid("vat_rate_id").references(() => vatRates.id),
+    vatRate: decimal("vat_rate", { precision: 8, scale: 4 }),
+    vatRateAssigned: boolean("vat_rate_assigned").notNull().default(false),
     equipmentType: text("equipment_type").default("common").notNull(),
     pvkjBalanceTonnes: decimal("pvkj_balance_tonnes", {
       precision: 18,
@@ -179,6 +182,10 @@ export const warehouseTransactions = pgTable(
 
 export const warehousesRelations = relations(warehouses, ({ many, one }) => ({
   transactions: many(warehouseTransactions),
+  vatRate: one(vatRates, {
+    fields: [warehouses.vatRateId],
+    references: [vatRates.id],
+  }),
   supplier: one(suppliers, {
     fields: [warehouses.supplierId],
     references: [suppliers.id],

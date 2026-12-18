@@ -318,6 +318,27 @@ export function MovementDialog({
 
   // Same-basis detection: if supplier basis matches destination warehouse basis — no delivery needed
   const destinationWarehouse = warehouses?.find((w) => w.id === watchToWarehouseId);
+  const sourceWarehouse = warehouses?.find((w) => w.id === watchFromWarehouseId);
+  const incomingVatRateId = watchMovementType === MOVEMENT_TYPE.SUPPLY
+    ? purchaseVatRateId
+    : sourceWarehouse?.vatRateId ?? null;
+  const incomingVatRate = watchMovementType === MOVEMENT_TYPE.SUPPLY
+    ? purchaseVatRate
+    : sourceWarehouse?.vatRate ?? null;
+  const sameVatRateIdentity = (() => {
+    const destinationRateId = destinationWarehouse?.vatRateId ?? null;
+    if (destinationRateId !== (incomingVatRateId ?? null)) return false;
+    const destinationRate = destinationWarehouse?.vatRate == null
+      ? null
+      : Number(destinationWarehouse.vatRate);
+    const incomingRate = incomingVatRate == null ? null : Number(incomingVatRate);
+    return destinationRate === incomingRate;
+  })();
+  const vatRateMismatchMessage = destinationWarehouse?.vatRateAssigned &&
+    (watchMovementType !== MOVEMENT_TYPE.SUPPLY || purchasePrice !== null) &&
+    !sameVatRateIdentity
+      ? `На складе «${destinationWarehouse.name}» закреплена ставка НДС ${destinationWarehouse.vatRate == null ? "не указана" : `${destinationWarehouse.vatRate}%`}. Выбранная ставка перемещения отличается.`
+      : null;
   const sameBasis = Boolean(
     watchBasisId &&
     watchMovementType === MOVEMENT_TYPE.SUPPLY &&
@@ -343,6 +364,7 @@ export function MovementDialog({
     supplierContractVolumeStatus,
     toast,
     sameBasis,
+    vatRateMismatchMessage,
   });
 
   const createMutation = useMutation({
@@ -547,6 +569,7 @@ export function MovementDialog({
                 warehouseBalance={warehouseBalance}
                 supplierContractVolumeStatus={supplierContractVolumeStatus}
                 sameBasis={sameBasis}
+                vatRateMismatchMessage={vatRateMismatchMessage}
               />
 
               <TonneVolumeSection

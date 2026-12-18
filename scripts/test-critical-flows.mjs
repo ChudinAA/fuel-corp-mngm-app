@@ -196,6 +196,20 @@ async function main({ createDatabase, run }) {
       console.log("Warehouse audit integration test passed.");
       return;
     }
+    if (process.argv.includes("--only-vat-movement")) {
+      await run(
+        process.execPath,
+        [
+          "--test",
+          "--test-name-pattern=authenticated refueling and OPT flows reconcile inventory",
+          "tests/critical-user-flows.test.mjs",
+        ],
+        appEnv,
+      );
+      await stopApp();
+      console.log("Warehouse VAT movement integration test passed.");
+      return;
+    }
     if (process.argv.includes("--only-ui-core")) {
       await run(
         process.execPath,

@@ -19,6 +19,7 @@ import {
   transportation,
   refuelingAbroad,
   warehouseTransactions,
+  warehouses,
 } from "@shared/schema";
 import { getCatalogStatusKind } from "./catalog-sync-contract";
 
@@ -477,6 +478,7 @@ export async function syncVatRate(item: SyncInput, requestId: string): Promise<S
         tx.select({ id: transportation.id }).from(transportation).where(or(eq(transportation.purchaseVatRateId, current.id), eq(transportation.saleVatRateId, current.id))).limit(1),
         tx.select({ id: refuelingAbroad.id }).from(refuelingAbroad).where(or(eq(refuelingAbroad.purchaseVatRateId, current.id), eq(refuelingAbroad.saleVatRateId, current.id))).limit(1),
         tx.select({ id: warehouseTransactions.id }).from(warehouseTransactions).where(eq(warehouseTransactions.vatRateId, current.id)).limit(1),
+        tx.select({ id: warehouses.id }).from(warehouses).where(eq(warehouses.vatRateId, current.id)).limit(1),
       ]);
       return usageChecks.some((rows) => rows.length > 0) ? "catalog_record_in_use" : null;
     },
