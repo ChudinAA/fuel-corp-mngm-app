@@ -251,6 +251,9 @@ export function MovementDialog({
     costPerTonne,
     supplierContractVolumeStatus,
     vatAdjustment,
+    purchaseVatRateId,
+    purchaseVatRate,
+    purchaseVatPerTonne,
   } = useMovementCalculations({
     form,
     watchMovementType: watchMovementType || MOVEMENT_TYPE.SUPPLY,
@@ -393,6 +396,9 @@ export function MovementDialog({
         quantityTonnes: calculatedTonnes,
         inputMode: data.inputMode,
         purchasePricePerTonne: purchasePrice,
+        vatRateId: purchaseVatRateId,
+        vatRate: purchaseVatRate,
+        vatPerTonne: purchaseVatPerTonne,
         purchasePriceId: extractedPriceId || null,
         purchasePriceIndex: extractedPriceIndex ?? 0,
         deliveryPricePerTonne:
@@ -557,6 +563,8 @@ export function MovementDialog({
                 availablePrices={availablePrices}
                 purchasePrice={purchasePrice}
                 purchaseAmount={purchaseAmount}
+                vatRate={purchaseVatRate}
+                vatAmount={purchaseVatPerTonne * tonnesNum}
                 storageCost={storageCost}
                 warehouseServicesCost={warehouseServicesCost}
                 destinationWarehouseServices={destinationWarehouseServices}

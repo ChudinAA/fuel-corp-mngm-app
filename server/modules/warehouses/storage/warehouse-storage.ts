@@ -89,11 +89,9 @@ export class WarehouseStorage {
       ...warehouseData,
       currentBalanceTonnes: warehouseData.currentBalanceTonnes ?? "0",
       averageCostPerTonne: warehouseData.averageCostPerTonne ?? "0",
-      averageVatPerTonne: warehouseData.averageVatPerTonne ?? "0",
       pvkjBalanceTonnes: warehouseData.pvkjBalanceTonnes ?? "0",
       pvkjAverageCostPerTonne:
         warehouseData.pvkjAverageCostPerTonne ?? "0",
-      pvkjAverageVatPerTonne: warehouseData.pvkjAverageVatPerTonne ?? "0",
     };
 
     // Check for duplicates

@@ -42,6 +42,8 @@ const ids = {
   currencyNew: randomUUID(),
   existingRate: randomUUID(),
   newRate: randomUUID(),
+  vatRateOne: randomUUID(),
+  vatRateTwo: randomUUID(),
   supplierWarehouse: randomUUID(),
   stationaryWarehouse: randomUUID(),
   warehouseCounterparty: randomUUID(),
@@ -366,6 +368,7 @@ after(async () => {
       ids.supplier, ids.customer, ids.carrier, ids.matchedSupplier, ids.longInnSupplier, ids.unknownDeletion, ids.ambiguous, ids.orphanCounterparty, ids.deletedCounterparty,
       ids.contract, ids.contractWithoutFields, ids.contractWithExplicitNulls, ids.orphanContract, ids.orphanCustomerContract, ids.orphanCarrierContract, ids.legacyOrphanContract, ids.validContractBesideErrors, ids.contractForDeletedCounterparty, ids.sharedContract, ids.sharedAppendix, ids.sharedBuyerContract, ids.nomenclatureType, ids.unit, ids.unitByCode, ids.unitConflictingCode, ids.nomenclature, ids.nomenclatureWithoutUnit,
       ids.existingCurrency, ids.targetCurrency, ids.currencyNew, ids.existingRate, ids.newRate,
+      ids.vatRateOne, ids.vatRateTwo,
     ]]);
     if (sharedAppendixId) await pool.query("DELETE FROM counterparty_contracts WHERE id = $1", [sharedAppendixId]);
     await pool.query("DELETE FROM counterparty_contracts WHERE id_1c = $1::uuid", [ids.sharedAppendix]);
@@ -384,6 +387,7 @@ after(async () => {
     if (ambiguousSupplierPriceId) await pool.query("DELETE FROM prices WHERE id = $1", [ambiguousSupplierPriceId]);
     if (localBaseId) await pool.query("DELETE FROM bases WHERE id = $1", [localBaseId]);
     await pool.query("DELETE FROM exchange_rates WHERE id_1c = ANY($1::uuid[])", [[ids.existingRate, ids.newRate]]);
+  await pool.query("DELETE FROM vat_rates WHERE id_1c = ANY($1::uuid[])", [[ids.vatRateOne, ids.vatRateTwo]]);
     await pool.query("DELETE FROM currencies WHERE id_1c = ANY($1::uuid[]) OR code = ANY($2::text[])", [
       [ids.currencyNew],
       Object.values(currencyCodes),
@@ -1165,6 +1169,67 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     }] },
   });
   assert.equal(rateUpdateById.data.results[0].outcome, "updated", "subsequent rate sync resolves by Id_1c");
+  const syncedVatRates = await fetchJson(`${apiRoot}/vat-rates/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [
+      { id_1c: ids.vatRateOne, name: `VAT 20 ${suffix}`, rate: 20 },
+      { id_1c: ids.vatRateTwo, name: `VAT 10 ${suffix}`, rate: "10" },
+    ] },
+  });
+  assert.equal(syncedVatRates.response.status, 200);
+  assert.deepEqual(syncedVatRates.data.results.map((item) => item.outcome), ["created", "created"]);
+  const vatRows = await pool.query(
+    "SELECT id, id_1c, name, rate, is_default FROM vat_rates WHERE id_1c = ANY($1::uuid[]) ORDER BY name",
+    [[ids.vatRateOne, ids.vatRateTwo]],
+  );
+  assert.equal(vatRows.rows.filter((item) => item.is_default).length, 1, "first 1C rate becomes the sole default");
+  const vatRowOne = vatRows.rows.find((item) => item.id_1c === ids.vatRateOne);
+  const vatRowTwo = vatRows.rows.find((item) => item.id_1c === ids.vatRateTwo);
+  assert.ok(vatRowOne && vatRowTwo);
+
+  const adminVatRows = await fetchJson("/api/vat-rates");
+  const displayedVatOne = adminVatRows.data.find((item) => item.id === vatRowOne.id);
+  assert.equal(displayedVatOne.name, `VAT 20 ${suffix}`);
+  assert.equal(Number(displayedVatOne.rate), 20);
+  assert.equal(displayedVatOne.isDefault, true);
+
+  const defaultSwitch = await fetchJson(`/api/vat-rates/${vatRowTwo.id}/default`, {
+    method: "PATCH",
+    body: { isDefault: true },
+  });
+  assert.equal(defaultSwitch.response.status, 200);
+  const onlyOneDefault = await pool.query(
+    "SELECT count(*)::int AS count FROM vat_rates WHERE is_default = true AND deleted_at IS NULL",
+  );
+  assert.equal(onlyOneDefault.rows[0].count, 1, "enabling one default clears the previous one");
+
+  const adminEditVat = await fetchJson(`/api/vat-rates/${vatRowOne.id}`, {
+    method: "PATCH",
+    body: { name: `Local VAT ${suffix}`, rate: 19 },
+  });
+  assert.equal(adminEditVat.response.status, 200);
+  const vatSyncAfterAdminEdit = await fetchJson(`${apiRoot}/vat-rates/sync`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { items: [{ id_1c: ids.vatRateOne, name: `VAT 21 ${suffix}`, rate: 21 }] },
+  });
+  assert.equal(vatSyncAfterAdminEdit.data.results[0].outcome, "updated");
+  const vatAfterUpdate = await pool.query(
+    "SELECT name, rate, is_default FROM vat_rates WHERE id_1c = $1::uuid",
+    [ids.vatRateOne],
+  );
+  assert.equal(vatAfterUpdate.rows[0].name, `VAT 21 ${suffix}`);
+  assert.equal(Number(vatAfterUpdate.rows[0].rate), 21);
+  assert.equal(vatAfterUpdate.rows[0].is_default, false, "1C sync does not overwrite the application-owned default flag");
+  const vatForOneC = await fetchJson(`${apiRoot}/vat-rates`, {
+    token: firstKey,
+    cookie: null,
+  });
+  assert.equal(vatForOneC.response.status, 200);
+  assert.equal(Object.hasOwn(vatForOneC.data.items.find((item) => item.id_1c === ids.vatRateOne), "is_default"), false);
   const [contractFromDb, itemFromDb] = await Promise.all([
     pool.query("SELECT * FROM counterparty_contracts WHERE id_1c = $1::uuid", [ids.contract]),
     pool.query("SELECT * FROM nomenclature WHERE id_1c = $1::uuid", [ids.nomenclature]),

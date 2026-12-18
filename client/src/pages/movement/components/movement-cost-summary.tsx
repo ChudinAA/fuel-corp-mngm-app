@@ -41,6 +41,8 @@ interface MovementCostSummaryProps {
   availablePrices: any[];
   purchasePrice: number | null;
   purchaseAmount: number;
+  vatRate?: number | null;
+  vatAmount?: number;
   storageCost: number;
   warehouseServicesCost?: number;
   destinationWarehouseServices?: WarehouseService[];
@@ -76,6 +78,8 @@ export function MovementCostSummary({
   availablePrices,
   purchasePrice,
   purchaseAmount,
+  vatRate,
+  vatAmount = 0,
   storageCost,
   warehouseServicesCost = 0,
   destinationWarehouseServices = [],
@@ -97,10 +101,10 @@ export function MovementCostSummary({
     selectedPurchasePriceId === price.priceId ||
     selectedPurchasePriceId.startsWith(`${price.priceId}-`)
   );
-  const colCount = hasServices ? 6 : 5;
+  const colCount = hasServices ? 7 : 6;
   const gridClass = hasServices
-    ? "grid gap-2 items-start md:grid-cols-2 lg:grid-cols-6"
-    : "grid gap-2 items-start md:grid-cols-2 lg:grid-cols-5";
+    ? "grid gap-2 items-start md:grid-cols-2 lg:grid-cols-7"
+    : "grid gap-2 items-start md:grid-cols-2 lg:grid-cols-6";
   
   const costLabel = vatAdjustment
     ? vatAdjustment.type === "deduct"
@@ -198,6 +202,10 @@ export function MovementCostSummary({
         <CalculatedField
           label="Сумма покупки"
           value={formatCurrency(purchaseAmount)}
+        />
+        <CalculatedField
+          label={vatRate != null ? `НДС (${vatRate}%)` : "НДС со склада"}
+          value={vatAmount > 0 ? formatCurrency(vatAmount) : "—"}
         />
         <CalculatedField label="Хранение" value={formatCurrency(storageCost)} />
         {hasServices && (

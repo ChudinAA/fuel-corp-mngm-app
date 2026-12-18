@@ -10,6 +10,35 @@ export interface StockMovementResult extends StockBalance {
   price: number;
 }
 
+export interface VatStockBalance {
+  balance: number;
+  averageVatPerTonne: number;
+}
+
+export function calculateVatStockMovement(
+  current: VatStockBalance,
+  transaction: { transactionType: string; quantity: string | number },
+  incomingVatPerTonne: number,
+): VatStockBalance {
+  const quantity = Math.abs(Number.parseFloat(String(transaction.quantity)));
+  const isReceipt =
+    transaction.transactionType === TRANSACTION_TYPE.RECEIPT ||
+    transaction.transactionType === TRANSACTION_TYPE.TRANSFER_IN;
+  if (!isReceipt) {
+    return {
+      balance: Math.max(0, current.balance - quantity),
+      averageVatPerTonne: current.averageVatPerTonne,
+    };
+  }
+  const balance = current.balance + quantity;
+  return {
+    balance,
+    averageVatPerTonne: balance > 0
+      ? (current.balance * current.averageVatPerTonne + quantity * incomingVatPerTonne) / balance
+      : 0,
+  };
+}
+
 export function restoreStockMovement(
   current: StockBalance,
   transaction: {

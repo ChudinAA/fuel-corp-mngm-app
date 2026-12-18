@@ -116,7 +116,14 @@ export function registerCatalogRoutes(app: Express) {
   const remove = requirePermission("directories", "delete");
 
   app.get("/api/vat-rates", requireAuth, view, async (_req, res) => {
-    res.json(await storage.catalogs.getVatRates());
+    const rates = await storage.catalogs.getVatRates();
+    res.json(rates.map(({ id, id1c, name, rate, isDefault }) => ({
+      id,
+      id1c,
+      name,
+      rate,
+      isDefault,
+    })));
   });
 
   app.patch("/api/vat-rates/:id/default", requireAuth, edit, auditLog({

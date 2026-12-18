@@ -10,7 +10,8 @@ import {
 } from "@shared/schema";
 import { PRODUCT_TYPE, TRANSACTION_TYPE, SOURCE_TYPE } from "@shared/constants";
 import { EquipmentRecalculationService } from "server/modules/warehouses-equipment/services/equipment-recalculation-service";
-import { calculateStockMovement } from "./stock-transaction-calculations";
+import { calculateStockMovement, calculateVatStockMovement } from "./stock-transaction-calculations";
+import { amountOfVat } from "@shared/vat";
 
 type WarehouseCascade = {
   warehouseId: string;
@@ -239,6 +240,7 @@ export class WarehouseRecalculationService {
 
     let currentBalance = initialState.balance;
     let currentAverageCost = initialState.averageCost;
+    let currentAverageVatPerTonne = initialState.averageVatPerTonne;
 
     const cascadeRecalculations: Array<{
       warehouseId: string;
@@ -299,6 +301,7 @@ export class WarehouseRecalculationService {
       let newAverageCost: number;
       let newSum: number;
       let newPrice: number;
+      let newAverageVatPerTonne: number;
 
       if (isInventory) {
         // Inventory is a checkpoint: its balanceAfter/averageCostAfter are the
@@ -316,6 +319,7 @@ export class WarehouseRecalculationService {
         newAverageCost = Number.parseFloat(
           transaction.averageCostAfterPerTonne,
         );
+        newAverageVatPerTonne = Number(transaction.averageVatPerTonneAfter ?? currentAverageVatPerTonne);
         if (!Number.isFinite(newBalance) || !Number.isFinite(newAverageCost)) {
           throw new Error(
             `Inventory transaction ${transaction.id} has invalid tonne checkpoint values`,
@@ -339,6 +343,11 @@ export class WarehouseRecalculationService {
             sum: newSum.toFixed(2),
             pricePerTonne: newPrice.toFixed(6),
             averageCostAfterPerTonne: newAverageCost.toFixed(6),
+            averageVatPerTonneBefore: currentAverageVatPerTonne.toFixed(6),
+            averageVatPerTonneAfter: newAverageVatPerTonne.toFixed(6),
+            vatPerTonne: Number(transaction.quantityTonnes) > 0
+              ? Number(transaction.vatPerTonne ?? 0).toFixed(6)
+              : currentAverageVatPerTonne.toFixed(6),
             updatedAt: sql`NOW()`,
             updatedById,
           })
@@ -354,6 +363,9 @@ export class WarehouseRecalculationService {
           );
           console.log("      Incoming cost:", incomingCost);
         }
+        const incomingVatPerTonne = isReceipt
+          ? await this.getTransactionIncomingVat(tx, transaction, quantity)
+          : 0;
 
         const result = calculateStockMovement(
           { balance: currentBalance, averageCost: currentAverageCost },
@@ -367,6 +379,13 @@ export class WarehouseRecalculationService {
         newAverageCost = result.averageCost;
         newSum = result.sum;
         newPrice = result.price;
+        const vatResult = calculateVatStockMovement(
+          { balance: currentBalance, averageVatPerTonne: currentAverageVatPerTonne },
+          { ...transaction, quantity: signedQuantityTonnes },
+          incomingVatPerTonne,
+        );
+        newAverageVatPerTonne = vatResult.averageVatPerTonne;
+        const transactionVatPerTonne = isReceipt ? incomingVatPerTonne : currentAverageVatPerTonne;
 
         console.log("      После пересчета:", {
           balance: newBalance,
@@ -384,6 +403,9 @@ export class WarehouseRecalculationService {
             averageCostAfterPerTonne: newAverageCost.toFixed(6),
             sum: newSum.toFixed(2),
             pricePerTonne: newPrice.toFixed(6),
+            vatPerTonne: transactionVatPerTonne.toFixed(6),
+            averageVatPerTonneBefore: currentAverageVatPerTonne.toFixed(6),
+            averageVatPerTonneAfter: newAverageVatPerTonne.toFixed(6),
             updatedAt: sql`NOW()`,
             updatedById,
           })
@@ -399,6 +421,7 @@ export class WarehouseRecalculationService {
           transaction.sourceType,
           transaction.sourceId,
           currentAverageCost,
+          currentAverageVatPerTonne,
           updatedById,
         );
       }
@@ -412,6 +435,7 @@ export class WarehouseRecalculationService {
           tx,
           transaction.sourceId,
           newAverageCost,
+          newAverageVatPerTonne,
           quantity,
           visited,
         );
@@ -437,11 +461,13 @@ export class WarehouseRecalculationService {
 
       currentBalance = newBalance;
       currentAverageCost = newAverageCost;
+      currentAverageVatPerTonne = newAverageVatPerTonne;
     }
 
     console.log("\n      Финальное состояние склада:", {
       balance: currentBalance,
       averageCost: currentAverageCost,
+      averageVatPerTonne: currentAverageVatPerTonne,
     });
 
     const updateData: any = {
@@ -452,9 +478,11 @@ export class WarehouseRecalculationService {
     if (isPvkj) {
       updateData.pvkjBalanceTonnes = currentBalance.toFixed(5);
       updateData.pvkjAverageCostPerTonne = currentAverageCost.toFixed(6);
+      updateData.pvkjAverageVatPerTonne = currentAverageVatPerTonne.toFixed(6);
     } else {
       updateData.currentBalanceTonnes = currentBalance.toFixed(5);
       updateData.averageCostPerTonne = currentAverageCost.toFixed(6);
+      updateData.averageVatPerTonne = currentAverageVatPerTonne.toFixed(6);
     }
 
     await tx
@@ -517,7 +545,7 @@ export class WarehouseRecalculationService {
     warehouseId: string,
     beforeDate: string,
     productType: string,
-  ): Promise<{ balance: number; averageCost: number }> {
+  ): Promise<{ balance: number; averageCost: number; averageVatPerTonne: number }> {
     const lastTransaction = await tx
       .select()
       .from(warehouseTransactions)
@@ -548,10 +576,29 @@ export class WarehouseRecalculationService {
           lastTransaction[0].averageCostAfterPerTonne,
           `Transaction ${lastTransaction[0].id} averageCostAfterPerTonne`,
         ),
+        averageVatPerTonne: Number(lastTransaction[0].averageVatPerTonneAfter ?? 0),
       };
     }
 
-    return { balance: 0, averageCost: 0 };
+    return { balance: 0, averageCost: 0, averageVatPerTonne: 0 };
+  }
+
+  private static async getTransactionIncomingVat(
+    tx: any,
+    transaction: typeof warehouseTransactions.$inferSelect,
+    _quantityTonnes: number,
+  ): Promise<number> {
+    if (transaction.sourceType === SOURCE_TYPE.MOVEMENT && transaction.sourceId) {
+      const movementRecord = await tx.query.movement.findFirst({
+        where: eq(movement.id, transaction.sourceId),
+      });
+      if (movementRecord?.vatPerTonne != null) {
+        const vat = Number(movementRecord.vatPerTonne);
+        return Number.isFinite(vat) ? Math.max(0, vat) : 0;
+      }
+    }
+    const stored = Number(transaction.vatPerTonne ?? 0);
+    return Number.isFinite(stored) ? Math.max(0, stored) : 0;
   }
 
   private static async getTransactionIncomingCost(
@@ -618,6 +665,7 @@ export class WarehouseRecalculationService {
     tx: any,
     movementId: string,
     newSourceAverageCostPerTonne: number,
+    newSourceAverageVatPerTonne: number,
     quantityTonnes: number,
     visitedWarehouses: Set<string>,
   ): Promise<{
@@ -637,15 +685,17 @@ export class WarehouseRecalculationService {
       return null;
     }
 
-    if (
+    const costChanged =
       Math.abs(
         newSourceAverageCostPerTonne -
           requireTonneValue(
             movementRecord.purchasePricePerTonne,
             `Movement ${movementId} purchasePricePerTonne`,
           ),
-      ) > 0.0001
-    ) {
+      ) > 0.0001;
+    const vatChanged =
+      Math.abs(newSourceAverageVatPerTonne - Number(movementRecord.vatPerTonne ?? 0)) > 0.0001;
+    if (costChanged || vatChanged) {
       console.log(
         `        Обновление цены закупки перемещения: ${movementRecord.purchasePricePerTonne} -> ${newSourceAverageCostPerTonne}`,
       );
@@ -665,6 +715,9 @@ export class WarehouseRecalculationService {
           purchasePricePerTonne: newSourceAverageCostPerTonne.toFixed(6),
           totalCost: newTotalCost.toFixed(2),
           costPerTonne: costPerTonne.toFixed(6),
+          vatPerTonne: newSourceAverageVatPerTonne.toFixed(6),
+          vatRateId: null,
+          vatRate: null,
           updatedAt: sql`NOW()`,
         })
         .where(eq(movement.id, movementId));
@@ -807,6 +860,7 @@ export class WarehouseRecalculationService {
     sourceType: string,
     sourceId: string,
     newAverageCostPerTonne: number,
+    newAverageVatPerTonne: number,
     updatedById?: string,
   ) {
     console.log("        [updateRelatedDeal]", sourceType, sourceId);
@@ -830,7 +884,10 @@ export class WarehouseRecalculationService {
               : Number(deal.saleAmount);
         const deliveryCost = parseFloat(deal.deliveryCost || "0");
         const purchaseAmount = quantityTonnes * newAverageCostPerTonne;
-        const profit = saleAmount - purchaseAmount - deliveryCost;
+        const purchaseVatAmount = quantityTonnes * newAverageVatPerTonne;
+        const saleVatAmount = Number(deal.saleVatAmount ?? amountOfVat(saleAmount, deal.saleVatRate));
+        const profit = saleAmount - saleVatAmount -
+          (purchaseAmount - purchaseVatAmount) - deliveryCost;
 
         console.log("        ОПТ сделка до обновления:", {
           purchasePrice: deal.purchasePrice,
@@ -849,6 +906,9 @@ export class WarehouseRecalculationService {
           .set({
             purchasePricePerTonne: newAverageCostPerTonne.toFixed(6),
             purchaseAmount: purchaseAmount.toFixed(2),
+            purchaseVatRateId: null,
+            purchaseVatRate: null,
+            purchaseVatAmount: purchaseVatAmount.toFixed(2),
             profit: profit.toFixed(2),
             purchasePriceModified: true,
             updatedAt: sql`NOW()`,
@@ -882,6 +942,7 @@ export class WarehouseRecalculationService {
         const otherServiceEnabled = refuel.isOtherServiceEnabled !== false; // null/undefined → включено
         const effectiveOtherServiceFee = otherServiceEnabled ? parseFloat((refuel as any).otherServiceFee || "0") : 0;
         const purchaseAmount = quantityTonnes * purchasePricePerTonne;
+        const purchaseVatAmount = quantityTonnes * newAverageVatPerTonne;
         const isRechargeActive =
           (refuel.isPriceRecharge && refuel.productType === PRODUCT_TYPE.SERVICE) ||
           (refuel.isPvkjRecharge && refuel.productType === PRODUCT_TYPE.PVKJ);
@@ -894,7 +955,11 @@ export class WarehouseRecalculationService {
           (isRechargeActive
             ? effectiveAgentFee + effectiveOtherServiceFee
             : 0);
-        const rawProfit = saleAmount - purchaseAmount - effectiveAgentFee - effectiveOtherServiceFee;
+        const saleVatAmount = isRechargeActive
+          ? purchaseVatAmount
+          : Number(refuel.saleVatAmount ?? amountOfVat(baseSaleAmount, refuel.saleVatRate));
+        const rawProfit = saleAmount - saleVatAmount -
+          (purchaseAmount - purchaseVatAmount) - effectiveAgentFee - effectiveOtherServiceFee;
         const profit = Math.round(Math.abs(rawProfit) * 100) === 0 ? 0 : rawProfit;
 
         console.log("        Заправка до обновления:", {
@@ -914,10 +979,16 @@ export class WarehouseRecalculationService {
           .set({
             purchasePricePerTonne: purchasePricePerTonne.toFixed(6),
             purchaseAmount: purchaseAmount.toFixed(2),
+            purchaseVatRateId: null,
+            purchaseVatRate: null,
+            purchaseVatAmount: purchaseVatAmount.toFixed(2),
             ...(isRechargeActive
               ? {
                   salePricePerTonne: effectiveSalePricePerTonne.toFixed(6),
                   saleAmount: saleAmount.toFixed(2),
+                  saleVatRateId: null,
+                  saleVatRate: null,
+                  saleVatAmount: saleVatAmount.toFixed(2),
                 }
               : {}),
             profit: profit.toFixed(2),

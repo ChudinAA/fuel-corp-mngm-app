@@ -216,7 +216,7 @@ export class MovementStorage implements IMovementStorage {
 
   async createMovement(data: any): Promise<Movement> {
     return await db.transaction(async (tx) => {
-      const [created] = await tx.insert(movement).values(data).returning();
+      let [created] = await tx.insert(movement).values(data).returning();
 
       if (data.isDraft || !created.toWarehouseId) {
         return created;
@@ -224,6 +224,23 @@ export class MovementStorage implements IMovementStorage {
 
       const quantityTonnes = movementQuantityTonnes(created);
       const totalCost = parseFloat(created.totalCost || "0");
+      if (created.movementType === MOVEMENT_TYPE.INTERNAL && created.fromWarehouseId) {
+        const averageVatPerTonne = await WarehouseTransactionService.getAverageVatPerTonne(
+          tx,
+          created.fromWarehouseId,
+          created.productType,
+        );
+        const [updatedMovement] = await tx.update(movement)
+          .set({ vatRateId: null, vatRate: null, vatPerTonne: averageVatPerTonne.toFixed(6) })
+          .where(eq(movement.id, created.id))
+          .returning();
+        created = updatedMovement;
+      }
+      const vatSnapshot = {
+        vatRateId: created.movementType === MOVEMENT_TYPE.SUPPLY ? created.vatRateId : null,
+        vatRate: created.movementType === MOVEMENT_TYPE.SUPPLY ? created.vatRate : null,
+        vatPerTonne: created.vatPerTonne ?? 0,
+      };
 
       // Обработка склада назначения (приход)
       if (created.toWarehouseId) {
@@ -241,6 +258,7 @@ export class MovementStorage implements IMovementStorage {
             totalCost,
             data.createdById,
             data.movementDate,
+            vatSnapshot,
           );
 
         await tx
@@ -339,6 +357,10 @@ export class MovementStorage implements IMovementStorage {
 
       const hasQuantityChanged = oldQuantityTonnes !== newQuantityTonnes;
       const hasCostChanged = oldTotalCost !== newTotalCost;
+      const hasVatChanged =
+        (data.vatRateId !== undefined && data.vatRateId !== currentMovement.vatRateId) ||
+        (data.vatRate !== undefined && String(data.vatRate ?? "") !== String(currentMovement.vatRate ?? "")) ||
+        (data.vatPerTonne !== undefined && String(data.vatPerTonne ?? "") !== String(currentMovement.vatPerTonne ?? ""));
 
       // A fee edit must update the movement's stored total even when the client
       // omits totalCost or sends its unchanged previous value.
@@ -354,6 +376,22 @@ export class MovementStorage implements IMovementStorage {
       if (transitioningFromDraft) {
         const quantityTonnes = newQuantityTonnes;
         const totalCost = newTotalCost;
+        let vatSnapshot: any = {
+          vatRateId: data.vatRateId ?? null,
+          vatRate: data.vatRate ?? null,
+          vatPerTonne: data.vatPerTonne ?? 0,
+        };
+        if (data.movementType === MOVEMENT_TYPE.INTERNAL && data.fromWarehouseId) {
+          const averageVatPerTonne = await WarehouseTransactionService.getAverageVatPerTonne(
+            tx,
+            data.fromWarehouseId,
+            data.productType,
+          );
+          data.vatRateId = null;
+          data.vatRate = null;
+          data.vatPerTonne = averageVatPerTonne.toFixed(6);
+          vatSnapshot = { vatRateId: null, vatRate: null, vatPerTonne: averageVatPerTonne };
+        }
 
         // Обработка склада назначения (приход)
         if (data.toWarehouseId) {
@@ -371,6 +409,7 @@ export class MovementStorage implements IMovementStorage {
               totalCost,
               data.updatedById,
               data.movementDate,
+              vatSnapshot,
             );
           data.transactionId = transaction.id;
         }
@@ -399,7 +438,7 @@ export class MovementStorage implements IMovementStorage {
       // Иначе обычная логика обновления существующих транзакций
       else {
         const needsRecalculation =
-          (hasQuantityChanged || hasCostChanged || hasChargeChanged) &&
+          (hasQuantityChanged || hasCostChanged || hasChargeChanged || hasVatChanged) &&
           !data.isDraft &&
           !currentMovement.isDraft;
 
@@ -426,6 +465,13 @@ export class MovementStorage implements IMovementStorage {
             currentMovement.productType,
             data.updatedById || undefined,
             data.movementDate || undefined,
+            currentMovement.movementType === MOVEMENT_TYPE.SUPPLY
+              ? {
+                  vatRateId: data.vatRateId ?? currentMovement.vatRateId,
+                  vatRate: data.vatRate ?? currentMovement.vatRate,
+                  vatPerTonne: data.vatPerTonne ?? currentMovement.vatPerTonne ?? 0,
+                }
+              : undefined,
           );
         }
 

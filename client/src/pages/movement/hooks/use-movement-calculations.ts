@@ -15,6 +15,8 @@ import type { MovementFormData } from "../schemas";
 import { usePriceExtraction } from "@/pages/shared/hooks/use-price-extraction";
 import { parsePriceCompositeId } from "@/pages/shared/utils/price-utils";
 import { usePriceLookup } from "@/pages/shared/hooks/use-price-lookup";
+import { useSelectedPriceVat } from "@/pages/shared/hooks/use-selected-price-vat";
+import { vatPerTonne } from "@shared/vat";
 import { getPriceRateOptions } from "@/pages/shared/utils/price-rate";
 import {
   calculateMovementMassTonnes,
@@ -127,6 +129,7 @@ export function useMovementCalculations({
     purchasePriceUnit,
     watchDensity,
   );
+  const selectedVat = useSelectedPriceVat(availablePurchasePrices, watchSelectedPurchasePriceId);
 
   // Автоматическая установка выбранной цены, если она не установлена
   useEffect(() => {
@@ -168,6 +171,13 @@ export function useMovementCalculations({
     const rate = Number(fromWarehouseData.averageCostPerTonne);
     return Number.isFinite(rate) ? rate : null;
   }, [fromWarehouseData, isFromWarehouseLoading]);
+  const warehouseVatPerTonneAtDate = useMemo(() => {
+    const value = Number(fromWarehouseData?.averageVatPerTonne ?? 0);
+    return Number.isFinite(value) ? value : 0;
+  }, [fromWarehouseData]);
+  const purchaseVatPerTonne = watchMovementType === MOVEMENT_TYPE.INTERNAL
+    ? warehouseVatPerTonneAtDate
+    : vatPerTonne(selectedPurchasePricePerTonne, selectedVat.vatRate);
 
   const finalPurchasePricePerTonne = useMemo(() => {
     if (watchMovementType === MOVEMENT_TYPE.INTERNAL && watchFromWarehouseId) {
@@ -340,9 +350,12 @@ export function useMovementCalculations({
     initialDealAmount: initialPurchaseAmount,
   });
 
-  // VAT adjustment logic:
-  // - INTERNAL: non-export→export → deduct 20%; export→non-export → add 20%
-  // - SUPPLY: destination is export warehouse → deduct 20%
+  const stockEffectiveVatRate = warehousePricePerTonneAtDate != null && warehouseVatPerTonneAtDate > 0
+    ? warehouseVatPerTonneAtDate / Math.max(0.000001, warehousePricePerTonneAtDate - warehouseVatPerTonneAtDate) * 100
+    : 20;
+  const applicableVatRate = selectedVat.vatRate ?? stockEffectiveVatRate;
+
+  // Preserve the export-stock cost adjustment while using the selected 1C rate.
   const vatAdjustment = useMemo((): VatAdjustment => {
     const rawTotal = purchaseAmount + storageCost + deliveryCost + warehouseServicesCost;
 
@@ -350,11 +363,12 @@ export function useMovementCalculations({
       if (!watchToWarehouseId) return null;
       const toWarehouse = warehouses.find((w) => w.id === watchToWarehouseId);
       if (!toWarehouse || !toWarehouse.isExport) return null;
+      const multiplier = 1 + applicableVatRate / 100;
       return {
         type: "deduct",
-        description: "Покупка на экспортный склад — НДС 20% будет вычтен из себестоимости",
+        description: `Покупка на экспортный склад — НДС ${applicableVatRate}% будет вычтен из себестоимости`,
         rawTotal,
-        adjustedTotal: rawTotal / 1.2,
+        adjustedTotal: rawTotal / multiplier,
       };
     }
 
@@ -369,18 +383,20 @@ export function useMovementCalculations({
       if (fromIsExport === toIsExport) return null;
 
       if (!fromIsExport && toIsExport) {
+        const multiplier = 1 + stockEffectiveVatRate / 100;
         return {
           type: "deduct",
-          description: "Перемещение на экспортный склад — НДС 20% будет вычтен из себестоимости",
+          description: `Перемещение на экспортный склад — НДС ${stockEffectiveVatRate}% будет вычтен из себестоимости`,
           rawTotal,
-          adjustedTotal: rawTotal / 1.2,
+          adjustedTotal: rawTotal / multiplier,
         };
       } else {
+        const multiplier = 1 + stockEffectiveVatRate / 100;
         return {
           type: "add",
-          description: "Перемещение с экспортного склада — НДС 20% будет добавлен к себестоимости",
+          description: `Перемещение с экспортного склада — НДС ${stockEffectiveVatRate}% будет добавлен к себестоимости`,
           rawTotal,
-          adjustedTotal: rawTotal * 1.2,
+          adjustedTotal: rawTotal * multiplier,
         };
       }
     }
@@ -395,6 +411,8 @@ export function useMovementCalculations({
     storageCost,
     deliveryCost,
     warehouseServicesCost,
+    applicableVatRate,
+    stockEffectiveVatRate,
   ]);
 
   const rawTotalCost = useMemo(
@@ -453,5 +471,8 @@ export function useMovementCalculations({
     costPerTonne,
     supplierContractVolumeStatus,
     vatAdjustment,
+    purchaseVatRateId: watchMovementType === MOVEMENT_TYPE.SUPPLY ? selectedVat.vatRateId : null,
+    purchaseVatRate: watchMovementType === MOVEMENT_TYPE.SUPPLY ? selectedVat.vatRate : null,
+    purchaseVatPerTonne: Number.isFinite(purchaseVatPerTonne) ? purchaseVatPerTonne : 0,
   };
 }

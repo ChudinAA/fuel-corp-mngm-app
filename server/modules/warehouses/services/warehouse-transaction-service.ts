@@ -81,6 +81,14 @@ async function writeTonneStockState(
 }
 
 export class WarehouseTransactionService {
+  static async getAverageVatPerTonne(tx: any, warehouseId: string, productType: string) {
+    const warehouse = await tx.query.warehouses.findFirst({
+      where: eq(warehouses.id, warehouseId),
+    });
+    if (!warehouse) throw new Error(`Warehouse ${warehouseId} not found`);
+    return readTonneStockState(warehouse, productType === PRODUCT_TYPE.PVKJ).averageVatPerTonne;
+  }
+
   private static async getLatestTransactionDate(
     tx: any,
     warehouseId: string,
@@ -156,6 +164,9 @@ export class WarehouseTransactionService {
     let newAverageCost: number;
     let sum: number;
     let price: number;
+    const isReceipt =
+      transactionType === TRANSACTION_TYPE.RECEIPT ||
+      transactionType === TRANSACTION_TYPE.TRANSFER_IN;
     const isVatReceipt = isReceipt;
     const transactionVatPerTonne = isVatReceipt
       ? Number(vatSnapshot?.vatPerTonne ?? 0)
@@ -163,10 +174,6 @@ export class WarehouseTransactionService {
     if (!Number.isFinite(transactionVatPerTonne) || transactionVatPerTonne < 0) {
       throw new TypeError("VAT per tonne must be a non-negative finite value");
     }
-
-    const isReceipt =
-      transactionType === TRANSACTION_TYPE.RECEIPT ||
-      transactionType === TRANSACTION_TYPE.TRANSFER_IN;
 
     if (isReceipt) {
       newBalance = currentBalance + quantityTonnes;
@@ -260,6 +267,7 @@ export class WarehouseTransactionService {
     productType: string,
     updatedById?: string,
     dealDate?: string,
+    vatSnapshot?: VatTransactionSnapshot,
   ) {
     const isPvkj = productType === PRODUCT_TYPE.PVKJ;
 
@@ -294,6 +302,11 @@ export class WarehouseTransactionService {
     const currentStock = readTonneStockState(warehouse, isPvkj);
     const currentBalance = currentStock.balanceTonnes;
     const currentCost = currentStock.averageCostPerTonne;
+    const currentVat = currentStock.averageVatPerTonne;
+    const oldVatPerTonne = Number(transaction.vatPerTonne ?? 0);
+    const newVatPerTonne = isReceipt
+      ? Number(vatSnapshot?.vatPerTonne ?? transaction.vatPerTonne ?? 0)
+      : currentVat;
 
     let balanceBeforeOldOperation: number;
     let totalCostBeforeOldOperation: number;
@@ -302,6 +315,7 @@ export class WarehouseTransactionService {
     let newAverageCost: number;
     let sum: number;
     let price: number;
+    let newAverageVat: number;
 
     if (isReceipt) {
       balanceBeforeOldOperation = currentBalance - oldQuantityTonnes;
@@ -319,6 +333,14 @@ export class WarehouseTransactionService {
       newTotalCostInWarehouse = totalCostBeforeOldOperation;
       newAverageCost = currentCost;
     }
+    if (isReceipt) {
+      const vatBeforeOldOperation = currentBalance * currentVat - oldQuantityTonnes * oldVatPerTonne;
+      newAverageVat = newBalance > 0
+        ? (vatBeforeOldOperation + newQuantityTonnes * newVatPerTonne) / newBalance
+        : 0;
+    } else {
+      newAverageVat = currentVat;
+    }
 
     if (newTotalCost === 0) {
       sum = newQuantityTonnes * currentCost;
@@ -332,7 +354,7 @@ export class WarehouseTransactionService {
       tx,
       warehouseId,
       isPvkj,
-      { balanceTonnes: newBalance, averageCostPerTonne: newAverageCost },
+      { balanceTonnes: newBalance, averageCostPerTonne: newAverageCost, averageVatPerTonne: newAverageVat },
       updatedById,
     );
 
@@ -360,6 +382,13 @@ export class WarehouseTransactionService {
         pricePerTonne: price.toFixed(6),
         balanceAfterTonnes: newBalance.toFixed(5),
         averageCostAfterPerTonne: newAverageCost.toFixed(6),
+        vatRateId: isReceipt ? vatSnapshot?.vatRateId ?? transaction.vatRateId : null,
+        vatRate: isReceipt
+          ? vatSnapshot?.vatRate == null ? transaction.vatRate : String(vatSnapshot.vatRate)
+          : null,
+        vatPerTonne: newVatPerTonne.toFixed(6),
+        averageVatPerTonneBefore: currentVat.toFixed(6),
+        averageVatPerTonneAfter: newAverageVat.toFixed(6),
         updatedAt: sql`NOW()`,
         updatedById,
         transactionDate: newEffectiveDate,
@@ -476,6 +505,7 @@ export class WarehouseTransactionService {
     const currentStock = readTonneStockState(warehouse, isPvkj);
     const currentBalance = currentStock.balanceTonnes;
     const currentCost = currentStock.averageCostPerTonne;
+    const currentVat = currentStock.averageVatPerTonne;
     const newBalance = Math.max(0, currentBalance - quantityTonnes);
     let newAverageCost = currentCost;
 
@@ -498,12 +528,21 @@ export class WarehouseTransactionService {
       const newTotalCost = Math.max(0, totalCostBeforeRemoval - totalCost);
       newAverageCost = newBalance > 0 ? newTotalCost / newBalance : 0;
     }
+    const vatPerTonne = Number(transaction.vatPerTonne ?? 0);
+    const isReceipt =
+      transaction.transactionType === TRANSACTION_TYPE.RECEIPT ||
+      transaction.transactionType === TRANSACTION_TYPE.TRANSFER_IN;
+    const newAverageVat = isReceipt
+      ? newBalance > 0
+        ? Math.max(0, currentBalance * currentVat - Math.abs(quantityTonnes) * vatPerTonne) / newBalance
+        : 0
+      : currentVat;
 
     await writeTonneStockState(
       tx,
       transaction.warehouseId,
       isPvkj,
-      { balanceTonnes: newBalance, averageCostPerTonne: newAverageCost },
+      { balanceTonnes: newBalance, averageCostPerTonne: newAverageCost, averageVatPerTonne: newAverageVat },
       updatedById,
     );
 
@@ -574,6 +613,7 @@ export class WarehouseTransactionService {
     const currentStock = readTonneStockState(warehouse, isPvkj);
     const currentBalance = currentStock.balanceTonnes;
     const currentCost = currentStock.averageCostPerTonne;
+    const currentVat = currentStock.averageVatPerTonne;
 
     const { balance: newBalance, averageCost: newAverageCost } =
       restoreStockMovement(
@@ -590,7 +630,16 @@ export class WarehouseTransactionService {
       tx,
       transaction.warehouseId,
       isPvkj,
-      { balanceTonnes: newBalance, averageCostPerTonne: newAverageCost },
+      {
+        balanceTonnes: newBalance,
+        averageCostPerTonne: newAverageCost,
+        averageVatPerTonne:
+          transaction.quantityTonnes && Number(transaction.quantityTonnes) > 0
+            ? newBalance > 0
+              ? (currentBalance * currentVat + Number(transaction.quantityTonnes) * Number(transaction.vatPerTonne ?? 0)) / newBalance
+              : 0
+            : currentVat,
+      },
       updatedById,
     );
 

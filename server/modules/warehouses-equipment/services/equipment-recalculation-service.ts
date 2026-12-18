@@ -200,6 +200,7 @@ export class EquipmentRecalculationService {
             transaction.sourceType,
             transaction.sourceId,
             currentAverageCost,
+            0,
             updatedById,
           );
         }
