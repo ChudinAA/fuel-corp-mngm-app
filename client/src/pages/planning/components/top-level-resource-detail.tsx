@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { format as dateFmt } from "date-fns";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   Plus,
@@ -41,7 +40,7 @@ import {
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { fmtTonnes } from "../utils/planning-utils";
+import { fmtTonnes, formatPlanningPeriod } from "../utils/planning-utils";
 import { FieldCommentPopover } from "./field-comment-popover";
 import type { PlanningPeriod } from "../planning-page";
 import { cn } from "@/lib/utils";
@@ -99,8 +98,7 @@ export function TopLevelResourceDetail({
   const { toast } = useToast();
   const canManage = hasPermission("planning", "allocate");
 
-  const periodFrom = dateFmt(period.from, "yyyy-MM-dd");
-  const periodTo = dateFmt(period.to, "yyyy-MM-dd");
+  const { periodFrom, periodTo } = formatPlanningPeriod(period);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -158,8 +156,8 @@ export function TopLevelResourceDetail({
       const body = {
         supplierId,
         warehouseId: form.warehouseId,
-        periodFrom: period.from.toISOString(),
-        periodTo: period.to.toISOString(),
+        periodFrom,
+        periodTo,
         type: form.type,
         volumeTonnes: form.volume,
         counterpartyId:

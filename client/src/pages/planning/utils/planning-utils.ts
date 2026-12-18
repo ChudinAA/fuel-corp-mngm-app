@@ -1,4 +1,12 @@
 import { formatTonnes } from "@shared/units";
+import { format } from "date-fns";
+
+export function formatPlanningPeriod(period: { from: Date; to: Date }) {
+  return {
+    periodFrom: format(period.from, "yyyy-MM-dd"),
+    periodTo: format(period.to, "yyyy-MM-dd"),
+  };
+}
 
 export function fmtTonnes(
   tonnes: string | number | null | undefined,

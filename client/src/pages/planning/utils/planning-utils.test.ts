@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fmtTonnes, sumAllocatedForPeriod } from "./planning-utils";
+import { fmtTonnes, formatPlanningPeriod, sumAllocatedForPeriod } from "./planning-utils";
 
 test("planning formatter displays tonne values directly", () => {
   assert.equal(fmtTonnes("1.23456"), "1,23456 т");
@@ -31,4 +31,24 @@ test("planning allocation summaries sum saved tonnes directly", () => {
     ),
     1.25,
   );
+});
+
+test("planning month bounds stay calendar dates in the Moscow timezone", () => {
+  const previousTimezone = process.env.TZ;
+  process.env.TZ = "Europe/Moscow";
+  try {
+    const period = {
+      from: new Date(2027, 0, 1),
+      to: new Date(2027, 0, 31),
+    };
+
+    assert.equal(period.from.toISOString().slice(0, 10), "2026-12-31");
+    assert.deepEqual(formatPlanningPeriod(period), {
+      periodFrom: "2027-01-01",
+      periodTo: "2027-01-31",
+    });
+  } finally {
+    if (previousTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTimezone;
+  }
 });

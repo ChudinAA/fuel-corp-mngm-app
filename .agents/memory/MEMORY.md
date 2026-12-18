@@ -7,6 +7,7 @@
 - [Planning projected balance basis](planning-projected-balance.md) — automatic plan balances must use the current warehouse balance at read time; saved projections can go stale after stock changes.
 - [Planning product classification](planning-product-classification.md) — planning entries are kerosene-only; PVKJ and unclassified actuals remain separate in dashboard totals.
 - [Planning periodFrom timestamp fix](planning-periodfrom.md) — DB stores periodFrom as full timestamp; compare with .slice(0,10) to match date-only strings.
+- [Planning calendar date serialization](planning-calendar-date-serialization.md) — send month boundaries as local YYYY-MM-DD strings, not UTC ISO timestamps that can shift calendar days.
 - [Planning basisId migration](planning-basis-migration.md) — basisId added to plan_entries and planning_resources; drizzle-kit push is interactive, apply via executeSql instead.
 - [Extra drivers multi-driver](extra-drivers.md) — logistics_unit_extra_drivers table; API at /transport-units/:id/extra-drivers and /extra-drivers/:id; enriched in GET transport-units response.
 - [Refueling service fees](refueling-service-fees.md) — recharge adds enabled fees to sale amount while preserving zero profit; recalculation must retain the surcharge.
