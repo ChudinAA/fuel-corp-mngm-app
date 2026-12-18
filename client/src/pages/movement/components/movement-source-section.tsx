@@ -11,6 +11,7 @@ import type { MovementFormData } from "../schemas";
 import type { AllSupplier } from "../types";
 import { Warehouse } from "@shared/schema";
 import { BaseTypeBadge } from "@/components/base-type-badge";
+import { formatNumber } from "../utils";
 
 interface MovementSourceSectionProps {
   form: UseFormReturn<MovementFormData>;
@@ -46,7 +47,16 @@ export function MovementSourceSection({
         <Combobox
           options={watchMovementType === MOVEMENT_TYPE.SUPPLY
             ? suppliers?.map((s) => ({ value: s.id, label: s.name })) || []
-            : warehouses?.map((w) => ({ value: w.id, label: w.name })) || []}
+            : warehouses?.map((w) => ({
+                value: w.id,
+                label: `${w.name} — ${
+                  w.vatRateAssigned
+                    ? w.vatRate == null
+                      ? "Ставка НДС: Без НДС"
+                      : `Ставка НДС: ${formatNumber(w.vatRate)}%`
+                    : "Ставка НДС не закреплена"
+                }`,
+              })) || []}
           value={watchMovementType === MOVEMENT_TYPE.SUPPLY
             ? watchSupplierId || ""
             : watchFromWarehouseId || ""}
