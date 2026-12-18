@@ -246,6 +246,21 @@ export function WarehouseCard({
                     </Tooltip>
                   </TooltipProvider>
                 )}
+                <Badge
+                  variant="outline"
+                  className={
+                    warehouse.vatRateAssigned
+                      ? "text-emerald-700 border-emerald-300 bg-emerald-50 dark:text-emerald-300 dark:border-emerald-700 dark:bg-emerald-950"
+                      : "text-muted-foreground"
+                  }
+                  data-testid={`badge-vat-rate-${warehouse.id}`}
+                >
+                  {warehouse.vatRateAssigned
+                    ? warehouse.vatRate == null
+                      ? "Ставка НДС: Без НДС"
+                      : `Ставка НДС: ${formatNumber(warehouse.vatRate)}%`
+                    : "Ставка НДС не закреплена"}
+                </Badge>
                 {warehouse.isRecalculating && (
                   <Badge
                     variant="outline"
