@@ -567,33 +567,6 @@ export function PriceFormFields({
       </div>
 
       <div className="space-y-3">
-        <FormField
-          control={control}
-          name="vatRateId"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Ставка НДС</FormLabel>
-              <Select
-                value={field.value || ""}
-                onValueChange={field.onChange}
-                disabled={vatRates.length === 0}
-              >
-                <FormControl><SelectTrigger data-testid="select-price-vat-rate"><SelectValue placeholder={vatRates.length ? "Выберите ставку НДС" : "Ожидается синхронизация ставок из 1С"} /></SelectTrigger></FormControl>
-                <SelectContent>
-                  {vatRates.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.name} — {Number(item.rate)}%{item.isDefault ? " · по умолчанию" : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-      </div>
-
-      <div className="space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <FormLabel>Цены (добавьте одну или несколько)</FormLabel>
           <FormField
@@ -711,6 +684,30 @@ export function PriceFormFields({
             <FormMessage />
           </FormItem>
         )} />
+        <FormField
+          control={control}
+          name="vatRateId"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Ставка НДС</FormLabel>
+              <Select
+                value={field.value || ""}
+                onValueChange={field.onChange}
+                disabled={vatRates.length === 0}
+              >
+                <FormControl><SelectTrigger data-testid="select-price-vat-rate"><SelectValue placeholder={vatRates.length ? "Выберите ставку НДС" : "Ожидается синхронизация ставок из 1С"} /></SelectTrigger></FormControl>
+                <SelectContent>
+                  {vatRates.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.name} — {Number(item.rate)}%{item.isDefault ? " · по умолчанию" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
       </div>
 
       <FormField
