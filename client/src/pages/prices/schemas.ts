@@ -53,4 +53,5 @@ export const priceFormSchema = z.object({
   loadingBasisId: z.string().optional(),
   priceUnit: z.enum(["tonne", "liter"]).default("tonne").describe("Единица цены"),
   contractLimitEnabled: z.boolean().default(true).describe("Лимит по договору"),
+  vatRateId: z.string().nullable().optional(),
 });

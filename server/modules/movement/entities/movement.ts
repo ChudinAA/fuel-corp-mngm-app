@@ -23,6 +23,7 @@ import {
   warehouseTransactions,
 } from "../../warehouses/entities/warehouses";
 import { logisticsCarriers } from "../../logistics/entities/logistics";
+import { vatRates } from "../../catalogs/entities/vat-rates";
 
 export const movement = pgTable(
   "movement",
@@ -44,6 +45,9 @@ export const movement = pgTable(
     purchasePricePerTonne: decimal("purchase_price_per_tonne", { precision: 22, scale: 6 }),
     purchasePriceId: uuid("purchase_price_id").references(() => prices.id),
     purchasePriceIndex: integer("purchase_price_index").default(0),
+    vatRateId: uuid("vat_rate_id").references(() => vatRates.id),
+    vatRate: decimal("vat_rate", { precision: 8, scale: 4 }),
+    vatPerTonne: decimal("vat_per_tonne", { precision: 22, scale: 6 }),
     deliveryPricePerTonne: decimal("delivery_price_per_tonne", { precision: 22, scale: 6 }),
     deliveryCost: decimal("delivery_cost", { precision: 15, scale: 2 }),
     storageCost: decimal("storage_cost", { precision: 15, scale: 2 }),
@@ -106,6 +110,10 @@ export const movementRelations = relations(movement, ({ one }) => ({
     fields: [movement.purchasePriceId],
     references: [prices.id],
   }),
+  vatRateRecord: one(vatRates, {
+    fields: [movement.vatRateId],
+    references: [vatRates.id],
+  }),
   carrier: one(logisticsCarriers, {
     fields: [movement.carrierId],
     references: [logisticsCarriers.id],
@@ -149,6 +157,9 @@ export const insertMovementSchema = z
     purchasePricePerTonne: z.number().nullable().optional(),
     purchasePriceId: z.string().nullable().optional(),
     purchasePriceIndex: z.number().nullable().optional(),
+    vatRateId: z.string().uuid().nullable().optional(),
+    vatRate: z.number().nullable().optional(),
+    vatPerTonne: z.number().nullable().optional(),
     deliveryPricePerTonne: z.number().nullable().optional(),
     deliveryCost: z.number().nullable().optional(),
     storageCost: z.number().nullable().optional(),

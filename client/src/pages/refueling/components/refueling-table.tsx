@@ -843,7 +843,10 @@ export function RefuelingTable({
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className="text-right text-xs py-1.5 px-1">
+                  <TableCell
+                    className="text-right text-xs py-1.5 px-1"
+                    title={deal.purchaseVatAmount != null ? `НДС покупки: ${formatCurrencyForTable(deal.purchaseVatAmount)}` : undefined}
+                  >
                     {formatCurrencyForTable(deal.purchaseAmount)}
                   </TableCell>
                   <TableCell className="text-right text-xs py-1.5 px-1">
@@ -853,7 +856,10 @@ export function RefuelingTable({
                           getDealPricePerTonne(deal, "sale")!,
                         )}
                   </TableCell>
-                  <TableCell className="text-right text-xs py-1.5 px-1">
+                  <TableCell
+                    className="text-right text-xs py-1.5 px-1"
+                    title={deal.saleVatAmount != null ? `НДС продажи: ${formatCurrencyForTable(deal.saleVatAmount)}` : undefined}
+                  >
                     {formatCurrencyForTable(deal.saleAmount)}
                   </TableCell>
                   <TableCell className="text-right text-xs py-1.5 px-1">

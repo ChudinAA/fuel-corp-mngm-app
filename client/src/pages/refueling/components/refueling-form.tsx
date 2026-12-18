@@ -241,6 +241,7 @@ export const RefuelingForm = forwardRef<
           salePriceIndex: salePriceIndex ?? null,
           purchaseAmount: purchaseAmount ?? null,
           saleAmount: saleAmount ?? null,
+          ...vatSnapshot,
           agentFee: agentFee ?? null,
           agentFeeRatePerTonne,
           isAgentFeeEnabled,
@@ -301,6 +302,7 @@ export const RefuelingForm = forwardRef<
           salePriceIndex: salePriceIndex !== undefined ? salePriceIndex : null,
           purchaseAmount: purchaseAmount !== null ? purchaseAmount : null,
           saleAmount: saleAmount !== null ? saleAmount : null,
+          ...vatSnapshot,
           agentFee: agentFee !== null ? agentFee : null,
           agentFeeRatePerTonne,
           isAgentFeeEnabled,
@@ -433,7 +435,13 @@ export const RefuelingForm = forwardRef<
     purchasePricePerTonne,
     salePricePerTonne,
     purchaseAmount,
+    purchaseVatRateId,
+    purchaseVatRate,
+    purchaseVatAmount,
     saleAmount,
+    saleVatRateId,
+    saleVatRate,
+    saleVatAmount,
     isRechargeActive,
     agentFee,
     agentFeeRatePerTonne,
@@ -481,6 +489,14 @@ export const RefuelingForm = forwardRef<
     isAgentFeeEnabled,
     isOtherServiceEnabled,
   });
+  const vatSnapshot = {
+    purchaseVatRateId,
+    purchaseVatRate,
+    purchaseVatAmount,
+    saleVatRateId,
+    saleVatRate,
+    saleVatAmount,
+  };
 
   const {
     showDuplicateDialog,
@@ -735,6 +751,7 @@ export const RefuelingForm = forwardRef<
         salePriceIndex: salePriceIndex !== undefined ? salePriceIndex : null,
         purchaseAmount: purchaseAmount !== null ? purchaseAmount : null,
         saleAmount: saleAmount !== null ? saleAmount : null,
+        ...vatSnapshot,
         agentFee: agentFee !== null ? agentFee : null,
         agentFeeRatePerTonne,
         isAgentFeeEnabled: isAgentFeeEnabled,
@@ -838,6 +855,7 @@ export const RefuelingForm = forwardRef<
         salePriceIndex: salePriceIndex !== undefined ? salePriceIndex : null,
         purchaseAmount: purchaseAmount !== null ? purchaseAmount : null,
         saleAmount: saleAmount !== null ? saleAmount : null,
+        ...vatSnapshot,
         agentFee: agentFee !== null ? agentFee : null,
         agentFeeRatePerTonne,
         isAgentFeeEnabled: isAgentFeeEnabled,
@@ -1276,6 +1294,7 @@ export const RefuelingForm = forwardRef<
       salePriceIndex: salePriceIndex !== undefined ? salePriceIndex : null,
       purchaseAmount: purchaseAmount !== null ? purchaseAmount : null,
       saleAmount: saleAmount !== null ? saleAmount : null,
+      ...vatSnapshot,
       agentFee: agentFee !== null ? agentFee : null,
       agentFeeRatePerTonne,
       isAgentFeeEnabled,
@@ -1429,7 +1448,11 @@ export const RefuelingForm = forwardRef<
             purchasePricePerTonne={purchasePricePerTonne}
             salePricePerTonne={salePricePerTonne}
             purchaseAmount={purchaseAmount}
+            purchaseVatRate={purchaseVatRate}
+            purchaseVatAmount={purchaseVatAmount}
             saleAmount={saleAmount}
+            saleVatRate={saleVatRate}
+            saleVatAmount={saleVatAmount}
             isRechargeActive={isRechargeActive}
             profit={profit}
             agentFee={agentFee}

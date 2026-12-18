@@ -49,6 +49,7 @@ interface PriceFormFieldsProps {
   contractors: Array<Supplier | Customer>;
   availableBases: Base[];
   currencies: Currency[];
+  vatRates: Array<{ id: string; name: string; rate: string; isDefault: boolean }>;
   fields: FieldArrayWithId<PriceFormData, "priceValues", "id">[];
   remove: UseFieldArrayRemove;
   append: UseFieldArrayAppend<PriceFormData, "priceValues">;
@@ -61,6 +62,7 @@ export function PriceFormFields({
   contractors,
   availableBases,
   currencies,
+  vatRates,
   fields,
   remove,
   append,
@@ -562,6 +564,33 @@ export function PriceFormFields({
             )}
           />
         </div>
+      </div>
+
+      <div className="space-y-3">
+        <FormField
+          control={control}
+          name="vatRateId"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Ставка НДС</FormLabel>
+              <Select
+                value={field.value || ""}
+                onValueChange={field.onChange}
+                disabled={vatRates.length === 0}
+              >
+                <FormControl><SelectTrigger data-testid="select-price-vat-rate"><SelectValue placeholder={vatRates.length ? "Выберите ставку НДС" : "Ожидается синхронизация ставок из 1С"} /></SelectTrigger></FormControl>
+                <SelectContent>
+                  {vatRates.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.name} — {Number(item.rate)}%{item.isDefault ? " · по умолчанию" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
       </div>
 
       <div className="space-y-3">

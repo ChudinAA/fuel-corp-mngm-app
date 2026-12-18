@@ -578,7 +578,9 @@ export function RefuelingAbroadTable({
                         );
                       })()}
                       <span className="font-medium text-orange-600">
-                        {formatCurrency(item.purchaseAmountUsd, "USD")}
+                        <span title={item.purchaseVatAmountUsd != null ? `НДС покупки: ${formatCurrency(item.purchaseVatAmountUsd, "USD")}` : undefined}>
+                          {formatCurrency(item.purchaseAmountUsd, "USD")}
+                        </span>
                       </span>
                     </div>
                   </TableCell>
@@ -614,7 +616,9 @@ export function RefuelingAbroadTable({
                         );
                       })()}
                       <span className="font-medium text-orange-600">
-                        {formatCurrency(item.saleAmountUsd, "USD")}
+                        <span title={item.saleVatAmountUsd != null ? `НДС продажи: ${formatCurrency(item.saleVatAmountUsd, "USD")}` : undefined}>
+                          {formatCurrency(item.saleAmountUsd, "USD")}
+                        </span>
                       </span>
                     </div>
                   </TableCell>

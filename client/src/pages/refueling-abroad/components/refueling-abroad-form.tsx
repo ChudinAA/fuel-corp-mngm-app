@@ -626,10 +626,14 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
     purchaseAmountUsdNum > 0 && blendedPurchaseExchangeRate > 0
       ? purchaseAmountUsdNum * blendedPurchaseExchangeRate
       : (calculations.purchaseAmountRub ?? null);
+  const blendedPurchaseVatAmountRub =
+    calculations.purchaseVatAmountUsd != null && blendedPurchaseExchangeRate > 0
+      ? calculations.purchaseVatAmountUsd * blendedPurchaseExchangeRate
+      : calculations.purchaseVatAmountRub;
   const blendedProfitRub =
     calculations.saleAmountRub !== null && blendedPurchaseAmountRub !== null
-      ? calculations.saleAmountRub -
-        blendedPurchaseAmountRub -
+      ? (calculations.saleAmountRub - (calculations.saleVatAmountRub ?? 0)) -
+        (blendedPurchaseAmountRub - (blendedPurchaseVatAmountRub ?? 0)) -
         (calculations.totalIntermediaryCommissionRub +
           calculations.totalBankCommissionRub)
       : calculations.profitRub;
@@ -726,6 +730,14 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
         saleAmountUsd: calculations.saleAmountUsd || null,
         purchaseAmountRub: blendedPurchaseAmountRub || calculations.purchaseAmountRub || null,
         saleAmountRub: calculations.saleAmountRub || null,
+        purchaseVatRateId: calculations.purchaseVatRateId,
+        purchaseVatRate: calculations.purchaseVatRate,
+        purchaseVatAmountUsd: calculations.purchaseVatAmountUsd,
+        purchaseVatAmountRub: blendedPurchaseVatAmountRub,
+        saleVatRateId: calculations.saleVatRateId,
+        saleVatRate: calculations.saleVatRate,
+        saleVatAmountUsd: calculations.saleVatAmountUsd,
+        saleVatAmountRub: calculations.saleVatAmountRub,
         profitUsd: calculations.profitUsd ?? null,
         profitRub: blendedProfitRub ?? calculations.profitRub ?? null,
         bankCommissionUsd: calculations.totalBankCommissionUsd,
@@ -1279,6 +1291,16 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
           supplierCardWeightedRate={supplierCardWeightedRate > 0 ? supplierCardWeightedRate : undefined}
           remainingAfterCard={supplierCardCoveredAmount > 0 ? remainingAfterCard : undefined}
         />
+        <div className="grid grid-cols-2 gap-3 rounded-md border bg-muted/20 p-3 text-sm">
+          <div>
+            <div className="text-muted-foreground">НДС покупки{calculations.purchaseVatRate != null ? ` (${calculations.purchaseVatRate}%)` : ""}</div>
+            <div>{formatCurrency(calculations.purchaseVatAmountUsd ?? 0, "USD")} / {formatCurrency(blendedPurchaseVatAmountRub ?? 0, "RUB")}</div>
+          </div>
+          <div>
+            <div className="text-muted-foreground">НДС продажи{calculations.saleVatRate != null ? ` (${calculations.saleVatRate}%)` : ""}</div>
+            <div>{formatCurrency(calculations.saleVatAmountUsd ?? 0, "USD")} / {formatCurrency(calculations.saleVatAmountRub ?? 0, "RUB")}</div>
+          </div>
+        </div>
 
         <Card>
           <CardHeader className="pb-3">

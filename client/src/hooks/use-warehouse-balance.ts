@@ -10,10 +10,10 @@ export function useWarehouseBalance(warehouseId: string | undefined, date: Date 
     queryKey: ["/api/warehouses", warehouseId, "balance", date ? format(date, "yyyy-MM-dd") : undefined, productType],
     queryFn: async () => {
       if (productType === PRODUCT_TYPE.SERVICE) {
-        return { balanceTonnes: "0", averageCostPerTonne: null };
+        return { balanceTonnes: "0", averageCostPerTonne: null, averageVatPerTonne: "0" };
       }
       if (!warehouseId || !date) {
-        return { balanceTonnes: "0", averageCostPerTonne: null };
+        return { balanceTonnes: "0", averageCostPerTonne: null, averageVatPerTonne: "0" };
       }
       const params = new URLSearchParams({
         date: format(date, "yyyy-MM-dd"),
@@ -30,6 +30,7 @@ export function useWarehouseBalance(warehouseId: string | undefined, date: Date 
         averageCostPerTonne: data.averageCostPerTonne == null
           ? null
           : String(data.averageCostPerTonne),
+        averageVatPerTonne: String(data.averageVatPerTonne ?? "0"),
       };
     },
     enabled: !!warehouseId && !!date,

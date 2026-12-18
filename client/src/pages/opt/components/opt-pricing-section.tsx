@@ -41,7 +41,11 @@ interface OptPricingSectionProps {
   setSelectedSalePriceId: (id: string) => void;
   purchasePricePerTonne: number | null;
   purchaseAmount: number | null;
+  purchaseVatRate?: number | null;
+  purchaseVatAmount?: number | null;
   saleAmount: number | null;
+  saleVatRate?: number | null;
+  saleVatAmount?: number | null;
   profit: number | null;
   otherServiceFee?: number;
   supplierWarehouse: Warehouse | undefined;
@@ -68,7 +72,11 @@ export function OptPricingSection({
   setSelectedSalePriceId,
   purchasePricePerTonne,
   purchaseAmount,
+  purchaseVatRate,
+  purchaseVatAmount,
   saleAmount,
+  saleVatRate,
+  saleVatAmount,
   profit,
   otherServiceFee = 0,
   supplierWarehouse,
@@ -433,6 +441,16 @@ export function OptPricingSection({
           nomenclatureId: form.getValues("nomenclatureId") || undefined,
         }}
       />
+      <div className="grid grid-cols-2 gap-3">
+        <div className="text-xs text-muted-foreground">
+          НДС покупки{purchaseVatRate != null ? ` (${purchaseVatRate}%)` : " со склада"}:{" "}
+          <span className="font-medium text-foreground">{purchaseVatAmount != null ? formatCurrency(purchaseVatAmount) : "—"}</span>
+        </div>
+        <div className="text-xs text-muted-foreground">
+          НДС продажи{saleVatRate != null ? ` (${saleVatRate}%)` : ""}:{" "}
+          <span className="font-medium text-foreground">{saleVatAmount != null ? formatCurrency(saleVatAmount) : "—"}</span>
+        </div>
+      </div>
 
       <AddPriceDialog
         isInline

@@ -42,6 +42,7 @@ export interface PriceFormData {
   loadingBasisId?: string;
   priceUnit?: "tonne" | "liter";
   contractLimitEnabled?: boolean;
+  vatRateId?: string | null;
 }
 
 export interface PriceDialogProps {

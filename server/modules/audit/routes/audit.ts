@@ -181,6 +181,7 @@ const ENTITY_TYPE_TO_MODULE: Record<string, string> = {
   nomenclature: "directories",
   nomenclature_types: "directories",
   units_of_measure: "directories",
+  vat_rates: "directories",
   exchange_advance_cards: "exchange-advances",
   storage_cards: "storage-cards",
 };

@@ -17,6 +17,13 @@ const positiveDecimal = z.union([
   z.number().finite().positive().transform(String),
   z.string().trim().refine((value) => Number.isFinite(Number(value)) && Number(value) > 0, "Значение должно быть положительным числом"),
 ]);
+const nonNegativeDecimal = z.union([
+  z.number().finite().min(0).max(100).transform(String),
+  z.string().trim().refine(
+    (value) => Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100,
+    "Ставка НДС должна быть от 0 до 100",
+  ),
+]);
 const warehouse1cType = z.enum([
   "supplier_warehouse",
   "custodian_warehouse",
@@ -84,6 +91,14 @@ export const exchangeRateSyncItemSchema = z.object({
   status,
 }).strict();
 export const exchangeRateSyncBatchSchema = batch(exchangeRateSyncItemSchema);
+
+export const vatRateSyncItemSchema = z.object({
+  id_1c: externalId,
+  name: z.string().trim().min(1).max(255),
+  rate: nonNegativeDecimal,
+  status,
+}).strict();
+export const vatRateSyncBatchSchema = batch(vatRateSyncItemSchema);
 
 export const warehouseSyncItemSchema = z.object({
   id_1c: externalId,

@@ -20,6 +20,7 @@ import {
   nomenclatureSyncBatchSchema,
   nomenclatureTypeSyncBatchSchema,
   unitSyncBatchSchema,
+  vatRateSyncBatchSchema,
   warehouseSyncBatchSchema,
 } from "../catalog-sync-contract";
 import { syncCatalogBatch } from "../catalog-sync";
@@ -44,6 +45,7 @@ import {
   prices,
   suppliers,
   unitsOfMeasure,
+  vatRates,
   warehouses,
 } from "@shared/schema";
 import { SSEService } from "../../../services/sse-service";
@@ -59,6 +61,7 @@ const reviewableEntityTypes = [
   "units_of_measure",
   "currencies",
   "exchange_rates",
+  "vat_rates",
 ] as const;
 
 const tableByType = {
@@ -75,6 +78,7 @@ const reviewTableByType: Record<string, any> = {
   units_of_measure: unitsOfMeasure,
   currencies,
   exchange_rates: exchangeRates,
+  vat_rates: vatRates,
 };
 
 function parseIntegrationSearch(value: unknown): string[] | null {
@@ -757,6 +761,20 @@ export function registerIntegrationRoutes(app: Express) {
     })), total_count: totalCount, limit, offset, has_more: offset + rows.length < totalCount });
   }));
 
+  app.get(`${apiPrefix}/vat-rates`, authenticateIntegration, asyncRoute(async (req, res) => {
+    const rows = await db.select().from(vatRates)
+      .where(isNull(vatRates.deletedAt))
+      .orderBy(asc(vatRates.rate), asc(vatRates.name));
+    req.integrationItemCount = rows.length;
+    res.json({ count: rows.length, items: rows.map((row) => ({
+      id_1c: row.id1c,
+      name: row.name,
+      rate: row.rate,
+      status: row.integrationStatus,
+      updated_at: row.updatedAt ?? row.createdAt,
+    })) });
+  }));
+
   app.get(`${apiPrefix}/bases`, authenticateIntegration, asyncRoute(async (req, res) => {
     const rows = await db.select().from(bases).where(isNull(bases.deletedAt)).orderBy(bases.name);
     req.integrationItemCount = rows.length;
@@ -849,6 +867,7 @@ export function registerIntegrationRoutes(app: Express) {
       contract_number: row.contractNumber,
       contract_id: row.contractId,
       contract_appendix: row.contractAppendix,
+      vat_rate_id: row.vatRateId,
       notes: row.notes,
       volume_unit: row.volumeUnit,
       currency: row.currency,
@@ -932,6 +951,7 @@ export function registerIntegrationRoutes(app: Express) {
     { path: "nomenclature", type: "nomenclature" as const, schema: nomenclatureSyncBatchSchema },
     { path: "currencies", type: "currencies" as const, schema: currencySyncBatchSchema },
     { path: "exchange-rates", type: "exchange_rates" as const, schema: exchangeRateSyncBatchSchema },
+    { path: "vat-rates", type: "vat_rates" as const, schema: vatRateSyncBatchSchema },
   ];
   for (const endpoint of catalogSyncEndpoints) {
     app.post(`${apiPrefix}/${endpoint.path}/sync`, authenticateIntegration, asyncRoute(async (req, res) => {

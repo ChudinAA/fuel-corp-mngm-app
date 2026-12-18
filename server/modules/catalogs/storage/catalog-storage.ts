@@ -18,6 +18,7 @@ import {
   nomenclature,
   nomenclatureTypes,
   unitsOfMeasure,
+  vatRates,
   suppliers,
   customers,
   logisticsCarriers,
@@ -31,6 +32,48 @@ const carrierGroupOwner = alias(logisticsCarriers, "contract_carrier_group_owner
 const carrierGroupMember = alias(logisticsCarriers, "contract_carrier_group_member");
 
 export class CatalogStorage {
+  async getVatRates() {
+    return db.select().from(vatRates)
+      .where(isNull(vatRates.deletedAt))
+      .orderBy(asc(vatRates.rate), asc(vatRates.name));
+  }
+
+  async getVatRate(id: string) {
+    const [row] = await db.select().from(vatRates)
+      .where(and(eq(vatRates.id, id), isNull(vatRates.deletedAt)))
+      .limit(1);
+    return row;
+  }
+
+  async updateVatRate(id: string, data: { name?: string; rate?: string; updatedById?: string }) {
+    const [row] = await db.update(vatRates)
+      .set({ ...data, updatedAt: new Date().toISOString() })
+      .where(and(eq(vatRates.id, id), isNull(vatRates.deletedAt)))
+      .returning();
+    return row;
+  }
+
+  async setVatRateDefault(id: string, isDefault: boolean, updatedById?: string) {
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('vat-rate-defaults'))`);
+      const [current] = await tx.select().from(vatRates)
+        .where(and(eq(vatRates.id, id), isNull(vatRates.deletedAt)))
+        .limit(1)
+        .for("update");
+      if (!current) return undefined;
+      if (isDefault) {
+        await tx.update(vatRates).set({ isDefault: false })
+          .where(and(eq(vatRates.isDefault, true), isNull(vatRates.deletedAt)));
+      }
+      const [updated] = await tx.update(vatRates).set({
+        isDefault,
+        updatedAt: new Date().toISOString(),
+        updatedById,
+      }).where(eq(vatRates.id, id)).returning();
+      return updated;
+    });
+  }
+
   private async getCounterpartyGroupIds(
     type: "supplier" | "buyer" | "carrier",
     partyId: string,

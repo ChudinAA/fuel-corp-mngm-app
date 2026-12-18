@@ -220,6 +220,9 @@ export const TransportationForm = forwardRef<
     matchedDeliveryCost,
     deliveryTariffPerTonne,
     saleAmount,
+    saleVatRateId,
+    saleVatRate,
+    saleVatAmount,
     profit: calculatedProfit,
   } = useTransportationCalculations({
     inputMode: watchFormInputMode as "liters" | "tonnes",
@@ -407,6 +410,9 @@ export const TransportationForm = forwardRef<
       salePriceIndex: salePriceIndex !== undefined ? salePriceIndex : null,
       purchaseAmount: null,
       saleAmount: saleAmount !== null ? saleAmount : null,
+      saleVatRateId,
+      saleVatRate,
+      saleVatAmount,
       carrierId: data.carrierId || null,
       deliveryLocationId: data.deliveryLocationId || null,
       deliveryCost: deliveryCost !== null ? deliveryCost : null,
@@ -1036,6 +1042,10 @@ export const TransportationForm = forwardRef<
                   label="Сумма услуги (₽)"
                   value={saleAmount !== null ? formatCurrency(saleAmount) : "—"}
                 />
+                <div className="text-xs text-muted-foreground">
+                  НДС продажи{saleVatRate != null ? ` (${saleVatRate}%)` : ""}:{" "}
+                  <span className="font-medium text-foreground">{saleVatAmount != null ? formatCurrency(saleVatAmount) : "—"}</span>
+                </div>
 
                 <div
                   className={

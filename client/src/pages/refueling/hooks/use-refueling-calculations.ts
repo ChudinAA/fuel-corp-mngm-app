@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { amountOfStoredVat, amountOfVat } from "@shared/vat";
 import type { Supplier, Warehouse, Price } from "@shared/schema";
 import { EQUIPMENT_TYPE, PRODUCT_TYPE } from "@shared/constants";
 import { usePriceExtraction } from "../../shared/hooks/use-price-extraction";
@@ -17,6 +18,7 @@ import {
   type RefuelingPriceUnit,
 } from "../unit-calculations";
 import { getStoredBasisPriceRate } from "@/pages/shared/utils/basis-price-units";
+import { useSelectedPriceVat } from "@/pages/shared/hooks/use-selected-price-vat";
 
 interface UseRefuelingCalculationsProps {
   inputMode: "liters" | "tonnes";
@@ -163,6 +165,8 @@ export function useRefuelingCalculations({
     productType,
     basisId: selectedBasisId,
   });
+  const purchaseVat = useSelectedPriceVat(purchasePrices, selectedPurchasePriceId);
+  const saleVat = useSelectedPriceVat(salePrices, selectedSalePriceId);
 
   // Equipment (СЗ) average cost at the refueling date
   const equipmentPriceAtDate = useMemo(() => {
@@ -257,6 +261,27 @@ export function useRefuelingCalculations({
     salePricePerTonne,
     finalTonnes,
   );
+  const warehouseVatPerTonne = Number(
+    (warehouseData as { averageVatPerTonne?: string | number } | null)?.averageVatPerTonne ?? 0,
+  );
+  const purchaseVatRateId = warehouseCostSelected || equipmentCostSelected ? null : purchaseVat.vatRateId;
+  const purchaseVatRate = warehouseCostSelected || equipmentCostSelected ? null : purchaseVat.vatRate;
+  const purchaseVatAmount = purchaseAmount === null
+    ? null
+    : warehouseCostSelected && Number.isFinite(warehouseVatPerTonne)
+      ? warehouseVatPerTonne * finalTonnes
+      : equipmentCostSelected
+        ? 0
+        : amountOfVat(purchaseAmount, purchaseVatRate);
+  const effectiveSaleVatRateId = isRechargeActive ? purchaseVatRateId : saleVat.vatRateId;
+  const effectiveSaleVatRate = isRechargeActive ? purchaseVatRate : saleVat.vatRate;
+  const saleVatAmount = baseSaleAmount === null
+    ? null
+    : isRechargeActive && warehouseCostSelected
+      ? (Number.isFinite(warehouseVatPerTonne) ? warehouseVatPerTonne * finalTonnes : 0)
+      : isRechargeActive && equipmentCostSelected
+        ? 0
+        : amountOfVat(baseSaleAmount, effectiveSaleVatRate);
 
   // Use the supplier's authoritative ₽/т rate.
   const storedAgentFeeRate = useMemo(() => {
@@ -337,9 +362,11 @@ export function useRefuelingCalculations({
           : 0)
       : null;
 
+  const netPurchaseAmount = amountOfStoredVat(purchaseAmount, purchaseVatAmount);
+  const netSaleAmount = amountOfStoredVat(saleAmount, saleVatAmount);
   const rawProfit =
     purchaseAmount !== null && saleAmount !== null
-      ? saleAmount - purchaseAmount - effectiveAgentFee - effectiveOtherServiceFee
+      ? netSaleAmount - netPurchaseAmount - effectiveAgentFee - effectiveOtherServiceFee
       : null;
   const profit =
     rawProfit === null ? null : normalizeCurrencyForDisplay(rawProfit, 2);
@@ -446,7 +473,13 @@ export function useRefuelingCalculations({
     purchasePricePerTonne,
     salePricePerTonne,
     purchaseAmount,
+    purchaseVatRateId,
+    purchaseVatRate,
+    purchaseVatAmount,
     saleAmount,
+    saleVatRateId: effectiveSaleVatRateId,
+    saleVatRate: effectiveSaleVatRate,
+    saleVatAmount,
     isRechargeActive,
     agentFee,
     agentFeeRatePerTonne,

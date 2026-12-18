@@ -88,6 +88,7 @@ export function AddPriceDialog({
       notes: "",
       priceUnit: "tonne" as "tonne" | "liter",
       contractLimitEnabled: true,
+      vatRateId: "",
     },
   });
 
@@ -146,6 +147,7 @@ export function AddPriceDialog({
         notes: editPrice.notes || "",
         priceUnit: editPriceUnit,
         contractLimitEnabled: (editPrice as any).contractLimitEnabled !== false,
+        vatRateId: editPrice.vatRateId || "",
       } as PriceFormData);
       setOpen(true);
       setDateCheckPassed(false);
@@ -174,6 +176,7 @@ export function AddPriceDialog({
         notes: "",
         priceUnit: "tonne" as "tonne" | "liter",
         contractLimitEnabled: true,
+        vatRateId: "",
       });
       dateCheck.setResult(null);
       setDateCheckPassed(false);
@@ -281,6 +284,14 @@ export function AddPriceDialog({
   const { data: currencies } = useQuery<Currency[]>({
     queryKey: ["/api/currencies"],
   });
+  const { data: vatRates = [] } = useQuery<Array<{ id: string; name: string; rate: string; isDefault: boolean }>>({
+    queryKey: ["/api/vat-rates"],
+    enabled: open,
+  });
+  useEffect(() => {
+    if (!open || editPrice || form.getValues("vatRateId") || vatRates.length === 0) return;
+    form.setValue("vatRateId", (vatRates.find((item) => item.isDefault) ?? vatRates[0]).id);
+  }, [open, editPrice, vatRates, form]);
 
   const isTransportation = watchCounterpartyType === COUNTERPARTY_TYPE.TRANSPORTATION;
 
@@ -406,6 +417,7 @@ export function AddPriceDialog({
         loadingBasisId: data.loadingBasisId || null,
         currency: data.currency,
         currencyId: data.currencyId || null,
+        vatRateId: data.vatRateId || null,
         limitType: data.limitType || "volume",
         contractVolume: {
           limitUnit: "tonne" as const,
@@ -495,6 +507,7 @@ export function AddPriceDialog({
         notes: "",
         priceUnit: "tonne" as "tonne" | "liter",
         contractLimitEnabled: true,
+        vatRateId: "",
       });
       dateCheck.setResult(null);
       setDateCheckPassed(false);
@@ -585,6 +598,7 @@ export function AddPriceDialog({
       notes: "",
       priceUnit: "tonne" as "tonne" | "liter",
       contractLimitEnabled: true,
+      vatRateId: "",
     });
     dateCheck.setResult(null);
     setDateCheckPassed(false);
@@ -638,6 +652,7 @@ export function AddPriceDialog({
         contractAppendix: "",
         notes: "",
         contractLimitEnabled: true,
+      vatRateId: "",
       });
       dateCheck.setResult(null);
       setDateCheckPassed(false);
@@ -711,6 +726,7 @@ export function AddPriceDialog({
                   contractors={contractors}
                   availableBases={availableBases}
                   currencies={currencies || []}
+                  vatRates={vatRates}
                   fields={fields}
                   remove={remove}
                   append={append}
@@ -874,6 +890,7 @@ export function AddPriceDialog({
               contractors={contractors}
               availableBases={availableBases}
               currencies={currencies || []}
+                  vatRates={vatRates}
               fields={fields}
               remove={remove}
               append={append}

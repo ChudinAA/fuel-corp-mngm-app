@@ -107,6 +107,7 @@ export const ENTITY_TYPES = {
   NOMENCLATURE: 'nomenclature',
   NOMENCLATURE_TYPE: 'nomenclature_types',
   UNIT_OF_MEASURE: 'units_of_measure',
+  VAT_RATE: 'vat_rates',
   BUDGET: 'budget',
   GOVERNMENT_CONTRACT: 'government_contracts',
 } as const;

@@ -29,6 +29,7 @@ import {
 import { prices } from "../../prices/entities/prices";
 import { PRODUCT_TYPE } from "@shared/constants";
 import { nomenclature } from "../../catalogs/entities/nomenclature";
+import { vatRates } from "../../catalogs/entities/vat-rates";
 
 export const opt = pgTable(
   "opt",
@@ -64,12 +65,18 @@ export const opt = pgTable(
     }),
     purchasePriceId: uuid("purchase_price_id").references(() => prices.id),
     purchasePriceIndex: integer("purchase_price_index").default(0),
+    purchaseVatRateId: uuid("purchase_vat_rate_id").references(() => vatRates.id),
+    purchaseVatRate: decimal("purchase_vat_rate", { precision: 8, scale: 4 }),
+    purchaseVatAmount: decimal("purchase_vat_amount", { precision: 15, scale: 2 }),
     salePricePerTonne: decimal("sale_price_per_tonne", {
       precision: 22,
       scale: 6,
     }),
     salePriceId: uuid("sale_price_id").references(() => prices.id),
     salePriceIndex: integer("sale_price_index").default(0),
+    saleVatRateId: uuid("sale_vat_rate_id").references(() => vatRates.id),
+    saleVatRate: decimal("sale_vat_rate", { precision: 8, scale: 4 }),
+    saleVatAmount: decimal("sale_vat_amount", { precision: 15, scale: 2 }),
     purchaseAmount: decimal("purchase_amount", { precision: 15, scale: 2 }),
     saleAmount: decimal("sale_amount", { precision: 15, scale: 2 }),
     carrierId: uuid("carrier_id").references(() => logisticsCarriers.id),
@@ -136,9 +143,19 @@ export const optRelations = relations(opt, ({ one }) => ({
     fields: [opt.purchasePriceId],
     references: [prices.id],
   }),
+  purchaseVatRateRecord: one(vatRates, {
+    fields: [opt.purchaseVatRateId],
+    references: [vatRates.id],
+    relationName: "optPurchaseVatRate",
+  }),
   salePrice: one(prices, {
     fields: [opt.salePriceId],
     references: [prices.id],
+  }),
+  saleVatRateRecord: one(vatRates, {
+    fields: [opt.saleVatRateId],
+    references: [vatRates.id],
+    relationName: "optSaleVatRate",
   }),
   basis: one(bases, { fields: [opt.basisId], references: [bases.id] }),
   customerBasis: one(bases, {
@@ -170,9 +187,15 @@ const optInputSchema = z
     purchasePricePerTonne: z.number().nullable().optional(),
     purchasePriceId: z.string().nullable().optional(),
     purchasePriceIndex: z.number().nullable().optional(),
+    purchaseVatRateId: z.string().uuid().nullable().optional(),
+    purchaseVatRate: z.number().nullable().optional(),
+    purchaseVatAmount: z.number().nullable().optional(),
     salePricePerTonne: z.number().nullable().optional(),
     salePriceId: z.string().nullable().optional(),
     salePriceIndex: z.number().nullable().optional(),
+    saleVatRateId: z.string().uuid().nullable().optional(),
+    saleVatRate: z.number().nullable().optional(),
+    saleVatAmount: z.number().nullable().optional(),
     purchaseAmount: z.number().nullable().optional(),
     saleAmount: z.number().nullable().optional(),
     carrierId: z.string().nullable().optional(),

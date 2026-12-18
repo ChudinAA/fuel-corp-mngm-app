@@ -8,6 +8,13 @@ import { restoreStockMovement } from "./stock-transaction-calculations";
 type TonneStockState = {
   balanceTonnes: number;
   averageCostPerTonne: number;
+  averageVatPerTonne: number;
+};
+
+export type VatTransactionSnapshot = {
+  vatRateId?: string | null;
+  vatRate?: number | string | null;
+  vatPerTonne?: number | string | null;
 };
 
 function readTonneStockState(
@@ -20,6 +27,9 @@ function readTonneStockState(
   const averageCostPerTonne = isPvkj
     ? warehouse.pvkjAverageCostPerTonne
     : warehouse.averageCostPerTonne;
+  const averageVatPerTonne = isPvkj
+    ? warehouse.pvkjAverageVatPerTonne
+    : warehouse.averageVatPerTonne;
   if (balanceTonnes == null || averageCostPerTonne == null) {
     throw new Error(
       `Warehouse ${warehouse.id} is missing authoritative tonne stock state`,
@@ -27,7 +37,8 @@ function readTonneStockState(
   }
   const parsedBalance = Number.parseFloat(balanceTonnes);
   const parsedCost = Number.parseFloat(averageCostPerTonne);
-  if (!Number.isFinite(parsedBalance) || !Number.isFinite(parsedCost)) {
+  const parsedVat = Number.parseFloat(String(averageVatPerTonne ?? "0"));
+  if (!Number.isFinite(parsedBalance) || !Number.isFinite(parsedCost) || !Number.isFinite(parsedVat)) {
     throw new Error(
       `Warehouse ${warehouse.id} has invalid authoritative tonne stock state`,
     );
@@ -35,6 +46,7 @@ function readTonneStockState(
   return {
     balanceTonnes: parsedBalance,
     averageCostPerTonne: parsedCost,
+    averageVatPerTonne: parsedVat,
   };
 }
 
@@ -53,12 +65,14 @@ async function writeTonneStockState(
         ? {
             pvkjBalanceTonnes: balanceTonnes,
             pvkjAverageCostPerTonne: state.averageCostPerTonne.toFixed(6),
+            pvkjAverageVatPerTonne: state.averageVatPerTonne.toFixed(6),
             updatedAt: sql`NOW()`,
             updatedById,
           }
         : {
             currentBalanceTonnes: balanceTonnes,
             averageCostPerTonne: state.averageCostPerTonne.toFixed(6),
+            averageVatPerTonne: state.averageVatPerTonne.toFixed(6),
             updatedAt: sql`NOW()`,
             updatedById,
           },
@@ -119,6 +133,7 @@ export class WarehouseTransactionService {
     totalCost: number,
     createdById?: string,
     dealDate?: string,
+    vatSnapshot?: VatTransactionSnapshot,
   ) {
     const isPvkj = productType === PRODUCT_TYPE.PVKJ;
 
@@ -136,10 +151,18 @@ export class WarehouseTransactionService {
     const currentStock = readTonneStockState(warehouse, isPvkj);
     const currentBalance = currentStock.balanceTonnes;
     const currentCost = currentStock.averageCostPerTonne;
+    const currentVat = currentStock.averageVatPerTonne;
     let newBalance: number;
     let newAverageCost: number;
     let sum: number;
     let price: number;
+    const isVatReceipt = isReceipt;
+    const transactionVatPerTonne = isVatReceipt
+      ? Number(vatSnapshot?.vatPerTonne ?? 0)
+      : currentVat;
+    if (!Number.isFinite(transactionVatPerTonne) || transactionVatPerTonne < 0) {
+      throw new TypeError("VAT per tonne must be a non-negative finite value");
+    }
 
     const isReceipt =
       transactionType === TRANSACTION_TYPE.RECEIPT ||
@@ -154,12 +177,17 @@ export class WarehouseTransactionService {
       newBalance = Math.max(0, currentBalance - quantityTonnes);
       newAverageCost = currentCost;
     }
+    const newAverageVat = isReceipt
+      ? newBalance > 0
+        ? (currentBalance * currentVat + quantityTonnes * transactionVatPerTonne) / newBalance
+        : 0
+      : currentVat;
 
     await writeTonneStockState(
       tx,
       warehouseId,
       isPvkj,
-      { balanceTonnes: newBalance, averageCostPerTonne: newAverageCost },
+      { balanceTonnes: newBalance, averageCostPerTonne: newAverageCost, averageVatPerTonne: newAverageVat },
       createdById,
     );
 
@@ -191,6 +219,11 @@ export class WarehouseTransactionService {
         averageCostBeforePerTonne: currentCost.toFixed(6),
         averageCostAfterPerTonne: newAverageCost.toFixed(6),
         pricePerTonne: price.toFixed(6),
+        vatRateId: isVatReceipt ? vatSnapshot?.vatRateId ?? null : null,
+        vatRate: isVatReceipt && vatSnapshot?.vatRate != null ? String(vatSnapshot.vatRate) : null,
+        vatPerTonne: transactionVatPerTonne.toFixed(6),
+        averageVatPerTonneBefore: currentVat.toFixed(6),
+        averageVatPerTonneAfter: newAverageVat.toFixed(6),
         createdById,
         transactionDate: txDate,
       })
@@ -211,6 +244,7 @@ export class WarehouseTransactionService {
     return {
       transaction,
       newAverageCostPerTonne: newAverageCost,
+      newAverageVatPerTonne: newAverageVat,
       newBalanceTonnes: newBalance,
     };
   }

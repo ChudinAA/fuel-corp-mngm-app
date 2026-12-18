@@ -247,6 +247,16 @@ export const openApiSpec = {
           status: schemaRef("Status"),
         },
       },
+      VatRateSyncItem: {
+        type: "object",
+        required: ["id_1c", "name", "rate"],
+        properties: {
+          id_1c: schemaRef("Id1c"),
+          name: { type: "string", minLength: 1, maxLength: 255 },
+          rate: { type: "number", minimum: 0, maximum: 100, description: "Ставка в процентах, например 20 для 20%" },
+          status: schemaRef("Status"),
+        },
+      },
       WarehouseSyncItem: {
         type: "object",
         required: ["id_1c", "warehouse_type", "name"],
@@ -297,6 +307,9 @@ export const openApiSpec = {
     "/currencies/sync": syncOperation("Синхронизировать валюты", "Валюты и курсы", "CurrencySyncItem"),
     "/exchange-rates": pagedReadOperation("Получить курсы валют", "Валюты и курсы"),
     "/exchange-rates/sync": syncOperation("Синхронизировать курсы валют", "Валюты и курсы", "ExchangeRateSyncItem"),
+    "/vat-rates": readOperation("Получить ставки НДС", "Ставки НДС"),
+    "/vat-rates/sync": syncOperation("Синхронизировать ставки НДС", "Ставки НДС", "VatRateSyncItem",
+      "Ставка передаётся числом в процентах (например, 20). Флаг is_default управляется приложением и из 1С не принимается."),
     "/bases": {
       get: {
         tags: ["Базисы и Цены"],

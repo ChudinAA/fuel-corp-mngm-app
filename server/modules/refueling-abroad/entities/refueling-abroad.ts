@@ -23,6 +23,7 @@ import {
 import { exchangeRates } from "../../exchange-rates/entities/exchange-rates";
 import { refuelingAbroadIntermediaries } from "./refueling-abroad-intermediaries";
 import { bases } from "@shared/schema";
+import { vatRates } from "../../catalogs/entities/vat-rates";
 
 export const refuelingAbroad = pgTable(
   "refueling_abroad",
@@ -89,6 +90,10 @@ export const refuelingAbroad = pgTable(
     }),
     purchasePriceId: uuid("purchase_price_id").references(() => prices.id),
     purchasePriceIndex: integer("purchase_price_index").default(0),
+    purchaseVatRateId: uuid("purchase_vat_rate_id").references(() => vatRates.id),
+    purchaseVatRate: decimal("purchase_vat_rate", { precision: 8, scale: 4 }),
+    purchaseVatAmountUsd: decimal("purchase_vat_amount_usd", { precision: 15, scale: 2 }),
+    purchaseVatAmountRub: decimal("purchase_vat_amount_rub", { precision: 15, scale: 2 }),
     salePriceUsdPerTonne: decimal("sale_price_usd_per_tonne", {
       precision: 22,
       scale: 6,
@@ -99,6 +104,10 @@ export const refuelingAbroad = pgTable(
     }),
     salePriceId: uuid("sale_price_id").references(() => prices.id),
     salePriceIndex: integer("sale_price_index").default(0),
+    saleVatRateId: uuid("sale_vat_rate_id").references(() => vatRates.id),
+    saleVatRate: decimal("sale_vat_rate", { precision: 8, scale: 4 }),
+    saleVatAmountUsd: decimal("sale_vat_amount_usd", { precision: 15, scale: 2 }),
+    saleVatAmountRub: decimal("sale_vat_amount_rub", { precision: 15, scale: 2 }),
     purchaseAmountUsd: decimal("purchase_amount_usd", {
       precision: 15,
       scale: 2,
@@ -191,9 +200,19 @@ export const refuelingAbroadRelations = relations(
       fields: [refuelingAbroad.purchasePriceId],
       references: [prices.id],
     }),
+    purchaseVatRateRecord: one(vatRates, {
+      fields: [refuelingAbroad.purchaseVatRateId],
+      references: [vatRates.id],
+      relationName: "refuelingAbroadPurchaseVatRate",
+    }),
     salePrice: one(prices, {
       fields: [refuelingAbroad.salePriceId],
       references: [prices.id],
+    }),
+    saleVatRateRecord: one(vatRates, {
+      fields: [refuelingAbroad.saleVatRateId],
+      references: [vatRates.id],
+      relationName: "refuelingAbroadSaleVatRate",
     }),
     createdBy: one(users, {
       fields: [refuelingAbroad.createdById],
@@ -251,10 +270,18 @@ export const insertRefuelingAbroadSchema = createInsertSchema(refuelingAbroad)
     purchasePriceRubPerTonne: z.number().nullable().optional(),
     purchasePriceId: z.string().nullable().optional(),
     purchasePriceIndex: z.number().nullable().optional(),
+    purchaseVatRateId: z.string().uuid().nullable().optional(),
+    purchaseVatRate: z.number().nullable().optional(),
+    purchaseVatAmountUsd: z.number().nullable().optional(),
+    purchaseVatAmountRub: z.number().nullable().optional(),
     salePriceUsdPerTonne: z.number().nullable().optional(),
     salePriceRubPerTonne: z.number().nullable().optional(),
     salePriceId: z.string().nullable().optional(),
     salePriceIndex: z.number().nullable().optional(),
+    saleVatRateId: z.string().uuid().nullable().optional(),
+    saleVatRate: z.number().nullable().optional(),
+    saleVatAmountUsd: z.number().nullable().optional(),
+    saleVatAmountRub: z.number().nullable().optional(),
     purchaseAmountUsd: z.number().nullable().optional(),
     purchaseAmountRub: z.number().nullable().optional(),
     saleAmountUsd: z.number().nullable().optional(),

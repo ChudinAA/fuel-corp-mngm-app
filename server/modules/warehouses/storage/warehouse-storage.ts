@@ -89,9 +89,11 @@ export class WarehouseStorage {
       ...warehouseData,
       currentBalanceTonnes: warehouseData.currentBalanceTonnes ?? "0",
       averageCostPerTonne: warehouseData.averageCostPerTonne ?? "0",
+      averageVatPerTonne: warehouseData.averageVatPerTonne ?? "0",
       pvkjBalanceTonnes: warehouseData.pvkjBalanceTonnes ?? "0",
       pvkjAverageCostPerTonne:
         warehouseData.pvkjAverageCostPerTonne ?? "0",
+      pvkjAverageVatPerTonne: warehouseData.pvkjAverageVatPerTonne ?? "0",
     };
 
     // Check for duplicates
@@ -364,6 +366,7 @@ export class WarehouseStorage {
   ): Promise<{
     balanceTonnes: string;
     averageCostPerTonne: string;
+    averageVatPerTonne: string;
   }> {
     const dateStr = format(date, "yyyy-MM-dd");
 
@@ -386,7 +389,7 @@ export class WarehouseStorage {
       .limit(1);
 
     if (!lastTransaction) {
-      return { balanceTonnes: "0", averageCostPerTonne: "0" };
+      return { balanceTonnes: "0", averageCostPerTonne: "0", averageVatPerTonne: "0" };
     }
     if (
       lastTransaction.balanceAfterTonnes == null ||
@@ -399,6 +402,7 @@ export class WarehouseStorage {
     return {
       balanceTonnes: lastTransaction.balanceAfterTonnes,
       averageCostPerTonne: lastTransaction.averageCostAfterPerTonne,
+      averageVatPerTonne: lastTransaction.averageVatPerTonneAfter ?? "0",
     };
   }
 

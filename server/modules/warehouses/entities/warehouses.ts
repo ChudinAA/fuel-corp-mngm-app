@@ -24,6 +24,7 @@ import { movement } from "../../movement/entities/movement";
 import { exchangeDeals } from "../../exchange-deals/entities/exchange-deals";
 import { bases } from "../../bases/entities/bases";
 import { warehouseServices } from "./warehouse-services";
+import { vatRates } from "../../catalogs/entities/vat-rates";
 
 export const warehouses = pgTable(
   "warehouses",
@@ -45,6 +46,7 @@ export const warehouses = pgTable(
       precision: 18,
       scale: 6,
     }),
+    averageVatPerTonne: decimal("average_vat_per_tonne", { precision: 22, scale: 6 }).notNull().default("0"),
     equipmentType: text("equipment_type").default("common").notNull(),
     pvkjBalanceTonnes: decimal("pvkj_balance_tonnes", {
       precision: 18,
@@ -54,6 +56,7 @@ export const warehouses = pgTable(
       precision: 18,
       scale: 6,
     }),
+    pvkjAverageVatPerTonne: decimal("pvkj_average_vat_per_tonne", { precision: 22, scale: 6 }).notNull().default("0"),
     storageCost: decimal("storage_cost", { precision: 15, scale: 6 }),
     isExport: boolean("is_export").default(false),
     isRecalculating: boolean("is_recalculating").default(false),
@@ -140,6 +143,11 @@ export const warehouseTransactions = pgTable(
       precision: 18,
       scale: 6,
     }),
+    vatRateId: uuid("vat_rate_id").references(() => vatRates.id),
+    vatRate: decimal("vat_rate", { precision: 8, scale: 4 }),
+    vatPerTonne: decimal("vat_per_tonne", { precision: 22, scale: 6 }),
+    averageVatPerTonneBefore: decimal("average_vat_per_tonne_before", { precision: 22, scale: 6 }),
+    averageVatPerTonneAfter: decimal("average_vat_per_tonne_after", { precision: 22, scale: 6 }),
     transactionDate: timestamp("transaction_date", { mode: "string" }),
     createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "string" }),
@@ -208,6 +216,10 @@ export const warehouseTransactionsRelations = relations(
     warehouse: one(warehouses, {
       fields: [warehouseTransactions.warehouseId],
       references: [warehouses.id],
+    }),
+    vatRate: one(vatRates, {
+      fields: [warehouseTransactions.vatRateId],
+      references: [vatRates.id],
     }),
     createdBy: one(users, {
       fields: [warehouseTransactions.createdById],

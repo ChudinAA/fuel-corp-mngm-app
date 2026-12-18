@@ -2,13 +2,14 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { MapPin, Building2, Car, Container, User, DollarSign, Plane, FileText, Package } from "lucide-react";
+import { MapPin, Building2, Car, Container, User, DollarSign, Plane, FileText, Package, Percent } from "lucide-react";
 import { BasesTab } from "./directories/bases-tab";
 import { GenericLogisticsTab } from "./directories/generic-logistics-tab";
 import { ExchangeRatesTab } from "./directories/exchange-rates-tab";
 import { AviationTab } from "./directories/aviation-tab";
 import { ContractsTab } from "./directories/contracts-tab";
 import { NomenclatureTab } from "./directories/nomenclature-tab";
+import { VatRatesTab } from "./directories/vat-rates-tab";
 
 export default function DirectoriesPage() {
   const [location] = useLocation();
@@ -66,6 +67,10 @@ export default function DirectoriesPage() {
           <TabsTrigger value="nomenclature" className="flex items-center gap-2">
             <Package className="h-4 w-4" />
             Номенклатура
+          </TabsTrigger>
+          <TabsTrigger value="vat_rates" className="flex items-center gap-2">
+            <Percent className="h-4 w-4" />
+            Ставки НДС
           </TabsTrigger>
         </TabsList>
 
@@ -125,6 +130,9 @@ export default function DirectoriesPage() {
         </TabsContent>
         <TabsContent value="nomenclature">
           <NomenclatureTab />
+        </TabsContent>
+        <TabsContent value="vat_rates">
+          <VatRatesTab />
         </TabsContent>
       </Tabs>
     </div>

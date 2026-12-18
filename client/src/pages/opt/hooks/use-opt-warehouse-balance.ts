@@ -56,10 +56,17 @@ export function useOptWarehouseBalance({
     if (!warehouseId || isHistoricalLoading) return null;
     return readAverageCostPerTonne(effectiveHistoricalData);
   }, [warehouseId, isHistoricalLoading, effectiveHistoricalData]);
+  const warehouseVatPerTonne = useMemo(() => {
+    if (!warehouseId || isHistoricalLoading) return null;
+    const value = (effectiveHistoricalData as { averageVatPerTonne?: string | number } | null)?.averageVatPerTonne;
+    const parsed = Number(value ?? 0);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }, [warehouseId, isHistoricalLoading, effectiveHistoricalData]);
 
   return {
     availableBalanceTonnes,
     warehousePricePerTonne,
+    warehouseVatPerTonne,
     isLoading,
   };
 }

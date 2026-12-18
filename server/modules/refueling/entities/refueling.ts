@@ -29,6 +29,7 @@ import {
 } from "../../warehouses/entities/warehouses";
 import { prices } from "../../prices/entities/prices";
 import { nomenclature } from "../../catalogs/entities/nomenclature";
+import { vatRates } from "../../catalogs/entities/vat-rates";
 
 export const aircraftRefueling = pgTable(
   "aircraft_refueling",
@@ -70,12 +71,18 @@ export const aircraftRefueling = pgTable(
     }),
     purchasePriceId: uuid("purchase_price_id").references(() => prices.id),
     purchasePriceIndex: integer("purchase_price_index").default(0),
+    purchaseVatRateId: uuid("purchase_vat_rate_id").references(() => vatRates.id),
+    purchaseVatRate: decimal("purchase_vat_rate", { precision: 8, scale: 4 }),
+    purchaseVatAmount: decimal("purchase_vat_amount", { precision: 15, scale: 2 }),
     salePricePerTonne: decimal("sale_price_per_tonne", {
       precision: 22,
       scale: 6,
     }),
     salePriceId: uuid("sale_price_id").references(() => prices.id),
     salePriceIndex: integer("sale_price_index").default(0),
+    saleVatRateId: uuid("sale_vat_rate_id").references(() => vatRates.id),
+    saleVatRate: decimal("sale_vat_rate", { precision: 8, scale: 4 }),
+    saleVatAmount: decimal("sale_vat_amount", { precision: 15, scale: 2 }),
     purchaseAmount: decimal("purchase_amount", { precision: 15, scale: 2 }),
     saleAmount: decimal("sale_amount", { precision: 15, scale: 2 }),
     agentFee: decimal("agent_fee", { precision: 15, scale: 6 }),
@@ -169,9 +176,19 @@ export const aircraftRefuelingRelations = relations(
       fields: [aircraftRefueling.purchasePriceId],
       references: [prices.id],
     }),
+    purchaseVatRateRecord: one(vatRates, {
+      fields: [aircraftRefueling.purchaseVatRateId],
+      references: [vatRates.id],
+      relationName: "refuelingPurchaseVatRate",
+    }),
     salePrice: one(prices, {
       fields: [aircraftRefueling.salePriceId],
       references: [prices.id],
+    }),
+    saleVatRateRecord: one(vatRates, {
+      fields: [aircraftRefueling.saleVatRateId],
+      references: [vatRates.id],
+      relationName: "refuelingSaleVatRate",
     }),
     basis: one(bases, {
       fields: [aircraftRefueling.basisId],
@@ -214,9 +231,15 @@ export const insertAircraftRefuelingSchema = createInsertSchema(
     purchasePricePerTonne: z.number().nullable().optional(),
     purchasePriceId: z.string().nullable().optional(),
     purchasePriceIndex: z.number().nullable().optional(),
+    purchaseVatRateId: z.string().uuid().nullable().optional(),
+    purchaseVatRate: z.number().nullable().optional(),
+    purchaseVatAmount: z.number().nullable().optional(),
     salePricePerTonne: z.number().nullable().optional(),
     salePriceId: z.string().nullable().optional(),
     salePriceIndex: z.number().nullable().optional(),
+    saleVatRateId: z.string().uuid().nullable().optional(),
+    saleVatRate: z.number().nullable().optional(),
+    saleVatAmount: z.number().nullable().optional(),
     purchaseAmount: z.number().nullable().optional(),
     saleAmount: z.number().nullable().optional(),
     agentFee: z.number().nullable().optional(),

@@ -1,9 +1,11 @@
 import { useMemo } from "react";
+import { amountOfStoredVat, amountOfVat } from "@shared/vat";
 import { evaluateCommissionFormula } from "../utils";
 import { Price } from "@shared/schema";
 import { usePriceExtraction } from "@/pages/shared/hooks/use-price-extraction";
 import { parsePriceCompositeId } from "@/pages/shared/utils/price-utils";
 import { useContractVolume } from "@/pages/shared/hooks/use-contract-volume";
+import { useSelectedPriceVat } from "@/pages/shared/hooks/use-selected-price-vat";
 import { ChainBankCommissionItem, ChainItem } from "../components/deal-chain";
 import {
   ChainIntermediaryItem,
@@ -72,6 +74,8 @@ export function useRefuelingAbroadCalculations({
     selectedSupplier: undefined,
     productType,
   });
+  const purchaseVat = useSelectedPriceVat(purchasePrices, selectedPurchasePriceId);
+  const saleVat = useSelectedPriceVat(salePrices, selectedSalePriceId);
 
   const purchasePrice = useMemo(() => {
     return extractedPurchasePrice;
@@ -114,6 +118,18 @@ export function useRefuelingAbroadCalculations({
   const saleAmountUsd = useMemo(() => {
     return calculateRefuelingAmount(salePricePerTonne, finalTonnes);
   }, [salePricePerTonne, finalTonnes]);
+  const purchaseVatRateId = purchaseVat.vatRateId;
+  const purchaseVatRate = purchaseVat.vatRate;
+  const saleVatRateId = saleVat.vatRateId;
+  const saleVatRate = saleVat.vatRate;
+  const purchaseVatAmountUsd = purchaseAmountUsd === null ? null : amountOfVat(purchaseAmountUsd, purchaseVatRate);
+  const saleVatAmountUsd = saleAmountUsd === null ? null : amountOfVat(saleAmountUsd, saleVatRate);
+  const purchaseVatAmountRub = purchaseVatAmountUsd !== null && purchaseExchangeRate > 0
+    ? purchaseVatAmountUsd * purchaseExchangeRate
+    : null;
+  const saleVatAmountRub = saleVatAmountUsd !== null && saleExchangeRate > 0
+    ? saleVatAmountUsd * saleExchangeRate
+    : null;
 
   const totalIntermediaryCommissionUsd = useMemo(() => {
     const intermediaryChainItems = chainItems.filter(
@@ -180,10 +196,13 @@ export function useRefuelingAbroadCalculations({
   const profitUsd = useMemo(() => {
     if (purchaseAmountUsd === null || saleAmountUsd === null) return null;
     const commission = totalIntermediaryCommissionUsd + totalBankCommissionUsd;
-    return saleAmountUsd - purchaseAmountUsd - commission;
+    return amountOfStoredVat(saleAmountUsd, saleVatAmountUsd) -
+      amountOfStoredVat(purchaseAmountUsd, purchaseVatAmountUsd) - commission;
   }, [
     purchaseAmountUsd,
     saleAmountUsd,
+    purchaseVatAmountUsd,
+    saleVatAmountUsd,
     totalIntermediaryCommissionUsd,
     totalBankCommissionUsd,
   ]);
@@ -192,10 +211,13 @@ export function useRefuelingAbroadCalculations({
     if (purchaseAmountRub === null || saleAmountRub === null) return null;
     const commissionRubVal =
       totalIntermediaryCommissionRub + totalBankCommissionRub || 0;
-    return saleAmountRub - purchaseAmountRub - commissionRubVal;
+    return amountOfStoredVat(saleAmountRub, saleVatAmountRub) -
+      amountOfStoredVat(purchaseAmountRub, purchaseVatAmountRub) - commissionRubVal;
   }, [
     purchaseAmountRub,
     saleAmountRub,
+    purchaseVatAmountRub,
+    saleVatAmountRub,
     totalIntermediaryCommissionRub,
     totalBankCommissionRub,
   ]);
@@ -230,6 +252,14 @@ export function useRefuelingAbroadCalculations({
     saleAmountUsd,
     purchaseAmountRub,
     saleAmountRub,
+    purchaseVatRateId,
+    purchaseVatRate,
+    purchaseVatAmountUsd,
+    purchaseVatAmountRub,
+    saleVatRateId,
+    saleVatRate,
+    saleVatAmountUsd,
+    saleVatAmountRub,
     totalIntermediaryCommissionUsd,
     totalIntermediaryCommissionRub,
     totalBankCommissionUsd,

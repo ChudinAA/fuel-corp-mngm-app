@@ -434,7 +434,9 @@ export function TransportationTable({
                   )}
                   {isColumnVisible("saleAmount") && (
                     <TableCell className="text-right text-xs py-1.5 px-1">
-                      {formatPrice(deal.saleAmount) ?? "—"}
+                      <span title={deal.saleVatAmount != null ? `НДС продажи: ${formatPrice(deal.saleVatAmount)}` : undefined}>
+                        {formatPrice(deal.saleAmount) ?? "—"}
+                      </span>
                     </TableCell>
                   )}
                   {isColumnVisible("deliveryCost") && (

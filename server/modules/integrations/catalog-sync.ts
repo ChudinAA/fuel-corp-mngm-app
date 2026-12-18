@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "../../db";
 import {
   counterpartyContracts,
@@ -11,6 +11,14 @@ import {
   nomenclatureTypes,
   suppliers,
   unitsOfMeasure,
+  vatRates,
+  prices,
+  movement,
+  opt,
+  aircraftRefueling,
+  transportation,
+  refuelingAbroad,
+  warehouseTransactions,
 } from "@shared/schema";
 import { getCatalogStatusKind } from "./catalog-sync-contract";
 
@@ -20,7 +28,8 @@ type CatalogType =
   | "nomenclature_types"
   | "units_of_measure"
   | "currencies"
-  | "exchange_rates";
+  | "exchange_rates"
+  | "vat_rates";
 type SyncInput = Record<string, any> & { id_1c: string; status?: string | null };
 type SyncResult = { id_1c: string; type: CatalogType; outcome: string; code?: string; entity_id?: string | null };
 type BuiltFields = { fields: Record<string, unknown>; code?: string; message?: string } | { error: string; message: string };
@@ -444,12 +453,53 @@ export async function syncExchangeRate(item: SyncInput, requestId: string): Prom
   });
 }
 
+export async function syncVatRate(item: SyncInput, requestId: string): Promise<SyncResult> {
+  return syncRecord({
+    requestId, type: "vat_rates", table: vatRates, item,
+    buildFields: async (tx, incoming, current) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('vat-rate-defaults'))`);
+      const [defaultRate] = await tx.select({ id: vatRates.id }).from(vatRates)
+        .where(and(eq(vatRates.isDefault, true), isNull(vatRates.deletedAt)))
+        .limit(1)
+        .for("update");
+      return { fields: {
+        name: incoming.name,
+        rate: String(incoming.rate),
+        isDefault: current?.isDefault ?? !defaultRate,
+      } };
+    },
+    beforeDelete: async (tx, current) => {
+      const usageChecks = await Promise.all([
+        tx.select({ id: prices.id }).from(prices).where(eq(prices.vatRateId, current.id)).limit(1),
+        tx.select({ id: movement.id }).from(movement).where(eq(movement.vatRateId, current.id)).limit(1),
+        tx.select({ id: opt.id }).from(opt).where(or(eq(opt.purchaseVatRateId, current.id), eq(opt.saleVatRateId, current.id))).limit(1),
+        tx.select({ id: aircraftRefueling.id }).from(aircraftRefueling).where(or(eq(aircraftRefueling.purchaseVatRateId, current.id), eq(aircraftRefueling.saleVatRateId, current.id))).limit(1),
+        tx.select({ id: transportation.id }).from(transportation).where(or(eq(transportation.purchaseVatRateId, current.id), eq(transportation.saleVatRateId, current.id))).limit(1),
+        tx.select({ id: refuelingAbroad.id }).from(refuelingAbroad).where(or(eq(refuelingAbroad.purchaseVatRateId, current.id), eq(refuelingAbroad.saleVatRateId, current.id))).limit(1),
+        tx.select({ id: warehouseTransactions.id }).from(warehouseTransactions).where(eq(warehouseTransactions.vatRateId, current.id)).limit(1),
+      ]);
+      return usageChecks.some((rows) => rows.length > 0) ? "catalog_record_in_use" : null;
+    },
+    onDeleted: async (tx, current) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('vat-rate-defaults'))`);
+      await tx.update(vatRates).set({ isDefault: false }).where(eq(vatRates.id, current.id));
+      if (!current.isDefault) return;
+      const [next] = await tx.select({ id: vatRates.id }).from(vatRates)
+        .where(isNull(vatRates.deletedAt))
+        .orderBy(asc(vatRates.createdAt))
+        .limit(1);
+      if (next) await tx.update(vatRates).set({ isDefault: true }).where(eq(vatRates.id, next.id));
+    },
+  });
+}
+
 export async function syncCatalogBatch(type: CatalogType, items: SyncInput[], requestId: string) {
   const sync = type === "counterparty_contracts" ? syncContract
     : type === "nomenclature" ? syncNomenclatureItem
       : type === "nomenclature_types" ? syncNomenclatureType
         : type === "units_of_measure" ? syncUnit
-          : type === "currencies" ? syncCurrency : syncExchangeRate;
+        : type === "currencies" ? syncCurrency
+          : type === "exchange_rates" ? syncExchangeRate : syncVatRate;
   const seen = new Set<string>();
   const results: SyncResult[] = [];
   for (const item of items) {

@@ -1,8 +1,10 @@
 import { useMemo } from "react";
+import { amountOfStoredVat, amountOfVat } from "@shared/vat";
 import type { Price } from "@shared/schema";
 import type { DeliveryCostApiRecord } from "@/pages/delivery/types";
 import { DELIVERY_ENTITY_TYPE } from "@shared/constants";
 import { usePriceExtraction } from "@/pages/shared/hooks/use-price-extraction";
+import { useSelectedPriceVat } from "@/pages/shared/hooks/use-selected-price-vat";
 import {
   calculateTransportationAmount,
   calculateTransportationMassTonnes,
@@ -64,6 +66,7 @@ export function useTransportationCalculations({
     });
 
   const salePrice = extractedSalePrice;
+  const saleVat = useSelectedPriceVat(salePrices, selectedSalePriceId);
   const salePricePerTonne = calculateTransportationPricePerTonne(
     salePrice,
     salePriceUnit,
@@ -108,18 +111,20 @@ export function useTransportationCalculations({
     }
     return null;
   }, [salePricePerTonne, finalTonnes]);
+  const saleVatAmount = saleAmount === null ? null : amountOfVat(saleAmount, saleVat.vatRate);
+  const netSaleAmount = amountOfStoredVat(saleAmount, saleVatAmount);
 
   const profit = useMemo(() => {
     if (isAviaService) {
       // АвиаСервис keeps the service amount as profit without external delivery cost.
-      return saleAmount;
+      return netSaleAmount;
     } else {
       if (saleAmount !== null && deliveryCost !== null) {
-        return saleAmount - deliveryCost;
+        return netSaleAmount - deliveryCost;
       }
       return null;
     }
-  }, [isAviaService, saleAmount, deliveryCost]);
+  }, [isAviaService, saleAmount, netSaleAmount, deliveryCost]);
 
   return {
     finalTonnes,
@@ -130,6 +135,9 @@ export function useTransportationCalculations({
     matchedDeliveryCost,
     deliveryTariffPerTonne,
     saleAmount,
+    saleVatRateId: saleVat.vatRateId,
+    saleVatRate: saleVat.vatRate,
+    saleVatAmount,
     profit,
   };
 }

@@ -21,6 +21,7 @@ import { aircraftRefueling } from "../../refueling/entities/refueling";
 import { bases, currencies, exchangeRates } from "@shared/schema";
 import { nomenclature } from "../../catalogs/entities/nomenclature";
 import { counterpartyContracts } from "../../catalogs/entities/contracts";
+import { vatRates } from "../../catalogs/entities/vat-rates";
 
 export const prices = pgTable(
   "prices",
@@ -56,6 +57,7 @@ export const prices = pgTable(
     currencyId: uuid("currency_id").references(() => currencies.id),
     exchangeRateId: uuid("exchange_rate_id").references(() => exchangeRates.id),
     priceUnit: text("price_unit").default("tonne"),
+    vatRateId: uuid("vat_rate_id").references(() => vatRates.id),
     contractLimitEnabled: boolean("contract_limit_enabled").default(true),
     isActive: boolean("is_active").default(true),
     createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),
@@ -117,6 +119,7 @@ export const pricesRelations = relations(prices, ({ many, one }) => ({
   }),
   refuelingSales: many(aircraftRefueling, { relationName: "salePrice" }),
   basis: one(bases, { fields: [prices.basisId], references: [bases.id], relationName: "deliveryBasis" }),
+  vatRate: one(vatRates, { fields: [prices.vatRateId], references: [vatRates.id] }),
   loadingBasis: one(bases, { fields: [prices.loadingBasisId], references: [bases.id], relationName: "loadingBasis" }),
   currency: one(currencies, {
     fields: [prices.currencyId],
@@ -149,6 +152,7 @@ export const insertPriceSchema = createInsertSchema(prices)
   volumeUnit: z.literal("tonne").default("tonne"),
   nomenclatureId: z.string().uuid().nullable().optional(),
   contractId: z.string().uuid().nullable().optional(),
+  vatRateId: z.string().uuid().nullable().optional(),
   });
 
 // ============ TYPES ============

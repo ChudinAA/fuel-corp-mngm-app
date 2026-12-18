@@ -222,6 +222,12 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
       matchedDeliveryCost,
       purchaseAmount,
       saleAmount,
+      purchaseVatRateId,
+      purchaseVatRate,
+      purchaseVatAmount,
+      saleVatRateId,
+      saleVatRate,
+      saleVatAmount,
       profit,
       otherServiceFee,
       deliveryTariffPerTonne,
@@ -541,6 +547,12 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
           salePriceIndex: salePriceIndex !== undefined ? salePriceIndex : null,
           purchaseAmount: purchaseAmount !== null ? purchaseAmount : null,
           saleAmount: saleAmount !== null ? saleAmount : null,
+          purchaseVatRateId,
+          purchaseVatRate,
+          purchaseVatAmount,
+          saleVatRateId,
+          saleVatRate,
+          saleVatAmount,
           deliveryCost: noDeliveryRequired ? 0 : (deliveryCost !== null ? deliveryCost : null),
           deliveryTariffPerTonne: noDeliveryRequired ? 0 : deliveryTariffPerTonne,
           profit: profit !== null ? profit : null,
@@ -729,6 +741,12 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
           saleAmount: preserveHistoricalAmounts
             ? preservedValue(existingDeal!.saleAmount)
             : saleAmount,
+        purchaseVatRateId,
+        purchaseVatRate,
+        purchaseVatAmount,
+        saleVatRateId,
+        saleVatRate,
+        saleVatAmount,
           deliveryCost: preserveHistoricalAmounts
             ? preservedValue(existingDeal!.deliveryCost)
             : noDeliveryRequired
@@ -964,6 +982,10 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
               purchasePricePerTonne={purchasePricePerTonne}
               purchaseAmount={purchaseAmount}
               saleAmount={saleAmount}
+              purchaseVatRate={purchaseVatRate}
+              purchaseVatAmount={purchaseVatAmount}
+              saleVatRate={saleVatRate}
+              saleVatAmount={saleVatAmount}
               profit={profit}
               otherServiceFee={otherServiceFee}
               supplierWarehouse={supplierWarehouse}

@@ -1,6 +1,6 @@
 import type { Express, NextFunction, Request, Response } from "express";
 import { storage } from "../../../storage";
-import { requireAuth, requirePermission } from "../../../middleware/middleware";
+import { requireAdministrator, requireAuth, requirePermission } from "../../../middleware/middleware";
 import { auditLog } from "../../audit/middleware/audit-middleware";
 import { AUDIT_OPERATIONS, ENTITY_TYPES } from "../../audit/entities/audit";
 import {
@@ -114,6 +114,44 @@ export function registerCatalogRoutes(app: Express) {
   const create = requirePermission("directories", "create");
   const edit = requirePermission("directories", "edit");
   const remove = requirePermission("directories", "delete");
+
+  app.get("/api/vat-rates", requireAuth, view, async (_req, res) => {
+    res.json(await storage.catalogs.getVatRates());
+  });
+
+  app.patch("/api/vat-rates/:id/default", requireAuth, edit, auditLog({
+    entityType: ENTITY_TYPES.VAT_RATE,
+    operation: AUDIT_OPERATIONS.UPDATE,
+    getOldData: (req) => storage.catalogs.getVatRate(req.params.id),
+    getNewData: (req) => req.body,
+  }), async (req, res) => {
+    const parsed = z.object({ isDefault: z.boolean() }).strict().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Укажите, является ли ставка значением по умолчанию" });
+    const row = await storage.catalogs.setVatRateDefault(req.params.id, parsed.data.isDefault, req.session.userId);
+    if (!row) return res.status(404).json({ message: "Ставка НДС не найдена" });
+    res.json(row);
+  });
+
+  app.patch("/api/vat-rates/:id", requireAuth, requireAdministrator, auditLog({
+    entityType: ENTITY_TYPES.VAT_RATE,
+    operation: AUDIT_OPERATIONS.UPDATE,
+    getOldData: (req) => storage.catalogs.getVatRate(req.params.id),
+    getNewData: (req) => req.body,
+  }), async (req, res) => {
+    const parsed = z.object({
+      name: z.string().trim().min(1).max(255).optional(),
+      rate: z.number().finite().min(0).max(100).optional(),
+    }).strict().refine((data) => Object.keys(data).length > 0, "Укажите наименование или ставку")
+      .safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message });
+    const row = await storage.catalogs.updateVatRate(req.params.id, {
+      ...parsed.data,
+      rate: parsed.data.rate === undefined ? undefined : String(parsed.data.rate),
+      updatedById: req.session.userId,
+    });
+    if (!row) return res.status(404).json({ message: "Ставка НДС не найдена" });
+    res.json(row);
+  });
 
   app.get("/api/contracts", requireAuth, view, async (req, res) => {
     try {

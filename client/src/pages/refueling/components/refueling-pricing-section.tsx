@@ -54,7 +54,11 @@ interface RefuelingPricingSectionProps {
   purchasePricePerTonne: number | null;
   salePricePerTonne: number | null;
   purchaseAmount: number | null;
+  purchaseVatRate?: number | null;
+  purchaseVatAmount?: number | null;
   saleAmount: number | null;
+  saleVatRate?: number | null;
+  saleVatAmount?: number | null;
   profit: number | null;
   isRechargeActive?: boolean;
   agentFee: number;
@@ -103,7 +107,11 @@ export function RefuelingPricingSection({
   purchasePricePerTonne,
   salePricePerTonne,
   purchaseAmount,
+  purchaseVatRate,
+  purchaseVatAmount,
   saleAmount,
+  saleVatRate,
+  saleVatAmount,
   profit,
   isRechargeActive = false,
   agentFee,
@@ -613,6 +621,10 @@ export function RefuelingPricingSection({
           value={warehouseStatus.message}
           status={warehouseStatus.status}
         />
+        <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
+          <span>НДС покупки{purchaseVatRate != null ? ` (${purchaseVatRate}%)` : " со склада"}: <strong className="text-foreground">{purchaseVatAmount != null ? formatCurrency(purchaseVatAmount) : "—"}</strong></span>
+          <span>НДС продажи{saleVatRate != null ? ` (${saleVatRate}%)` : ""}: <strong className="text-foreground">{saleVatAmount != null ? formatCurrency(saleVatAmount) : "—"}</strong></span>
+        </div>
 
         <CalculatedField
           label="Доступн. об-м Поставщика"

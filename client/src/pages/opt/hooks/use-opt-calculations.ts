@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { amountOfStoredVat, amountOfVat } from "@shared/vat";
 import type { Price, Warehouse, Base, Supplier } from "@shared/schema";
 import type { DeliveryCostApiRecord } from "@/pages/delivery/types";
 import { DELIVERY_ENTITY_TYPE, PRODUCT_TYPE } from "@shared/constants";
@@ -6,6 +7,7 @@ import { usePriceExtraction } from "../../shared/hooks/use-price-extraction";
 import { useContractVolume } from "@/pages/shared/hooks/use-contract-volume";
 import { parsePriceCompositeId } from "@/pages/shared/utils/price-utils";
 import { useOptWarehouseBalance } from "./use-opt-warehouse-balance";
+import { useSelectedPriceVat } from "@/pages/shared/hooks/use-selected-price-vat";
 import {
   formatTonnesForInput,
 } from "@shared/units";
@@ -74,6 +76,7 @@ export function useOptCalculations({
   const {
     availableBalanceTonnes: warehouseBalanceAtDateTonnes,
     warehousePricePerTonne: warehousePricePerTonneAtDate,
+    warehouseVatPerTonne: warehouseVatPerTonneAtDate,
     isLoading: isWarehouseBalanceLoading,
   } = useOptWarehouseBalance({
     productType,
@@ -98,6 +101,8 @@ export function useOptCalculations({
     supplierWarehouse,
     productType,
   });
+  const purchaseVat = useSelectedPriceVat(purchasePrices, selectedPurchasePriceId);
+  const saleVat = useSelectedPriceVat(salePrices, selectedSalePriceId);
 
   const basisPrice = selectedSupplier?.basisPrices?.find(
     (price) => price.basisId === basisId,
@@ -233,6 +238,18 @@ export function useOptCalculations({
     salePricePerTonne !== null && finalTonnes > 0
       ? salePricePerTonne * finalTonnes
       : null;
+  const purchaseVatRateId = isWarehouseSupplier ? null : purchaseVat.vatRateId;
+  const purchaseVatRate = isWarehouseSupplier ? null : purchaseVat.vatRate;
+  const purchaseVatAmount = purchaseAmount === null
+    ? null
+    : isWarehouseSupplier
+      ? (warehouseVatPerTonneAtDate ?? 0) * finalTonnes
+      : amountOfVat(purchaseAmount, purchaseVatRate);
+  const saleVatRateId = saleVat.vatRateId;
+  const saleVatRate = saleVat.vatRate;
+  const saleVatAmount = saleAmount === null ? null : amountOfVat(saleAmount, saleVatRate);
+  const netPurchaseAmount = amountOfStoredVat(purchaseAmount, purchaseVatAmount);
+  const netSaleAmount = amountOfStoredVat(saleAmount, saleVatAmount);
 
   const otherServiceFee = useMemo(() => {
     if (basisId && selectedSupplier?.basisPrices && finalTonnes > 0) {
@@ -253,13 +270,13 @@ export function useOptCalculations({
       saleAmount !== null &&
       deliveryCost !== null
     ) {
-      return saleAmount - purchaseAmount - deliveryCost - otherServiceFee;
+      return netSaleAmount - netPurchaseAmount - deliveryCost - otherServiceFee;
     }
     if (purchaseAmount !== null && saleAmount !== null) {
-      return saleAmount - purchaseAmount - otherServiceFee;
+      return netSaleAmount - netPurchaseAmount - otherServiceFee;
     }
     return null;
-  }, [purchaseAmount, saleAmount, deliveryCost, otherServiceFee]);
+  }, [purchaseAmount, saleAmount, purchaseVatAmount, saleVatAmount, deliveryCost, otherServiceFee, netPurchaseAmount, netSaleAmount]);
 
   const deliveryTariffPerTonne =
     deliveryCost !== null && finalTonnes > 0
@@ -302,6 +319,12 @@ export function useOptCalculations({
     matchedDeliveryCost,
     purchaseAmount,
     saleAmount,
+    purchaseVatRateId,
+    purchaseVatRate,
+    purchaseVatAmount,
+    saleVatRateId,
+    saleVatRate,
+    saleVatAmount,
     profit,
     otherServiceFee,
     deliveryTariffPerTonne,
