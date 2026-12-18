@@ -17,6 +17,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AddDeliveryCostDialog } from "@/pages/delivery/components/delivery-cost-dialog";
 import type { DeliveryCostApiRecord } from "@/pages/delivery/types";
+import { formatNumber } from "@/pages/warehouses/utils";
 
 interface MovementDestinationSectionProps {
   form: UseFormReturn<MovementFormData>;
@@ -63,7 +64,16 @@ export function MovementDestinationSection({
               <div className="w-full">
                 <Combobox
                   options={
-                    warehouses?.map((w) => ({ value: w.id, label: w.name })) ||
+                    warehouses?.map((w) => ({
+                      value: w.id,
+                      label: `${w.name} — ${
+                        w.vatRateAssigned
+                          ? w.vatRate == null
+                            ? "Ставка НДС: Без НДС"
+                            : `Ставка НДС: ${formatNumber(w.vatRate)}%`
+                          : "Ставка НДС не закреплена"
+                      }`,
+                    })) ||
                     []
                   }
                   value={field.value}
