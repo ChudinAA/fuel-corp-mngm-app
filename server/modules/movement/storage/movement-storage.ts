@@ -249,8 +249,8 @@ export class MovementStorage implements IMovementStorage {
         created = updatedMovement;
       }
       const vatSnapshot = {
-        vatRateId: created.movementType === MOVEMENT_TYPE.SUPPLY ? created.vatRateId : null,
-        vatRate: created.movementType === MOVEMENT_TYPE.SUPPLY ? created.vatRate : null,
+        vatRateId: created.vatRateId ?? null,
+        vatRate: created.vatRate ?? null,
         vatPerTonne: created.vatPerTonne ?? 0,
       };
 
