@@ -139,6 +139,7 @@ test("warehouse history records exact form values and supplier changes", async (
   const warehouseName = `warehouse-audit-${fixtureId}`;
   let warehouseId;
   let supplierId;
+  let vatRateId;
 
   try {
     const created = await api("/api/warehouses", {
@@ -293,6 +294,54 @@ test("warehouse history records exact form values and supplier changes", async (
     assert.equal(updatesAfterLimitRemoval[5].new_data.limitVolumeTonnes, null);
     assert.equal(updatesAfterLimitRemoval[5].new_data.limitProductType, null);
     assert.equal(updatesAfterLimitRemoval[5].new_data.limitExpiresAt, null);
+
+    const vatRate = await pool.query(
+      `INSERT INTO vat_rates (name, rate)
+       VALUES ($1, 20)
+       RETURNING id`,
+      [`warehouse-audit-vat-${fixtureId}`],
+    );
+    vatRateId = vatRate.rows[0].id;
+    await pool.query(
+      `UPDATE warehouses
+       SET vat_rate_assigned = true, vat_rate_id = $2, vat_rate = 20
+       WHERE id = $1`,
+      [warehouseId, vatRateId],
+    );
+
+    for (const body of [
+      { vatRateAssigned: false },
+      { vatRateId: null },
+      { vatRate: 10 },
+    ]) {
+      await api(`/api/warehouses/${warehouseId}`, {
+        method: "PATCH",
+        status: 400,
+        body,
+      });
+    }
+
+    const lockedRateAfterRejectedEdits = await pool.query(
+      `SELECT vat_rate_assigned, vat_rate_id, vat_rate
+       FROM warehouses WHERE id = $1`,
+      [warehouseId],
+    );
+    assert.deepEqual(lockedRateAfterRejectedEdits.rows[0], {
+      vat_rate_assigned: true,
+      vat_rate_id: vatRateId,
+      vat_rate: "20.0000",
+    });
+
+    await api(`/api/warehouses/${warehouseId}`, {
+      method: "PATCH",
+      body: { storageCost: "12.345680" },
+    });
+    const warehouseAfterAllowedEdit = await api(`/api/warehouses/${warehouseId}`);
+    assert.equal(
+      Number(warehouseAfterAllowedEdit.storageCost),
+      12.34568,
+      "allowed warehouse settings remain editable while the VAT rate is locked",
+    );
   } finally {
     if (warehouseId) {
       await pool.query(
@@ -311,6 +360,9 @@ test("warehouse history records exact form values and supplier changes", async (
     if (warehouseId) {
       await pool.query("DELETE FROM audit_log WHERE entity_id = $1", [warehouseId]);
       await pool.query("DELETE FROM warehouses WHERE id = $1", [warehouseId]);
+    }
+    if (vatRateId) {
+      await pool.query("DELETE FROM vat_rates WHERE id = $1", [vatRateId]);
     }
     await pool.query("DELETE FROM bases WHERE id = ANY($1::uuid[])", [baseIds]);
   }
