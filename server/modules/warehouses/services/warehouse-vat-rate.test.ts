@@ -2,9 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   getWarehouseVatRateMismatchMessage,
+  isWarehouseVatRateAssigned,
   sameVatRate,
   vatRateIdentityKey,
 } from "./warehouse-vat-rate";
+
+test("warehouse assignment uses the explicit assigned flag", () => {
+  assert.equal(isWarehouseVatRateAssigned({ vatRateAssigned: true }), true);
+  assert.equal(isWarehouseVatRateAssigned({ vatRateAssigned: false }), false);
+  assert.equal(isWarehouseVatRateAssigned({}), false);
+});
 
 test("VAT identity requires the same 1C record and percentage", () => {
   assert.equal(sameVatRate({ vatRateId: "rate-a", vatRate: "20.0000" }, { vatRateId: "rate-a", vatRate: 20 }), true);

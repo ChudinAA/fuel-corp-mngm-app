@@ -50,7 +50,6 @@ export const warehouses = pgTable(
     vatRateId: uuid("vat_rate_id").references(() => vatRates.id),
     vatRate: decimal("vat_rate", { precision: 8, scale: 4 }),
     vatRateAssigned: boolean("vat_rate_assigned").notNull().default(false),
-    vatRateLockVersion: integer("vat_rate_lock_version").notNull().default(0),
     equipmentType: text("equipment_type").default("common").notNull(),
     pvkjBalanceTonnes: decimal("pvkj_balance_tonnes", {
       precision: 18,

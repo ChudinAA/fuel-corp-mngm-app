@@ -6,7 +6,7 @@ import { format } from "date-fns";
 import { restoreStockMovement } from "./stock-transaction-calculations";
 import {
   getWarehouseVatRateMismatchMessage,
-  hasCurrentWarehouseVatRateAssignment,
+  isWarehouseVatRateAssigned,
   WarehouseVatRateError,
   type VatRateIdentity,
 } from "./warehouse-vat-rate";
@@ -147,7 +147,7 @@ export class WarehouseTransactionService {
           const sourceWarehouse = await tx.query.warehouses.findFirst({
             where: eq(warehouses.id, sourceMovement.fromWarehouseId),
           });
-          if (sourceWarehouse && hasCurrentWarehouseVatRateAssignment(sourceWarehouse)) {
+          if (sourceWarehouse && isWarehouseVatRateAssigned(sourceWarehouse)) {
             identity = {
               vatRateId: sourceWarehouse.vatRateId,
               vatRate: sourceWarehouse.vatRate,
@@ -180,7 +180,7 @@ export class WarehouseTransactionService {
       where: eq(warehouses.id, warehouseId),
     });
     if (!warehouse) throw new Error(`Warehouse ${warehouseId} not found`);
-    if (hasCurrentWarehouseVatRateAssignment(warehouse)) {
+    if (isWarehouseVatRateAssigned(warehouse)) {
       return { vatRateId: warehouse.vatRateId, vatRate: warehouse.vatRate };
     }
 
@@ -190,7 +190,6 @@ export class WarehouseTransactionService {
         vatRateId: historicalRate.vatRateId ?? null,
         vatRate: historicalRate.vatRate == null ? null : String(historicalRate.vatRate),
         vatRateAssigned: true,
-        vatRateLockVersion: 1,
       }).where(eq(warehouses.id, warehouseId));
       return historicalRate;
     }
@@ -207,7 +206,6 @@ export class WarehouseTransactionService {
         vatRateId: null,
         vatRate: null,
         vatRateAssigned: true,
-        vatRateLockVersion: 1,
       }).where(eq(warehouses.id, warehouseId));
     }
     return { vatRateId: null, vatRate: null };
@@ -219,7 +217,7 @@ export class WarehouseTransactionService {
     incoming: VatRateIdentity,
     updatedById?: string,
   ) {
-    if (hasCurrentWarehouseVatRateAssignment(warehouse)) {
+    if (isWarehouseVatRateAssigned(warehouse)) {
       const mismatch = getWarehouseVatRateMismatchMessage(
         warehouse.name,
         { vatRateId: warehouse.vatRateId, vatRate: warehouse.vatRate },
@@ -235,7 +233,6 @@ export class WarehouseTransactionService {
       vatRateId: incoming.vatRateId ?? null,
       vatRate: incoming.vatRate == null ? null : String(incoming.vatRate),
       vatRateAssigned: true,
-      vatRateLockVersion: 1,
       updatedAt: sql`NOW()`,
       updatedById,
     }).where(eq(warehouses.id, warehouse.id));

@@ -1725,14 +1725,14 @@ test("authenticated refueling and OPT flows reconcile inventory, audit, and retr
   const vat20 = vatRates.rows.find((row) => Number(row.rate) === 20);
   const vat10 = vatRates.rows.find((row) => Number(row.rate) === 10);
   assert.ok(vat20?.id && vat10?.id);
-  const createVatReceipt = (toWarehouseId, vatRate, note) => api("/api/movement", {
+  const createVatReceipt = (toWarehouseId, vatRate, note, productType = "kerosene", expectedStatus = 201) => api("/api/movement", {
     method: "POST",
-    expectedStatus: 201,
+    expectedStatus,
     body: {
       movementDate: "2026-10-15T13:00:00.000Z",
       movementType: "supply",
-      productType: "kerosene",
-      nomenclatureId: nomenclatureIdByProductType.kerosene,
+      productType,
+      nomenclatureId: nomenclatureIdByProductType[productType],
       supplierId: supplier.id,
       toWarehouseId,
       quantityTonnes: 1,
@@ -1746,6 +1746,15 @@ test("authenticated refueling and OPT flows reconcile inventory, audit, and retr
       notes: note,
     },
   });
+  const noVatMismatch = await createVatReceipt(
+    receiptRestoreWarehouse.id,
+    vat20,
+    "a no-VAT warehouse must reject a VAT rate",
+    "kerosene",
+    400,
+  );
+  assert.match(noVatMismatch.message, /закреплена ставка НДС неуказанной ставке НДС/);
+
   const legacyHistoryWarehouse = (
     await pool.query(
       `INSERT INTO warehouses
@@ -1759,8 +1768,7 @@ test("authenticated refueling and OPT flows reconcile inventory, audit, and retr
   await createVatReceipt(legacyHistoryWarehouse.id, vat20, "legacy 20% history");
   await pool.query(
     `UPDATE warehouses
-     SET vat_rate_assigned = FALSE, vat_rate_id = NULL, vat_rate = NULL,
-         vat_rate_lock_version = 0
+     SET vat_rate_assigned = FALSE, vat_rate_id = NULL, vat_rate = NULL
      WHERE id = $1`,
     [legacyHistoryWarehouse.id],
   );
@@ -1777,8 +1785,7 @@ test("authenticated refueling and OPT flows reconcile inventory, audit, and retr
   });
   await pool.query(
     `UPDATE warehouses
-     SET vat_rate_assigned = FALSE, vat_rate_id = NULL, vat_rate = NULL,
-         vat_rate_lock_version = 0
+     SET vat_rate_assigned = FALSE, vat_rate_id = NULL, vat_rate = NULL
      WHERE id = $1`,
     [legacyHistoryWarehouse.id],
   );
@@ -1850,7 +1857,11 @@ test("authenticated refueling and OPT flows reconcile inventory, audit, and retr
       [`critical-flow-vat-20-${randomUUID()}`],
     )
   ).rows[0];
-  await createVatReceipt(vat20Warehouse.id, vat20, "first 20% VAT receipt");
+  const firstVat20Receipt = await createVatReceipt(
+    vat20Warehouse.id,
+    vat20,
+    "first 20% VAT receipt",
+  );
   const savedVat20Warehouse = await pool.query(
     `SELECT vat_rate_assigned, vat_rate_id, vat_rate
      FROM warehouses WHERE id = $1`,
@@ -1861,6 +1872,70 @@ test("authenticated refueling and OPT flows reconcile inventory, audit, and retr
     vat_rate_id: vat20.id,
     vat_rate: "20.0000",
   });
+  const mismatchedEdit = await api(`/api/movement/${firstVat20Receipt.id}`, {
+    method: "PATCH",
+    expectedStatus: 400,
+    body: {
+      vatRateId: vat10.id,
+      vatRate: 10,
+      vatPerTonne: 12_000 * 10 / 110,
+    },
+  });
+  assert.match(mismatchedEdit.message, /закреплена ставка НДС 20%/);
+
+  const mismatchedVatDraft = await api("/api/movement", {
+    method: "POST",
+    expectedStatus: 201,
+    body: {
+      movementDate: "2026-10-15T13:30:00.000Z",
+      movementType: "supply",
+      productType: "kerosene",
+      nomenclatureId: nomenclatureIdByProductType.kerosene,
+      supplierId: supplier.id,
+      toWarehouseId: vat20Warehouse.id,
+      quantityTonnes: 1,
+      purchasePricePerTonne: 12_000,
+      totalCost: 12_000,
+      costPerTonne: 12_000,
+      vatRateId: vat10.id,
+      vatRate: 10,
+      vatPerTonne: 12_000 * 10 / 110,
+      isDraft: true,
+      notes: "a draft cannot bypass the warehouse VAT lock",
+    },
+  });
+  const mismatchedDraftPublish = await api(`/api/movement/${mismatchedVatDraft.id}`, {
+    method: "PATCH",
+    expectedStatus: 400,
+    body: {
+      movementDate: "2026-10-15T13:30:00.000Z",
+      movementType: "supply",
+      productType: "kerosene",
+      nomenclatureId: nomenclatureIdByProductType.kerosene,
+      supplierId: supplier.id,
+      toWarehouseId: vat20Warehouse.id,
+      quantityTonnes: 1,
+      purchasePricePerTonne: 12_000,
+      totalCost: 12_000,
+      costPerTonne: 12_000,
+      vatRateId: vat10.id,
+      vatRate: 10,
+      vatPerTonne: 12_000 * 10 / 110,
+      isDraft: false,
+    },
+  });
+  assert.match(mismatchedDraftPublish.message, /закреплена ставка НДС 20%/);
+
+  await createVatReceipt(vat20Warehouse.id, vat20, "same VAT rate is allowed for PVKJ", "pvkj");
+  const mismatchedPvkjReceipt = await createVatReceipt(
+    vat20Warehouse.id,
+    vat10,
+    "one warehouse cannot mix rates across products",
+    "pvkj",
+    400,
+  );
+  assert.match(mismatchedPvkjReceipt.message, /закреплена ставка НДС 20%/);
+
   const sameRateTransferWarehouse = (
     await pool.query(
       `INSERT INTO warehouses

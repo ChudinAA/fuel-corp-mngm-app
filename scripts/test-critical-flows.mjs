@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -21,6 +22,69 @@ function startApp(env) {
   );
   appProcess = child;
   return child;
+}
+
+async function verifyWarehouseVatLockCleanup(pool, projectRoot) {
+  await pool.query(
+    `ALTER TABLE public.warehouses
+     ADD COLUMN IF NOT EXISTS vat_rate_lock_version INTEGER NOT NULL DEFAULT 0`,
+  );
+
+  const suffix = randomUUID();
+  const inserted = await pool.query(
+    `INSERT INTO public.warehouses
+       (name, current_balance_tonnes, pvkj_balance_tonnes,
+        vat_rate_assigned, vat_rate, vat_rate_lock_version)
+     VALUES
+       ($1, 0, 0, TRUE, 17, 0),
+       ($2, 0, 0, TRUE, 22, 1)
+     RETURNING id, name`,
+    [`legacy-vat-lock-${suffix}`, `current-vat-lock-${suffix}`],
+  );
+  const legacyId = inserted.rows.find((row) => row.name.startsWith("legacy-vat-lock-")).id;
+  const currentId = inserted.rows.find((row) => row.name.startsWith("current-vat-lock-")).id;
+
+  try {
+    const migration = await readFile(
+      resolve(projectRoot, "migrations/0135_cleanup_legacy_warehouse_vat_locks.sql"),
+      "utf8",
+    );
+    await pool.query(migration);
+
+    const result = await pool.query(
+      `SELECT id, vat_rate_assigned, vat_rate_id, vat_rate
+       FROM public.warehouses
+       WHERE id = ANY($1::uuid[])
+       ORDER BY id`,
+      [[legacyId, currentId]],
+    );
+    const legacy = result.rows.find((row) => row.id === legacyId);
+    const current = result.rows.find((row) => row.id === currentId);
+    assert.deepEqual(
+      { assigned: legacy.vat_rate_assigned, rateId: legacy.vat_rate_id, rate: legacy.vat_rate },
+      { assigned: false, rateId: null, rate: null },
+      "legacy inferred VAT assignments are cleared",
+    );
+    assert.deepEqual(
+      { assigned: current.vat_rate_assigned, rateId: current.vat_rate_id, rate: current.vat_rate },
+      { assigned: true, rateId: null, rate: "22.0000" },
+      "current VAT assignments survive cleanup",
+    );
+
+    const column = await pool.query(
+      `SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'warehouses'
+         AND column_name = 'vat_rate_lock_version'`,
+    );
+    assert.equal(column.rowCount, 0, "the temporary VAT lock version column is removed");
+    await pool.query(migration);
+  } finally {
+    await pool.query(
+      `DELETE FROM public.warehouses WHERE id = ANY($1::uuid[])`,
+      [[legacyId, currentId]],
+    );
+  }
 }
 
 async function waitForApp(child, baseUrl) {
@@ -99,6 +163,12 @@ async function main({ createDatabase, run }) {
       }
     } finally {
       await migrationPool.end();
+    }
+    const vatMigrationPool = new Pool({ connectionString: appEnv.DATABASE_URL });
+    try {
+      await verifyWarehouseVatLockCleanup(vatMigrationPool, projectRoot);
+    } finally {
+      await vatMigrationPool.end();
     }
     const appPool = new Pool({ connectionString: appEnv.DATABASE_URL });
     try {

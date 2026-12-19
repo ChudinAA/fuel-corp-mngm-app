@@ -21,6 +21,9 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0120_optional_1c_contract_
 echo "Applying international unit code migration..."
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0130_unit_international_code.sql
 
+echo "Cleaning legacy warehouse VAT assignments..."
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0135_cleanup_legacy_warehouse_vat_locks.sql
+
 echo "Applying DB schema changes..."
 # --force skips interactive confirmation prompts (stdin is closed in post-merge context).
 # Drizzle push is additive-safe: uses IF NOT EXISTS for new columns/tables.

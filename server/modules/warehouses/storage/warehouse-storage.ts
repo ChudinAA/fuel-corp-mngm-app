@@ -14,7 +14,7 @@ import {
 } from "@shared/schema";
 import { IWarehouseStorage } from "./types";
 import { PRODUCT_TYPE } from "@shared/constants";
-import { hasCurrentWarehouseVatRateAssignment } from "../services/warehouse-vat-rate";
+import { isWarehouseVatRateAssigned } from "../services/warehouse-vat-rate";
 
 export class WarehouseStorage {
   async getAllWarehouses(): Promise<Warehouse[]> {
@@ -39,9 +39,9 @@ export class WarehouseStorage {
 
     return warehousesList.map((w) => ({
       ...w,
-      vatRateAssigned: hasCurrentWarehouseVatRateAssignment(w),
-      vatRateId: hasCurrentWarehouseVatRateAssignment(w) ? w.vatRateId : null,
-      vatRate: hasCurrentWarehouseVatRateAssignment(w) ? w.vatRate : null,
+      vatRateAssigned: isWarehouseVatRateAssigned(w),
+      vatRateId: isWarehouseVatRateAssigned(w) ? w.vatRateId : null,
+      vatRate: isWarehouseVatRateAssigned(w) ? w.vatRate : null,
       baseIds: w.warehouseBases?.map((wb) => wb.baseId) || [],
       services: w.warehouseServices?.map((s) => ({
         id: s.id,
@@ -75,9 +75,9 @@ export class WarehouseStorage {
 
     return {
       ...warehouse,
-      vatRateAssigned: hasCurrentWarehouseVatRateAssignment(warehouse),
-      vatRateId: hasCurrentWarehouseVatRateAssignment(warehouse) ? warehouse.vatRateId : null,
-      vatRate: hasCurrentWarehouseVatRateAssignment(warehouse) ? warehouse.vatRate : null,
+      vatRateAssigned: isWarehouseVatRateAssigned(warehouse),
+      vatRateId: isWarehouseVatRateAssigned(warehouse) ? warehouse.vatRateId : null,
+      vatRate: isWarehouseVatRateAssigned(warehouse) ? warehouse.vatRate : null,
       baseIds: warehouse.warehouseBases?.map((wb) => wb.baseId) || [],
       services: warehouse.warehouseServices?.map((s) => ({
         id: s.id,
