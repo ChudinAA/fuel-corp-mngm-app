@@ -241,15 +241,22 @@ test("dashboard configurations and templates remain personal and permission-filt
   );
   const available = await api("/api/dashboard/widgets/available");
   assert.equal(available.response.status, 200);
-  assert.ok(available.body.some((widget) => widget.widgetKey === "opt_summary"));
-  assert.ok(available.body.some((widget) => widget.widgetKey === "refueling_summary"));
+  assert.ok(available.body.every((widget) => widget.isCustom));
+  assert.equal(available.body.some((widget) => widget.widgetKey === "opt_summary"), false);
   assert.equal(available.body.some((widget) => widget.widgetKey === "test_w_0"), false);
 
   const initial = await api("/api/dashboard/configuration");
   assert.equal(initial.response.status, 200);
   assert.equal(initial.body.isDefault, true);
-  assert.ok(initial.body.widgets.some((item) => item.widgetKey === "opt_summary"));
-  assert.ok(initial.body.widgets.some((item) => item.widgetKey === "refueling_summary"));
+  assert.ok(initial.body.widgets.length > 0);
+  assert.ok(
+    initial.body.widgets.every((item) => item.widgetKey.startsWith("custom-")),
+    "new role defaults should use configurable custom widgets instead of legacy built-ins",
+  );
+  const initialTemplateKeys = new Set(
+    (await api("/api/dashboard/widgets/custom")).body.map((item) => item.defaultConfig?.templateSourceKey).filter(Boolean),
+  );
+  assert.ok(initialTemplateKeys.size >= initial.body.widgets.length, "role defaults should be provisioned as editable personal widgets");
   const untouchedDefault = await pool.query(
     "SELECT count(*)::int AS count FROM dashboard_configurations WHERE user_id = $1",
     [registeredUser.id],
@@ -423,8 +430,8 @@ test("dashboard configurations and templates remain personal and permission-filt
 
   const reset = await api("/api/dashboard/reset", { method: "POST" });
   assert.equal(reset.response.status, 200);
-  assert.ok(reset.body.widgets.some((item) => item.widgetKey === "opt_summary"));
-  assert.ok(reset.body.widgets.some((item) => item.widgetKey === "refueling_summary"));
+  assert.ok(reset.body.widgets.length > 0);
+  assert.ok(reset.body.widgets.every((item) => item.widgetKey.startsWith("custom-")));
 
   const customConfig = {
     range: "custom",
@@ -2500,7 +2507,7 @@ test("dashboard configurations and templates remain personal and permission-filt
   const restrictedWidgets = await api("/api/dashboard/widgets/available");
   assert.equal(restrictedWidgets.response.status, 200);
   assert.equal(restrictedWidgets.body.some((item) => item.widgetKey === "opt_summary"), false);
-  assert.equal(restrictedWidgets.body.some((item) => item.widgetKey === "refueling_summary"), true);
+  assert.ok(restrictedWidgets.body.every((item) => item.isCustom));
   const directOptAccess = await api("/api/dashboard/widget/opt_summary?range=month");
   assert.equal(directOptAccess.response.status, 403);
   const privateOptions = await api("/api/dashboard/widget/opt_summary/filters");
@@ -2519,9 +2526,10 @@ test("dashboard configurations and templates remain personal and permission-filt
 
   const restrictedReset = await api("/api/dashboard/reset", { method: "POST" });
   assert.equal(restrictedReset.response.status, 200);
-  assert.deepEqual(
-    restrictedReset.body.widgets.map((item) => item.widgetKey),
-    ["refueling_summary", "refueling_stats"],
+  assert.equal(restrictedReset.body.widgets.length, 2);
+  assert.ok(
+    restrictedReset.body.widgets.every((item) => item.widgetKey.startsWith("custom-refueling-")),
+    "a refueling-only role should receive only refueling quick-start widgets",
   );
 
   const removedCustomTemplate = await api(`/api/dashboard/templates/${customTemplate.body.id}`, { method: "DELETE" });
@@ -2577,20 +2585,28 @@ test("dashboard configurations and templates remain personal and permission-filt
   );
 
   const roleDefaultCards = await api("/api/dashboard/templates?category=role");
-  const roleDefaultRows = roleDefaultCards.body.filter(
-    (template) => template.name === "Ролевой дашборд по умолчанию",
-  );
-  assert.equal(roleDefaultRows.length, 2, "role defaults for different roles are separate templates, not duplicates");
-  assert.deepEqual(
-    roleDefaultRows.map((template) => template.roleId).sort(),
-    [selectedRole.rows[0].id, otherRole.rows[0].id].sort(),
+  const roleDefaultRows = roleDefaultCards.body.filter((template) => template.isVirtual);
+  assert.equal(roleDefaultRows.length, 1, "the current user should see one generated template for their role");
+  assert.equal(roleDefaultRows[0].roleId, selectedRole.rows[0].id);
+  assert.ok(
+    roleDefaultRows[0].widgets.every((item) => item.metricKey && item.visualization),
+    "role templates should use the new metric and visualization contract",
   );
 
   const selectedRoleConfiguration = await api("/api/dashboard/configuration");
   assert.equal(selectedRoleConfiguration.response.status, 200);
-  assert.deepEqual(
-    selectedRoleConfiguration.body.widgets.map((item) => item.widgetKey),
-    ["opt_summary"],
-    "the API must select the role-bound template, not another role's same-named template",
-  );
+  assert.ok(selectedRoleConfiguration.body.widgets.length > 0);
+  assert.ok(selectedRoleConfiguration.body.widgets.every((item) => item.widgetKey.startsWith("custom-")));
+
+  const modernSystemTemplates = await api("/api/dashboard/templates?category=system");
+  assert.equal(modernSystemTemplates.response.status, 200);
+  assert.ok(modernSystemTemplates.body.length > 0);
+  assert.ok(modernSystemTemplates.body.every((template) => template.isVirtual));
+  assert.ok(modernSystemTemplates.body.every((template) =>
+    template.widgets.every((item) => item.metricKey && item.visualization),
+  ));
+  const appliedModernTemplate = await api("/api/dashboard/templates/system:operations/apply", { method: "POST" });
+  assert.equal(appliedModernTemplate.response.status, 200);
+  assert.ok(appliedModernTemplate.body.widgets.length > 0);
+  assert.ok(appliedModernTemplate.body.widgets.every((item) => item.widgetKey.startsWith("custom-")));
 });

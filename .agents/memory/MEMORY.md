@@ -40,6 +40,7 @@
 - [Logistics capacity units](logistics-capacity-m3.md) — new vehicle capacity is stored in m³; never infer it from legacy tonnes without an approved density conversion.
 - [Activity timestamp handling](activity-timestamps.md) — activity columns are timezone-naive UTC values; normalize them as UTC before filtering or showing local report dates.
 - [Shared dashboard widgets](shared-dashboard-widgets.md) — keep widget identity stable and publication separate; revoking access must not rewrite personal dashboard configurations.
+- [Modern dashboard templates](dashboard-template-modernization.md) — generate system and role presets from permission-filtered metric recipes; applying creates editable personal widgets without rewriting saved layouts.
 - [Dashboard test fixtures](dashboard-test-fixtures.md) — isolated dashboard tests must seed the built-in widget definitions their UI/API flows expect.
 - [Planning scenario compatibility](planning-scenario-compatibility.md) — never infer legacy ownership; main-scenario warehouse tags remain shared annotations, not monthly quantities.
 - [Planning execution by airport](planning-execution-by-basis.md) — plans use each row's basis; warehouse actuals map through warehouse-to-base links and may repeat for shared warehouses.

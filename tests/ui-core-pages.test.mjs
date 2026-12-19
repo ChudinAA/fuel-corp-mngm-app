@@ -1258,7 +1258,7 @@ async function verifyDashboardEditorCancel(cdp) {
     .some((button) => button.textContent?.trim() === "Настроить"))`);
   assert.equal(configureButtonPresent, false, "dashboard controls should not require a settings mode");
   await chooseSize();
-  await clickExactButton(cdp, "Отменить");
+  await clickExactButton(cdp, "Отменить последнее изменение");
   const restored = await waitForExpression(
     cdp,
     `(() => {
@@ -1274,11 +1274,16 @@ async function verifyDashboardEditorCancel(cdp) {
   assert.deepEqual(restored, initial.widgets, "cancel should discard all draft changes");
 
   await chooseSize();
-  await clickExactButton(cdp, "Сохранить");
   await waitForExpression(
     cdp,
-    `!document.querySelector("main")?.innerText.includes("Есть несохранённые изменения")`,
-    "the dashboard after saving",
+    `fetch("/api/dashboard/configuration", { credentials: "include" })
+      .then(async (response) => {
+        const config = await response.json();
+        return response.ok && config.widgets.some((widget) =>
+          widget.id === ${JSON.stringify(targetWidget.id)} && widget.w === ${widthBySize[changedSize]}
+        );
+      })`,
+    "the automatically saved dashboard size",
   );
   const persisted = await cdp.evaluate(`fetch("/api/dashboard/configuration", { credentials: "include" })
     .then(async (response) => ({ status: response.status, body: await response.json() }))`);
@@ -2708,13 +2713,13 @@ test("authenticated browser can load the core business pages", async () => {
         await waitForExpression(
           cdp,
           `(() => {
-            const text = document.querySelector("main")?.innerText || "";
-            return text.includes(${JSON.stringify(`Для роли: ${fixtures.dashboardTemplateRoleNames[0]}`)})
-              && text.includes(${JSON.stringify(`Для роли: ${fixtures.dashboardTemplateRoleNames[1]}`)})
-              && text.includes("Такая конфигурация, как у другой роли")
-              && text.includes("Состав и расположение виджетов");
+            const text = (document.querySelector("main")?.innerText || "").toLowerCase();
+            return text.includes("новые шаблоны дашбордов")
+              && text.includes("быстрый старт")
+              && text.includes("для вашей роли")
+              && text.includes("состав и расположение виджетов");
           })()`,
-          "role names and configuration differences on dashboard templates",
+          "modern system and role dashboard templates",
         );
       }
 

@@ -105,7 +105,7 @@ export function WidgetSelector({
           <DialogHeader>
             <DialogTitle>Добавить виджет</DialogTitle>
             <DialogDescription>
-              Выберите готовый блок или создайте свой из доступных показателей.
+              Добавьте новый доступный блок или создайте виджет из показателей своей роли.
             </DialogDescription>
           </DialogHeader>
           <div className="flex gap-2">
@@ -118,7 +118,7 @@ export function WidgetSelector({
 
         <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "catalog" | "mine")}>
           <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="catalog">Готовые виджеты</TabsTrigger>
+            <TabsTrigger value="catalog">Доступные новые</TabsTrigger>
             <TabsTrigger value="mine">Мои виджеты</TabsTrigger>
           </TabsList>
 

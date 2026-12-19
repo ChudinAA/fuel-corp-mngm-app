@@ -904,6 +904,9 @@ export const CUSTOM_WIDGET_METRICS = [
 export type CustomWidgetMetric = typeof CUSTOM_WIDGET_METRICS[number];
 
 export const customWidgetConfigSchema = z.object({
+  // Internal marker for widgets provisioned from system and role templates.
+  // User-facing widget forms never submit this value; update routes preserve it.
+  templateSourceKey: z.string().min(1).max(200).optional(),
   rowLimit: z.preprocess(
     (value) => typeof value === "string" && value.trim() ? Number(value) : value,
     z.number().int().min(1).max(50),

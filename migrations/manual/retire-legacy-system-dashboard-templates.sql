@@ -1,15 +1,9 @@
--- Retire the three legacy system presets from the dashboard template picker.
--- This only deactivates those preset rows; personal dashboards, role templates,
--- custom widgets, and widget definitions remain unchanged.
+-- Retire database-backed system and role presets from the dashboard picker.
+-- The application now builds modern permission-filtered templates dynamically.
+-- Personal dashboard configurations, custom widgets, and widget definitions stay unchanged.
 
 UPDATE dashboard_templates
 SET is_active = false,
     updated_at = now()
-WHERE category = 'system'
-  AND is_system = true
-  AND name IN (
-    'Основной дашборд',
-    'Финансовая аналитика',
-    'Склады и логистика'
-  )
+WHERE category IN ('system', 'role')
   AND is_active = true;

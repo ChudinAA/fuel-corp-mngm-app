@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { useErrorModal } from "@/hooks/use-error-modal";
 import { useAuth } from "@/hooks/use-auth";
-import { Trash2, Download, Upload, CheckCircle2, Loader2, WandSparkles } from "lucide-react";
+import { Trash2, Download, Upload, CheckCircle2, Loader2, WandSparkles, LayoutDashboard, BarChart3 } from "lucide-react";
 import { CustomWidgetBuilderDialog } from "./custom-widget-builder-dialog";
 import { CustomWidgetLibraryDialog } from "./custom-widget-library-dialog";
 import { getMatchingRoleTemplateNames } from "./template-display";
@@ -26,6 +26,7 @@ interface DashboardTemplate {
   widgets: any[];
   isSystem: boolean;
   canDelete?: boolean;
+  isVirtual?: boolean;
   isActive: boolean;
   createdAt: string;
   updatedAt?: string;
@@ -39,6 +40,18 @@ interface ShareRole {
 interface AvailableWidget {
   widgetKey: string;
   name: string;
+}
+
+interface TemplateWidgetPreview {
+  id?: string;
+  widgetKey?: string;
+  metricKey?: string;
+  name?: string;
+  visualization?: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
 }
 
 export function TemplateManager() {
@@ -91,9 +104,9 @@ export function TemplateManager() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/configuration"] });
-      toast({ 
-        title: "Шаблон применён", 
-        description: "Конфигурация дашборда обновлена. Перейдите на вкладку 'Главная' чтобы увидеть изменения." 
+      toast({
+        title: "Шаблон применён",
+        description: "Виджеты созданы в вашей библиотеке и добавлены на личный дашборд.",
       });
     },
     onError: () => {
@@ -181,12 +194,14 @@ export function TemplateManager() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h2 className="text-2xl font-bold">Шаблоны дашбордов</h2>
-          <p className="text-muted-foreground">Применяйте шаблоны или создайте свой блок для личного дашборда</p>
+          <h2 className="text-2xl font-bold">Новые шаблоны дашбордов</h2>
+          <p className="text-muted-foreground">
+            Системные и ролевые шаблоны используют конструктор быстрых стартов. Применение создаёт личные копии, которые можно редактировать.
+          </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => setShowCustomWidgetLibrary(true)}>
             Мои виджеты
           </Button>
@@ -217,22 +232,36 @@ export function TemplateManager() {
       ) : templates.length > 0 ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {templates.map((template) => (
-            <Card key={template.id}>
-              <CardHeader>
+            <Card key={template.id} className="overflow-hidden border-border/80">
+              <CardHeader className="bg-muted/25">
                 <div className="flex items-start justify-between">
-                  <div>
-                    <CardTitle>{template.name}</CardTitle>
-                    <CardDescription>{template.description}</CardDescription>
+                  <div className="min-w-0">
+                    <div className="mb-2 flex items-center gap-2 text-primary">
+                      {template.category === "role"
+                        ? <LayoutDashboard className="h-4 w-4" />
+                        : <BarChart3 className="h-4 w-4" />}
+                      <span className="text-xs font-medium uppercase tracking-wide">
+                        {template.category === "role"
+                          ? "Для вашей роли"
+                          : template.roleId
+                            ? "Шаблон команды"
+                            : template.isVirtual
+                              ? "Быстрый старт"
+                              : "Личный шаблон"}
+                      </span>
+                    </div>
+                    <CardTitle className="text-lg">{template.name}</CardTitle>
+                    <CardDescription className="mt-1">{template.description}</CardDescription>
                   </div>
                   {template.isSystem && (
-                    <Badge variant="secondary">Системный</Badge>
+                    <Badge variant="secondary">{template.isVirtual ? "Новый" : "Системный"}</Badge>
                   )}
                 </div>
               </CardHeader>
               <CardContent>
                 <div className="space-y-3">
                   <div className="text-sm text-muted-foreground">
-                    Виджетов: {template.widgets.length}
+                    Новых виджетов: {template.widgets.length}
                   </div>
                   {template.roleId && (
                     <div className="flex flex-wrap gap-2">
@@ -274,10 +303,16 @@ export function TemplateManager() {
                     <details className="text-xs text-muted-foreground">
                       <summary className="cursor-pointer">Состав и расположение виджетов</summary>
                       <ul className="mt-2 space-y-1 pl-4">
-                        {template.widgets.map((widget, index) => (
-                          <li key={widget.id ?? `${widget.widgetKey}-${index}`}>
-                            {widgetNames.get(widget.widgetKey) ?? widget.widgetKey}
-                            {Number.isFinite(widget.x) && Number.isFinite(widget.y)
+                        {template.widgets.map((widget: TemplateWidgetPreview, index) => (
+                          <li key={widget.id ?? `${widget.widgetKey ?? widget.metricKey}-${index}`}>
+                            <span>{widget.name ?? widgetNames.get(widget.widgetKey ?? "") ?? widget.metricKey ?? widget.widgetKey}</span>
+                            {widget.visualization && (
+                              <Badge variant="outline" className="ml-2 align-middle text-[10px]">
+                                {widget.visualization}
+                              </Badge>
+                            )}
+                            {typeof widget.x === "number" && Number.isFinite(widget.x)
+                              && typeof widget.y === "number" && Number.isFinite(widget.y)
                               ? ` · строка ${widget.y + 1}, столбец ${widget.x + 1}, размер ${widget.w}×${widget.h}`
                               : ""}
                           </li>
@@ -297,7 +332,7 @@ export function TemplateManager() {
                       ) : (
                         <CheckCircle2 className="mr-2 h-4 w-4" />
                       )}
-                      Применить
+                      Применить на дашборд
                     </Button>
                     {template.canDelete && (
                       <Button
