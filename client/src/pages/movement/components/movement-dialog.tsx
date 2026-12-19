@@ -334,8 +334,11 @@ export function MovementDialog({
     const incomingRate = incomingVatRate == null ? null : Number(incomingVatRate);
     return destinationRate === incomingRate;
   })();
+  const incomingVatIdentityKnown = watchMovementType === MOVEMENT_TYPE.SUPPLY
+    ? purchasePrice !== null
+    : sourceWarehouse?.vatRateAssigned === true;
   const vatRateMismatchMessage = destinationWarehouse?.vatRateAssigned &&
-    (watchMovementType !== MOVEMENT_TYPE.SUPPLY || purchasePrice !== null) &&
+    incomingVatIdentityKnown &&
     !sameVatRateIdentity
       ? `На складе «${destinationWarehouse.name}» закреплена ставка НДС ${destinationWarehouse.vatRate == null ? "не указана" : `${destinationWarehouse.vatRate}%`}. Выбранная ставка перемещения отличается.`
       : null;

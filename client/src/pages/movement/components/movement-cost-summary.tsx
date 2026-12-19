@@ -199,14 +199,20 @@ export function MovementCostSummary({
           )}
         </div>
 
-        <CalculatedField
-          label="Сумма покупки"
-          value={formatCurrency(purchaseAmount)}
-        />
-        <CalculatedField
-          label={vatRate != null ? `НДС (${vatRate}%)` : "НДС со склада"}
-          value={vatAmount > 0 ? formatCurrency(vatAmount) : "—"}
-        />
+        <div className="min-w-0">
+          <CalculatedField
+            label="Сумма покупки"
+            value={formatCurrency(purchaseAmount)}
+          />
+          <p
+            className="mt-1 truncate text-xs text-muted-foreground"
+            data-testid="movement-vat-summary"
+            title={vatRate != null ? `НДС ${formatNumber(vatRate)}%` : "НДС со склада"}
+          >
+            {vatRate != null ? `НДС ${formatNumber(vatRate)}%` : "НДС со склада"}:{" "}
+            {vatAmount > 0 ? formatCurrency(vatAmount) : "—"}
+          </p>
+        </div>
         <CalculatedField label="Хранение" value={formatCurrency(storageCost)} />
         {hasServices && (
           <div className="flex flex-col gap-1">

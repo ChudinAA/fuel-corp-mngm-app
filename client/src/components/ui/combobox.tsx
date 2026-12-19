@@ -20,6 +20,7 @@ export interface ComboboxOption {
   value: string
   label: string
   render?: React.ReactNode
+  selectedRender?: React.ReactNode
 }
 
 interface ComboboxProps {
@@ -73,7 +74,9 @@ export function Combobox({
           disabled={disabled}
         >
           <div className="flex items-center gap-1.5 truncate flex-1 text-left min-w-0">
-            {displayValue ? (
+            {selectedOption?.selectedRender ? (
+              selectedOption.selectedRender
+            ) : displayValue ? (
               <span className="truncate">
                 {displayValue}
               </span>

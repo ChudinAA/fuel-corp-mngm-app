@@ -47,3 +47,4 @@
 - [PostgreSQL date grouping parameters](postgres-grouping-params.md) — repeated parameterized date_trunc units can fail GROUP BY matching; map whitelisted buckets to fixed SQL literals.
 - [Drizzle FK name truncation](drizzle-fk-name-truncation.md) — PostgreSQL truncates long generated constraint names, so a forced push may repeat a name-only FK diff; compare definitions before retrying.
 - [Drizzle distinct-subquery joins](drizzle-distinct-subquery-joins.md) — avoid referencing selected columns through a Drizzle `selectDistinct` subquery in joins; direct joins are safe where the pair has a unique index.
+- [Warehouse VAT lock rollout](warehouse-vat-locking.md) — ignore pre-feature locks; a first internal transfer from an unlocked source uses its latest historical rate.

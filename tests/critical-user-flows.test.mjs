@@ -1746,6 +1746,80 @@ test("authenticated refueling and OPT flows reconcile inventory, audit, and retr
       notes: note,
     },
   });
+  const legacyHistoryWarehouse = (
+    await pool.query(
+      `INSERT INTO warehouses
+         (name, current_balance_tonnes, average_cost_per_tonne,
+          pvkj_balance_tonnes, pvkj_average_cost_per_tonne)
+       VALUES ($1, 0, 0, 0, 0)
+       RETURNING id`,
+      [`critical-flow-vat-history-${randomUUID()}`],
+    )
+  ).rows[0];
+  await createVatReceipt(legacyHistoryWarehouse.id, vat20, "legacy 20% history");
+  await pool.query(
+    `UPDATE warehouses
+     SET vat_rate_assigned = FALSE, vat_rate_id = NULL, vat_rate = NULL,
+         vat_rate_lock_version = 0
+     WHERE id = $1`,
+    [legacyHistoryWarehouse.id],
+  );
+  await createVatReceipt(legacyHistoryWarehouse.id, vat10, "first new 10% receipt");
+  const firstNewRateAfterHistory = await pool.query(
+    `SELECT vat_rate_assigned, vat_rate_id, vat_rate
+     FROM warehouses WHERE id = $1`,
+    [legacyHistoryWarehouse.id],
+  );
+  assert.deepEqual(firstNewRateAfterHistory.rows[0], {
+    vat_rate_assigned: true,
+    vat_rate_id: vat10.id,
+    vat_rate: "10.0000",
+  });
+  await pool.query(
+    `UPDATE warehouses
+     SET vat_rate_assigned = FALSE, vat_rate_id = NULL, vat_rate = NULL,
+         vat_rate_lock_version = 0
+     WHERE id = $1`,
+    [legacyHistoryWarehouse.id],
+  );
+  const latestRateTransferDestination = (
+    await pool.query(
+      `INSERT INTO warehouses
+         (name, current_balance_tonnes, average_cost_per_tonne,
+          pvkj_balance_tonnes, pvkj_average_cost_per_tonne)
+       VALUES ($1, 0, 0, 0, 0)
+       RETURNING id`,
+      [`critical-flow-latest-vat-destination-${randomUUID()}`],
+    )
+  ).rows[0];
+  const latestRateTransfer = await api("/api/movement", {
+    method: "POST",
+    expectedStatus: 201,
+    body: {
+      movementDate: "2026-10-17T12:00:00.000Z",
+      movementType: "internal",
+      productType: "kerosene",
+      nomenclatureId: nomenclatureIdByProductType.kerosene,
+      fromWarehouseId: legacyHistoryWarehouse.id,
+      toWarehouseId: latestRateTransferDestination.id,
+      quantityTonnes: 0.25,
+      totalCost: 3_000,
+      costPerTonne: 12_000,
+      isDraft: false,
+      notes: "first transfer uses latest historical VAT rate",
+    },
+  });
+  assert.equal(latestRateTransfer.vatRateId, vat10.id);
+  const latestRateDestinationLock = await pool.query(
+    `SELECT vat_rate_assigned, vat_rate_id, vat_rate
+     FROM warehouses WHERE id = $1`,
+    [latestRateTransferDestination.id],
+  );
+  assert.deepEqual(latestRateDestinationLock.rows[0], {
+    vat_rate_assigned: true,
+    vat_rate_id: vat10.id,
+    vat_rate: "10.0000",
+  });
   const legacyNoLedgerWarehouse = (
     await pool.query(
       `INSERT INTO warehouses

@@ -3,6 +3,15 @@ export type VatRateIdentity = {
   vatRate?: number | string | null;
 };
 
+export function hasCurrentWarehouseVatRateAssignment(
+  warehouse: VatRateIdentity & {
+    vatRateAssigned?: boolean | null;
+    vatRateLockVersion?: number | null;
+  },
+): boolean {
+  return warehouse.vatRateAssigned === true && Number(warehouse.vatRateLockVersion ?? 0) >= 1;
+}
+
 function normalizedRate(rate: number | string | null | undefined): number | null {
   if (rate === null || rate === undefined || rate === "") return null;
   const value = Number(rate);

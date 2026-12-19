@@ -6,7 +6,7 @@ import { format } from "date-fns";
 import { restoreStockMovement } from "./stock-transaction-calculations";
 import {
   getWarehouseVatRateMismatchMessage,
-  vatRateIdentityKey,
+  hasCurrentWarehouseVatRateAssignment,
   WarehouseVatRateError,
   type VatRateIdentity,
 } from "./warehouse-vat-rate";
@@ -122,57 +122,53 @@ export class WarehouseTransactionService {
           TRANSACTION_TYPE.TRANSFER_IN,
         ]),
         sql`CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) > 0`,
-      ));
-    const unique = new Map<string, VatRateIdentity>();
-    for (const row of rows) {
-      let identity: VatRateIdentity = row;
-      if (
-        row.vatRateId == null &&
-        row.vatRate == null &&
-        Number(row.vatPerTonne ?? 0) > 0
-      ) {
-        if (row.sourceType === SOURCE_TYPE.MOVEMENT && row.sourceId) {
-          const sourceMovement = await tx.query.movement.findFirst({
-            where: eq(movement.id, row.sourceId),
+      ))
+      .orderBy(desc(warehouseTransactions.transactionDate), desc(warehouseTransactions.createdAt));
+
+    const row = rows[0];
+    if (!row) return null;
+
+    let identity: VatRateIdentity = row;
+    if (
+      row.vatRateId == null &&
+      row.vatRate == null &&
+      Number(row.vatPerTonne ?? 0) > 0
+    ) {
+      if (row.sourceType === SOURCE_TYPE.MOVEMENT && row.sourceId) {
+        const sourceMovement = await tx.query.movement.findFirst({
+          where: eq(movement.id, row.sourceId),
+        });
+        if (sourceMovement?.vatRateId || sourceMovement?.vatRate != null) {
+          identity = {
+            vatRateId: sourceMovement.vatRateId,
+            vatRate: sourceMovement.vatRate,
+          };
+        } else if (sourceMovement?.fromWarehouseId) {
+          const sourceWarehouse = await tx.query.warehouses.findFirst({
+            where: eq(warehouses.id, sourceMovement.fromWarehouseId),
           });
-          if (sourceMovement?.vatRateId || sourceMovement?.vatRate != null) {
+          if (sourceWarehouse && hasCurrentWarehouseVatRateAssignment(sourceWarehouse)) {
             identity = {
-              vatRateId: sourceMovement.vatRateId,
-              vatRate: sourceMovement.vatRate,
+              vatRateId: sourceWarehouse.vatRateId,
+              vatRate: sourceWarehouse.vatRate,
             };
-          } else if (sourceMovement?.fromWarehouseId) {
-            const sourceWarehouse = await tx.query.warehouses.findFirst({
-              where: eq(warehouses.id, sourceMovement.fromWarehouseId),
-            });
-            if (sourceWarehouse?.vatRateAssigned) {
-              identity = {
-                vatRateId: sourceWarehouse.vatRateId,
-                vatRate: sourceWarehouse.vatRate,
-              };
-            } else {
-              const inheritedRate = await this.getHistoricalVatRate(
-                tx,
-                sourceMovement.fromWarehouseId,
-                new Set(visitedWarehouseIds),
-              );
-              if (inheritedRate) identity = inheritedRate;
-            }
+          } else {
+            const inheritedRate = await this.getHistoricalVatRate(
+              tx,
+              sourceMovement.fromWarehouseId,
+              new Set(visitedWarehouseIds),
+            );
+            if (inheritedRate) identity = inheritedRate;
           }
         }
-        if (identity.vatRateId == null && identity.vatRate == null) {
-          throw new WarehouseVatRateError(
-            "На складе есть остаток с НДС, но ставку нельзя определить по старым операциям. Новый приход заблокирован, чтобы не смешать ставки.",
-          );
-        }
       }
-      unique.set(vatRateIdentityKey(identity), identity);
+      if (identity.vatRateId == null && identity.vatRate == null) {
+        throw new WarehouseVatRateError(
+          "На последнем поступлении склада есть сумма НДС, но ставка не определена. Внутреннее перемещение не выполнено.",
+        );
+      }
     }
-    if (unique.size > 1) {
-      throw new WarehouseVatRateError(
-        "На складе уже обнаружены приходы с разными ставками НДС. Новый приход заблокирован, чтобы не увеличивать смешанный остаток.",
-      );
-    }
-    return unique.values().next().value ?? null;
+    return identity;
   }
 
   static async getWarehouseVatRateSnapshot(
@@ -184,7 +180,7 @@ export class WarehouseTransactionService {
       where: eq(warehouses.id, warehouseId),
     });
     if (!warehouse) throw new Error(`Warehouse ${warehouseId} not found`);
-    if (warehouse.vatRateAssigned) {
+    if (hasCurrentWarehouseVatRateAssignment(warehouse)) {
       return { vatRateId: warehouse.vatRateId, vatRate: warehouse.vatRate };
     }
 
@@ -194,6 +190,7 @@ export class WarehouseTransactionService {
         vatRateId: historicalRate.vatRateId ?? null,
         vatRate: historicalRate.vatRate == null ? null : String(historicalRate.vatRate),
         vatRateAssigned: true,
+        vatRateLockVersion: 1,
       }).where(eq(warehouses.id, warehouseId));
       return historicalRate;
     }
@@ -210,6 +207,7 @@ export class WarehouseTransactionService {
         vatRateId: null,
         vatRate: null,
         vatRateAssigned: true,
+        vatRateLockVersion: 1,
       }).where(eq(warehouses.id, warehouseId));
     }
     return { vatRateId: null, vatRate: null };
@@ -221,7 +219,7 @@ export class WarehouseTransactionService {
     incoming: VatRateIdentity,
     updatedById?: string,
   ) {
-    if (warehouse.vatRateAssigned) {
+    if (hasCurrentWarehouseVatRateAssignment(warehouse)) {
       const mismatch = getWarehouseVatRateMismatchMessage(
         warehouse.name,
         { vatRateId: warehouse.vatRateId, vatRate: warehouse.vatRate },
@@ -231,37 +229,13 @@ export class WarehouseTransactionService {
       return;
     }
 
-    const historicalRate = await this.getHistoricalVatRate(tx, warehouse.id);
-    if (historicalRate) {
-      const mismatch = getWarehouseVatRateMismatchMessage(
-        warehouse.name,
-        historicalRate,
-        incoming,
-      );
-      if (mismatch) throw new WarehouseVatRateError(mismatch);
-      await tx.update(warehouses).set({
-        vatRateId: historicalRate.vatRateId ?? null,
-        vatRate: historicalRate.vatRate == null ? null : String(historicalRate.vatRate),
-        vatRateAssigned: true,
-        updatedAt: sql`NOW()`,
-        updatedById,
-      }).where(eq(warehouses.id, warehouse.id));
-      return;
-    }
-
-    if (
-      (Number(warehouse.currentBalanceTonnes) > 0 || Number(warehouse.pvkjBalanceTonnes) > 0) &&
-      (Number(warehouse.averageVatPerTonne) > 0 || Number(warehouse.pvkjAverageVatPerTonne) > 0)
-    ) {
-      throw new WarehouseVatRateError(
-        `Для склада «${warehouse.name}» есть остаток с НДС, но ставку определить нельзя. Приход заблокирован, чтобы не смешать ставки.`,
-      );
-    }
-
+    // Historical transactions predate warehouse-level locking. The first new
+    // receipt establishes the lock, regardless of what older receipts recorded.
     await tx.update(warehouses).set({
       vatRateId: incoming.vatRateId ?? null,
       vatRate: incoming.vatRate == null ? null : String(incoming.vatRate),
       vatRateAssigned: true,
+      vatRateLockVersion: 1,
       updatedAt: sql`NOW()`,
       updatedById,
     }).where(eq(warehouses.id, warehouse.id));
