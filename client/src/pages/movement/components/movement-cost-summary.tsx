@@ -103,8 +103,8 @@ export function MovementCostSummary({
   );
   const colCount = hasServices ? 7 : 6;
   const gridClass = hasServices
-    ? "grid gap-2 items-start md:grid-cols-2 lg:grid-cols-7"
-    : "grid gap-2 items-start md:grid-cols-2 lg:grid-cols-6";
+    ? "grid gap-2 items-start md:grid-cols-2 lg:grid-cols-6"
+    : "grid gap-2 items-start md:grid-cols-2 lg:grid-cols-5";
   
   const costLabel = vatAdjustment
     ? vatAdjustment.type === "deduct"
