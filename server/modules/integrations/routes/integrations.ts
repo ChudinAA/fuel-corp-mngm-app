@@ -623,10 +623,22 @@ export function registerIntegrationRoutes(app: Express) {
     res.json({ integration: "1c", api_version: "v1", status: "ok" });
   });
 
-  app.get(`${apiPrefix}/deals/:kind`, authenticateIntegration, async (req, res) => {
-    const kind = req.params.kind as OneCDealKind;
-    if (!oneCDealKinds.includes(kind)) {
-      return res.status(404).json({ code: "unknown_deal_kind", message: "Неизвестный тип сделки" });
+  const listDealsHandler = (fixedKind?: OneCDealKind) => async (req: Request, res: Response) => {
+    const requestedKind = fixedKind ?? req.query.operation_key;
+    if (typeof requestedKind !== "string" || !oneCDealKinds.includes(requestedKind as OneCDealKind)) {
+      return res.status(fixedKind ? 404 : 400).json({
+        code: fixedKind ? "unknown_deal_kind" : "invalid_operation_key",
+        message: fixedKind
+          ? "Неизвестный тип сделки"
+          : "Укажите operation_key: opt, refueling, lik_refueling или abroad",
+      });
+    }
+    const kind = requestedKind as OneCDealKind;
+    if (fixedKind && req.query.operation_key !== undefined && req.query.operation_key !== fixedKind) {
+      return res.status(400).json({
+        code: "operation_key_mismatch",
+        message: "Ключ операции в запросе не совпадает с типом legacy-эндпоинта",
+      });
     }
     const limit = Number(req.query.limit ?? 100);
     const offset = Number(req.query.offset ?? 0);
@@ -641,6 +653,7 @@ export function registerIntegrationRoutes(app: Express) {
       const result = await listOneCExportDeals(kind, limit, offset);
       req.integrationItemCount = result.count;
       res.json({
+        operation_key: kind,
         operation_type: oneCDealKindLabels[kind],
         ...result,
       });
@@ -652,33 +665,33 @@ export function registerIntegrationRoutes(app: Express) {
         description: describeIntegrationError("export_failed"),
       });
     }
+  };
+
+  const dealStatusBodySchema = z.object({
+    operation_key: z.enum(oneCDealKinds).optional(),
+    id_web: z.string().uuid().optional(),
+    status: z.enum(["exported", "posted"]),
+    version: z.number().int().nonnegative(),
+    document_1c: z.object({
+      number: z.string().trim().min(1).max(120),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+        const parsed = new Date(`${value}T00:00:00.000Z`);
+        return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+      }, "Дата документа должна быть календарной датой в формате YYYY-MM-DD"),
+    }).optional(),
+  }).strict().superRefine((value, context) => {
+    if (value.status === "exported" && !value.document_1c) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["document_1c"],
+        message: "Для выгруженной сделки нужен номер и дата документа 1С",
+      });
+    }
   });
 
-  app.post(`${apiPrefix}/deals/:kind/:dealId/status`, authenticateIntegration, async (req, res) => {
-    const kind = req.params.kind as OneCDealKind;
-    if (!oneCDealKinds.includes(kind)) {
-      return res.status(404).json({ code: "unknown_deal_kind", message: "Неизвестный тип сделки" });
-    }
-    const bodySchema = z.object({
-      status: z.enum(["exported", "posted"]),
-      version: z.number().int().nonnegative(),
-      document_1c: z.object({
-        number: z.string().trim().min(1).max(120),
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
-          const parsed = new Date(`${value}T00:00:00.000Z`);
-          return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-        }, "Дата документа должна быть календарной датой в формате YYYY-MM-DD"),
-      }).optional(),
-    }).strict().superRefine((value, context) => {
-      if (value.status === "exported" && !value.document_1c) {
-        context.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["document_1c"],
-          message: "Для выгруженной сделки нужен номер и дата документа 1С",
-        });
-      }
-    });
-    const parsed = bodySchema.safeParse(req.body);
+  const updateDealStatusHandler = (fixedKind?: OneCDealKind, fixedDealId?: string) =>
+    async (req: Request, res: Response) => {
+    const parsed = dealStatusBodySchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({
         code: "invalid_deal_status",
@@ -686,10 +699,30 @@ export function registerIntegrationRoutes(app: Express) {
         details: parsed.error.flatten(),
       });
     }
+    const kind = fixedKind ?? parsed.data.operation_key;
+    const dealId = fixedDealId ?? parsed.data.id_web;
+    if (!kind || !dealId) {
+      return res.status(400).json({
+        code: "missing_deal_identity",
+        message: "Для общего эндпоинта укажите operation_key и id_web",
+      });
+    }
+    if (
+      (fixedKind && parsed.data.operation_key && parsed.data.operation_key !== fixedKind) ||
+      (fixedDealId && parsed.data.id_web && parsed.data.id_web !== fixedDealId)
+    ) {
+      return res.status(400).json({
+        code: "deal_identity_mismatch",
+        message: "Тип или ID сделки в теле запроса не совпадает с адресом legacy-эндпоинта",
+      });
+    }
+    if (!oneCDealKinds.includes(kind)) {
+      return res.status(404).json({ code: "unknown_deal_kind", message: "Неизвестный тип сделки" });
+    }
     try {
       const deal = await applyOneCDealStatus({
         kind,
-        dealId: req.params.dealId,
+        dealId,
         status: parsed.data.status,
         version: parsed.data.version,
         documentNumber: parsed.data.document_1c?.number,
@@ -704,6 +737,7 @@ export function registerIntegrationRoutes(app: Express) {
         SSEService.extractClientId(req.headers["x-client-id"]),
       );
       res.json({
+        operation_key: kind,
         id_web: deal.id,
         status: deal.integration1cStatus,
         version: deal.integration1cVersion,
@@ -718,6 +752,25 @@ export function registerIntegrationRoutes(app: Express) {
       console.error("[1C integration] Deal status update failed:", (error as Error)?.message);
       res.status(500).json({ code: "deal_status_update_failed", message: "Не удалось изменить статус сделки" });
     }
+  };
+
+  app.get(`${apiPrefix}/deals`, authenticateIntegration, listDealsHandler());
+  app.post(`${apiPrefix}/deals/status`, authenticateIntegration, updateDealStatusHandler());
+
+  // Keep operation-specific routes available for existing 1C clients.
+  app.get(`${apiPrefix}/deals/:kind`, authenticateIntegration, (req, res) => {
+    const kind = req.params.kind as OneCDealKind;
+    if (!oneCDealKinds.includes(kind)) {
+      return res.status(404).json({ code: "unknown_deal_kind", message: "Неизвестный тип сделки" });
+    }
+    return listDealsHandler(kind)(req, res);
+  });
+  app.post(`${apiPrefix}/deals/:kind/:dealId/status`, authenticateIntegration, (req, res) => {
+    const kind = req.params.kind as OneCDealKind;
+    if (!oneCDealKinds.includes(kind)) {
+      return res.status(404).json({ code: "unknown_deal_kind", message: "Неизвестный тип сделки" });
+    }
+    return updateDealStatusHandler(kind, req.params.dealId)(req, res);
   });
 
   app.get(`${apiPrefix}/counterparties`, authenticateIntegration, async (req, res) => {

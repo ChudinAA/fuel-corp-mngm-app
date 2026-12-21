@@ -2073,6 +2073,18 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.ok(publicOpenApi.data.paths["/exchange-rates"]);
   assert.ok(publicOpenApi.data.paths["/bases"]);
   assert.ok(publicOpenApi.data.paths["/prices"]);
+  assert.ok(publicOpenApi.data.paths["/deals"]);
+  assert.ok(publicOpenApi.data.paths["/deals/status"]);
+  assert.deepEqual(
+    publicOpenApi.data.paths["/deals"].get.parameters.find((parameter) => parameter.name === "operation_key").schema.enum,
+    ["opt", "refueling", "lik_refueling", "abroad"],
+  );
+  assert.deepEqual(
+    publicOpenApi.data.paths["/deals/status"].post.requestBody.content["application/json"].schema.required,
+    ["operation_key", "id_web", "status", "version"],
+  );
+  assert.equal(publicOpenApi.data.paths["/deals/opt"].get.deprecated, true);
+  assert.equal(publicOpenApi.data.paths["/deals/opt/{dealId}/status"].post.deprecated, true);
   const documentedErrorStatuses = ["400", "401", "404", "405", "413", "500", "503"];
   let methodMismatch;
   for (const [path, operations] of Object.entries(publicOpenApi.data.paths)) {
@@ -3348,8 +3360,9 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     ],
   );
 
-  const readyDeals = await fetchJson(`${apiRoot}/deals/opt?limit=500`, { token: firstKey, cookie: null });
+  const readyDeals = await fetchJson(`${apiRoot}/deals?operation_key=opt&limit=500`, { token: firstKey, cookie: null });
   assert.equal(readyDeals.response.status, 200, JSON.stringify(readyDeals.data));
+  assert.equal(readyDeals.data.operation_key, "opt");
   const exportedDeal = readyDeals.data.items.find((item) => item.id_web === oneCFixture.deal);
   assert.ok(exportedDeal, "a complete web deal with linked 1C references is exportable");
   assert.equal(exportedDeal.operation_type, "ОПТ");
@@ -3362,19 +3375,23 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(exportedDeal.purchase_price_without_vat, 100);
   assert.equal(exportedDeal.sale_price_without_vat, 150);
   assert.match(exportedDeal.deal_url, new RegExp(`deal_id=${oneCFixture.deal}$`));
+  const legacyDeals = await fetchJson(`${apiRoot}/deals/opt`, { token: firstKey, cookie: null });
+  assert.equal(legacyDeals.response.status, 200, "the original operation-specific GET remains available");
 
-  const markedExported = await fetchJson(`${apiRoot}/deals/opt/${oneCFixture.deal}/status`, {
+  const markedExported = await fetchJson(`${apiRoot}/deals/status`, {
     method: "POST",
     token: firstKey,
     cookie: null,
     body: {
+      operation_key: "opt",
+      id_web: oneCFixture.deal,
       status: "exported",
       version: exportedDeal.version,
       document_1c: { number: `1C-DOC-${suffix}`, date: "2026-12-21" },
     },
   });
   assert.equal(markedExported.response.status, 200, JSON.stringify(markedExported.data));
-  const hiddenExportedDeal = await fetchJson(`${apiRoot}/deals/opt`, { token: firstKey, cookie: null });
+  const hiddenExportedDeal = await fetchJson(`${apiRoot}/deals?operation_key=opt`, { token: firstKey, cookie: null });
   assert.ok(!hiddenExportedDeal.data.items.some((item) => item.id_web === oneCFixture.deal));
 
   const editedDeal = await fetchJson(`/api/opt/${oneCFixture.deal}`, {
@@ -3382,17 +3399,19 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     body: { notes: "1C export integration test edit" },
   });
   assert.equal(editedDeal.response.status, 200, JSON.stringify(editedDeal.data));
-  const readyAgain = await fetchJson(`${apiRoot}/deals/opt`, { token: firstKey, cookie: null });
+  const readyAgain = await fetchJson(`${apiRoot}/deals?operation_key=opt`, { token: firstKey, cookie: null });
   const updatedExport = readyAgain.data.items.find((item) => item.id_web === oneCFixture.deal);
   assert.ok(updatedExport, "editing an exported deal makes it available for re-export");
   assert.equal(updatedExport.document_1c.number, `1C-DOC-${suffix}`, "the previous 1C document stays available for matching");
   assert.equal(updatedExport.version, exportedDeal.version + 1);
 
-  const markedExportedAgain = await fetchJson(`${apiRoot}/deals/opt/${oneCFixture.deal}/status`, {
+  const markedExportedAgain = await fetchJson(`${apiRoot}/deals/status`, {
     method: "POST",
     token: firstKey,
     cookie: null,
     body: {
+      operation_key: "opt",
+      id_web: oneCFixture.deal,
       status: "exported",
       version: updatedExport.version,
       document_1c: { number: `1C-DOC-${suffix}`, date: "2026-12-21" },

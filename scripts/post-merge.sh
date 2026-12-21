@@ -30,6 +30,11 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0136_contract_nomenclature
 echo "Applying warehouse web names and inventory nomenclature migration..."
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0137_warehouse_web_names_and_inventory_nomenclature.sql
 
+# Apply rerunnable numbered SQL migrations before Drizzle schema sync. The sync
+# can stop at a legacy constraint prompt, which must not skip required columns.
+echo "Applying numbered post-merge migrations..."
+bash scripts/apply-post-merge-migrations.sh
+
 echo "Applying DB schema changes..."
 # --force skips interactive confirmation prompts (stdin is closed in post-merge context).
 # Drizzle push is additive-safe: uses IF NOT EXISTS for new columns/tables.
@@ -41,10 +46,5 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0127_dashboard_summary_fil
 
 echo "Applying activity retention defaults and index..."
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0128_activity_interval_retention_index.sql
-
-# New numbered SQL migrations after 0137 are discovered and applied in filename
-# order. Historical migrations remain explicit above because older files are
-# not all safe to replay.
-bash scripts/apply-post-merge-migrations.sh
 
 echo "=== Post-merge setup complete ==="
