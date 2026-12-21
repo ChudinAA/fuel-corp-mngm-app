@@ -45,4 +45,9 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0127_dashboard_summary_fil
 echo "Applying activity retention defaults and index..."
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/0128_activity_interval_retention_index.sql
 
+# New numbered SQL migrations after 0137 are discovered and applied in filename
+# order. Historical migrations remain explicit above because older files are
+# not all safe to replay.
+bash scripts/apply-post-merge-migrations.sh
+
 echo "=== Post-merge setup complete ==="
