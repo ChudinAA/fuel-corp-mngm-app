@@ -191,20 +191,6 @@ export function AddSupplierDialog({
       const filteredBaseIds = data.baseIds.filter(
         (id) => id && id.trim() !== "",
       );
-      const basisPricesArray = filteredBaseIds.map((basisId) => {
-        const entry = basisPricesMap[basisId] || defaultBasisPriceEntry();
-        return {
-          basisId,
-          servicePricePerTonne: formTonnesRateToNumber(entry.servicePrice),
-          pvkjPricePerTonne: formTonnesRateToNumber(entry.pvkjPrice),
-          agentFeePerTonne: formTonnesRateToNumber(entry.agentFee),
-          otherServiceType: entry.otherServiceType || null,
-          otherServiceValue: entry.otherServiceValue ? entry.otherServiceValue : null,
-          otherServiceName: entry.otherServiceName || null,
-          otherServiceQuantity: entry.otherServiceQuantity ? entry.otherServiceQuantity : null,
-        };
-      });
-
       // Build warehouse action
       let warehouseAction: string | undefined;
       let warehouseIdParam: string | undefined;
@@ -238,7 +224,6 @@ export function AddSupplierDialog({
         inn: data.inn || null,
         description: data.description,
         baseIds: filteredBaseIds.length > 0 ? filteredBaseIds : null,
-        basisPrices: basisPricesArray,
         isWarehouse: data.warehouseLinkMode !== "none",
         hasSpecialConditions: data.hasSpecialConditions,
         specialConditions: data.hasSpecialConditions ? (data.specialConditions || null) : null,
@@ -642,7 +627,7 @@ export function AddSupplierDialog({
                       </Button>
                     )}
                   </div>
-                  {currentBasisId && (
+                  {false && currentBasisId && (
                     <div className="space-y-2">
                       <div className="grid grid-cols-3 gap-2">
                         <div className="space-y-1">
@@ -769,6 +754,9 @@ export function AddSupplierDialog({
                     {form.formState.errors.baseIds.message}
                   </p>
                 )}
+              <p className="text-xs text-muted-foreground">
+                Цены на товары и услуги теперь задаются только в разделе «Цены». Ранее сохранённые ставки поставщика не изменяются.
+              </p>
             </div>
 
             <div className="flex gap-4 items-center">

@@ -36,16 +36,34 @@ interface VolumeInputSectionProps {
   form: UseFormReturn<OptFormData>;
   setInputMode: (mode: OptInputMode) => void;
   calculatedTonnes: string;
+  nomenclatureUnitCode?: string;
 }
 
 export function VolumeInputSection({
   form,
   setInputMode,
   calculatedTonnes,
+  nomenclatureUnitCode,
 }: VolumeInputSectionProps) {
   const watchLiters = form.watch("quantityLiters");
   const watchDensity = form.watch("density");
   const inputMode = form.watch("inputMode");
+  if (form.watch("productType") === "service" && nomenclatureUnitCode?.toUpperCase() === "PCE") {
+    return (
+      <Card>
+        <CardHeader className="pb-4"><CardTitle className="text-lg">Количество услуги</CardTitle></CardHeader>
+        <CardContent>
+          <FormField control={form.control} name="nomenclatureQuantity" render={({ field }) => (
+            <FormItem className="max-w-sm">
+              <FormLabel>Количество (шт.)</FormLabel>
+              <FormControl><Input type="number" min="0" step="1" placeholder="0" data-testid="input-service-piece-quantity" {...field} value={field.value ?? ""} /></FormControl>
+              <FormMessage />
+            </FormItem>
+          )} />
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card>

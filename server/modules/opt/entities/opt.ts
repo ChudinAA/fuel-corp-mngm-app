@@ -52,6 +52,8 @@ export const opt = pgTable(
     customerBasisId: uuid("customer_basis_id").references(() => bases.id),
     productType: text("product_type").default(PRODUCT_TYPE.KEROSENE),
     nomenclatureId: uuid("nomenclature_id").references(() => nomenclature.id),
+    nomenclatureUnitCode: text("nomenclature_unit_code"),
+    nomenclatureQuantity: decimal("nomenclature_quantity", { precision: 22, scale: 6 }),
     quantityLiters: decimal("quantity_liters", { precision: 15, scale: 2 }),
     density: decimal("density", { precision: 6, scale: 4 }),
     quantityTonnes: decimal("quantity_tonnes", {
@@ -180,6 +182,8 @@ const optInputSchema = z
     dealDate: z.string().nullable().optional(),
     productType: z.string().nullable().optional(),
     nomenclatureId: z.string().uuid().nullable().optional(),
+    nomenclatureUnitCode: z.string().nullable().optional(),
+    nomenclatureQuantity: z.number().nullable().optional(),
     quantityLiters: z.number().nullable().optional(),
     density: z.number().nullable().optional(),
     quantityTonnes: z.number().nullable().optional(),

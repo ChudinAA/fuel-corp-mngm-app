@@ -4,6 +4,7 @@ import {
   getOperationNomenclatureError,
   getOperationNomenclatureUpdateError,
 } from "../../catalogs/nomenclature-validation";
+import { withNomenclatureUnitSnapshot } from "../../catalogs/nomenclature-unit-snapshot";
 import { insertAircraftRefuelingSchema } from "@shared/schema";
 import { z } from "zod";
 import { requireAuth, requirePermission, requireAnyPermission } from "../../../middleware/middleware";
@@ -205,8 +206,13 @@ export function registerRefuelingOperationsRoutes(app: Express) {
           }
         }
 
+        const normalized = normalizeRefuelingInput(req.body);
+        const unitSnapshot = await withNomenclatureUnitSnapshot(
+          normalized as Parameters<typeof withNomenclatureUnitSnapshot>[0],
+          (id) => storage.catalogs.getNomenclatureUnitInfo(id),
+        );
         const data = insertAircraftRefuelingSchema.parse({
-          ...normalizeRefuelingInput(req.body),
+          ...unitSnapshot,
           createdById: String(req.session.userId),
         });
         const nomenclatureError = await getOperationNomenclatureError(
@@ -247,16 +253,17 @@ export function registerRefuelingOperationsRoutes(app: Express) {
     async (req, res) => {
       try {
         const requestSchema = z.object({
-          deals: z.array(z.record(z.any())).min(1).max(3),
+          deals: z.array(z.record(z.any())).min(1).max(10),
         }).superRefine(({ deals }, context) => {
           const types = deals.map((deal) => deal.productType || "");
           if (
             types.some((type) => !["kerosene", "pvkj", "service"].includes(type)) ||
-            new Set(types).size !== types.length
+            types.filter((type) => type === "kerosene").length > 1 ||
+            types.filter((type) => type === "pvkj").length > 1
           ) {
             context.addIssue({
               code: z.ZodIssueCode.custom,
-              message: "Заказ должен содержать разные продукты: керосин, ПВКЖ и/или услугу",
+              message: "В заказе может быть не более одной позиции керосина и ПВКЖ; услуг может быть несколько",
             });
           }
         });
@@ -278,12 +285,17 @@ export function registerRefuelingOperationsRoutes(app: Express) {
           }
         }
 
-        const validatedDeals = deals.map((deal) =>
-          insertAircraftRefuelingSchema.parse({
-            ...normalizeRefuelingInput(deal),
+        const validatedDeals = await Promise.all(deals.map(async (deal) => {
+          const normalized = normalizeRefuelingInput(deal);
+          const unitSnapshot = await withNomenclatureUnitSnapshot(
+            normalized as Parameters<typeof withNomenclatureUnitSnapshot>[0],
+            (id) => storage.catalogs.getNomenclatureUnitInfo(id),
+          );
+          return insertAircraftRefuelingSchema.parse({
+            ...unitSnapshot,
             createdById: userId,
-          }),
-        );
+          });
+        }));
         for (const deal of validatedDeals) {
           const nomenclatureError = await getOperationNomenclatureError(
             deal,
@@ -376,8 +388,14 @@ export function registerRefuelingOperationsRoutes(app: Express) {
           return res.status(400).json({ message: nomenclatureError });
         }
 
+        const unitSnapshot = await withNomenclatureUnitSnapshot(
+          { ...current, ...normalized } as Parameters<typeof withNomenclatureUnitSnapshot>[0],
+          (nomenclatureId) => storage.catalogs.getNomenclatureUnitInfo(nomenclatureId),
+        );
         const item = await storage.aircraftRefueling.updateRefueling(id, {
           ...normalized,
+          nomenclatureUnitCode: unitSnapshot.nomenclatureUnitCode,
+          nomenclatureQuantity: unitSnapshot.nomenclatureQuantity,
           updatedById: req.session.userId,
         });
         if (!item) {
@@ -402,16 +420,17 @@ export function registerRefuelingOperationsRoutes(app: Express) {
     async (req, res) => {
       try {
         const requestSchema = z.object({
-          deals: z.array(z.record(z.any())).min(1).max(3),
+          deals: z.array(z.record(z.any())).min(1).max(10),
         }).superRefine(({ deals }, context) => {
           const types = deals.map((deal) => deal.productType || "");
           if (
             types.some((type) => !["kerosene", "pvkj", "service"].includes(type)) ||
-            new Set(types).size !== types.length
+            types.filter((type) => type === "kerosene").length > 1 ||
+            types.filter((type) => type === "pvkj").length > 1
           ) {
             context.addIssue({
               code: z.ZodIssueCode.custom,
-              message: "Заказ должен содержать разные продукты: керосин, ПВКЖ и/или услугу",
+              message: "В заказе может быть не более одной позиции керосина и ПВКЖ; услуг может быть несколько",
             });
           }
         });
@@ -432,16 +451,29 @@ export function registerRefuelingOperationsRoutes(app: Express) {
             }
           }
         }
-        const validatedDeals = deals.map((deal) =>
-          insertAircraftRefuelingSchema.parse({
-            ...normalizeRefuelingInput(deal),
-            updatedById: userId,
-          }),
-        );
-        for (const deal of validatedDeals) {
-          const existingDeal = existingDeals.find(
-            (existing) => existing.productType === deal.productType,
+        const validatedDeals = await Promise.all(deals.map(async (deal) => {
+          const normalized = normalizeRefuelingInput(deal);
+          const existing = existingDeals.find((item) => item.id === deal.id)
+            ?? (deal.productType === "service" ? undefined : existingDeals.find(
+              (item) => item.productType === deal.productType,
+            ));
+          const unitSnapshot = await withNomenclatureUnitSnapshot(
+            { ...existing, ...normalized } as Parameters<typeof withNomenclatureUnitSnapshot>[0],
+            (id) => storage.catalogs.getNomenclatureUnitInfo(id),
           );
+          const validated = insertAircraftRefuelingSchema.parse({
+            ...normalized,
+            nomenclatureUnitCode: unitSnapshot.nomenclatureUnitCode,
+            nomenclatureQuantity: unitSnapshot.nomenclatureQuantity,
+            updatedById: userId,
+          });
+          return { ...validated, ...(typeof deal.id === "string" ? { id: deal.id } : {}) };
+        }));
+        for (const deal of validatedDeals) {
+          const existingDeal = existingDeals.find((existing) => existing.id === deal.id)
+            ?? (deal.productType === "service" ? undefined : existingDeals.find(
+              (existing) => existing.productType === deal.productType,
+            ));
           const nomenclatureError =
             await getOperationNomenclatureUpdateError(
               existingDeal,
@@ -459,14 +491,14 @@ export function registerRefuelingOperationsRoutes(app: Express) {
             userId,
           );
         const context = (req as any).auditContext || getAuditContext(req);
-        const oldByType = new Map(oldDeals.map((deal) => [deal.productType, deal]));
-        const newByType = new Map(savedDeals.map((deal) => [deal.productType, deal]));
+        const oldById = new Map(oldDeals.map((deal) => [deal.id, deal]));
+        const newById = new Map(savedDeals.map((deal) => [deal.id, deal]));
         const productSummary = getOrderProductSummary(savedDeals);
         const previousProductSummary = getOrderProductSummary(oldDeals);
 
         await Promise.all([
           ...savedDeals.map((deal) => {
-            const old = oldByType.get(deal.productType);
+            const old = oldById.get(deal.id);
             return AuditService.log({
               entityType: ENTITY_TYPES.AIRCRAFT_REFUELING,
               entityId: deal.id,
@@ -478,7 +510,7 @@ export function registerRefuelingOperationsRoutes(app: Express) {
             });
           }),
           ...oldDeals
-            .filter((deal) => !newByType.has(deal.productType))
+            .filter((deal) => !newById.has(deal.id))
             .map((deal) =>
               AuditService.log({
                 entityType: ENTITY_TYPES.AIRCRAFT_REFUELING,

@@ -23,6 +23,12 @@ export function normalizeRefuelingInput(body: unknown): Record<string, unknown> 
     }
     normalized.quantityTonnes = tonnes === null ? null : Number(tonnes.toFixed(5));
   }
+  if (Object.prototype.hasOwnProperty.call(input, "nomenclatureQuantity")) {
+    normalized.nomenclatureQuantity = optionalNumber(
+      input.nomenclatureQuantity,
+      "Количество по единице номенклатуры",
+    );
+  }
 
   for (const field of [
     "purchasePricePerTonne",

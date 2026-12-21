@@ -11,6 +11,7 @@ export interface RefuelingVolume {
   quantityLiters: string;
   density: string;
   quantityTonnes: string;
+  nomenclatureQuantity?: string;
 }
 
 interface ProductVolumeSectionProps {
@@ -18,6 +19,7 @@ interface ProductVolumeSectionProps {
   value: RefuelingVolume;
   onChange: (value: RefuelingVolume) => void;
   tonnesOnly?: boolean;
+  nomenclatureUnitCode?: string;
 }
 
 function getTonnes(volume: RefuelingVolume): number {
@@ -37,9 +39,30 @@ export function ProductVolumeSection({
   value,
   onChange,
   tonnesOnly = false,
+  nomenclatureUnitCode,
 }: ProductVolumeSectionProps) {
   const calculatedTonnes = useMemo(() => getTonnes(value), [value]);
   const mode = tonnesOnly ? "tonnes" : value.inputMode;
+  if (nomenclatureUnitCode?.toUpperCase() === "PCE") {
+    return (
+      <Card>
+        <CardHeader className="pb-4"><CardTitle className="text-base">Количество услуги · {productLabel}</CardTitle></CardHeader>
+        <CardContent>
+          <div className="max-w-sm space-y-2">
+            <Label>Количество (шт.)</Label>
+            <Input
+              type="number"
+              min="0"
+              step="1"
+              value={value.nomenclatureQuantity || ""}
+              onChange={(event) => onChange({ ...value, nomenclatureQuantity: event.target.value })}
+              data-testid="input-additional-service-piece-quantity"
+            />
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
 
   const setMode = (nextMode: "liters" | "tonnes") => {
     if (nextMode === mode) return;

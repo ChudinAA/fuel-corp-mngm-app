@@ -5,7 +5,7 @@ import {
 } from "@shared/units";
 
 export type MovementInputMode = "liters" | "tonnes";
-export type MovementPriceUnit = "liter" | "tonne";
+export type MovementPriceUnit = "liter" | "tonne" | "piece";
 
 function parseFinite(value: string | number | null | undefined): number | null {
   if (value === null || value === undefined || value === "") return null;
@@ -44,6 +44,7 @@ export function calculateMovementPricePerTonne(
 ): number | null {
   const value = parseFinite(price);
   if (value === null) return null;
+  if (priceUnit === "piece") return null;
 
   if (priceUnit === "tonne") return value;
 

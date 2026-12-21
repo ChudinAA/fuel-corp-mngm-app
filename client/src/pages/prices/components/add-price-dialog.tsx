@@ -35,7 +35,7 @@ import type { PriceFormData, PriceDialogProps } from "../types";
 import { useDateCheck } from "../hooks/use-date-check";
 import { PriceFormFields } from "./price-form-fields";
 import { PriceChecksPanel } from "./price-checks-panel";
-import { getLatestPriceContract, isPriceContractRequired } from "@shared/price-contract-selection";
+import { getDefaultPriceContract, isPriceContractRequired } from "@shared/price-contract-selection";
 import { shouldPreserveLegacyNomenclatureSelection } from "@/pages/shared/utils/nomenclature-selection";
 
 export function AddPriceDialog({
@@ -86,7 +86,7 @@ export function AddPriceDialog({
       contractNumber: "",
       contractAppendix: "",
       notes: "",
-      priceUnit: "tonne" as "tonne" | "liter",
+      priceUnit: "tonne" as "tonne" | "liter" | "piece",
       contractLimitEnabled: true,
       vatRateId: "",
     },
@@ -106,7 +106,7 @@ export function AddPriceDialog({
     if (editPrice) {
       const editPriceUnit =
         editPrice.priceRate?.unit ??
-        (editPrice.priceUnit === "liter" ? "liter" : "tonne");
+        (editPrice.priceUnit === "liter" ? "liter" : editPrice.priceUnit === "piece" ? "piece" : "tonne");
       let parsedPriceValues = [{ price: "" }];
       if (editPrice.priceRate) {
         parsedPriceValues = editPrice.priceRate.values.map((price) => ({
@@ -145,7 +145,7 @@ export function AddPriceDialog({
         contractNumber: editPrice.contractNumber || "",
         contractAppendix: (editPrice as any).contractAppendix || "",
         notes: editPrice.notes || "",
-        priceUnit: editPriceUnit,
+        priceUnit: editPriceUnit as "tonne" | "liter" | "piece",
         contractLimitEnabled: (editPrice as any).contractLimitEnabled !== false,
         vatRateId: editPrice.vatRateId || "",
       } as PriceFormData);
@@ -174,7 +174,7 @@ export function AddPriceDialog({
         contractNumber: "",
         contractAppendix: "",
         notes: "",
-        priceUnit: "tonne" as "tonne" | "liter",
+        priceUnit: "tonne" as "tonne" | "liter" | "piece",
         contractLimitEnabled: true,
         vatRateId: "",
       });
@@ -212,7 +212,7 @@ export function AddPriceDialog({
         contractNumber: "",
         contractAppendix: "",
         notes: "",
-        priceUnit: "tonne" as "tonne" | "liter",
+        priceUnit: "tonne" as "tonne" | "liter" | "piece",
         contractLimitEnabled: true,
         ...inlineDefaults,
       };
@@ -264,10 +264,10 @@ export function AddPriceDialog({
     const changedParty = Boolean(prevCounterpartyKeyRef.current);
     prevCounterpartyKeyRef.current = key;
     if (!changedParty && form.getValues("contractId")) return;
-    const selected = getLatestPriceContract(directoryContracts.filter((item) =>
+    const selected = getDefaultPriceContract(directoryContracts.filter((item) =>
       watchCounterpartyId && !item.deletedAt && (watchCounterpartyRole === COUNTERPARTY_ROLE.SUPPLIER
-        ? item.supplierId === watchCounterpartyId
-        : item.buyerId === watchCounterpartyId),
+        ? item.supplierId === watchCounterpartyId || item.counterpartyGroupMemberIds?.includes(watchCounterpartyId)
+        : item.buyerId === watchCounterpartyId || item.counterpartyGroupMemberIds?.includes(watchCounterpartyId)),
     ));
     form.setValue("contractId", selected?.id || "");
     form.setValue("contractNumber", selected?.contractNumber || "");
@@ -505,7 +505,7 @@ export function AddPriceDialog({
         contractNumber: "",
         contractAppendix: "",
         notes: "",
-        priceUnit: "tonne" as "tonne" | "liter",
+        priceUnit: "tonne" as "tonne" | "liter" | "piece",
         contractLimitEnabled: true,
         vatRateId: "",
       });
@@ -596,7 +596,7 @@ export function AddPriceDialog({
       contractNumber: "",
       contractAppendix: "",
       notes: "",
-      priceUnit: "tonne" as "tonne" | "liter",
+      priceUnit: "tonne" as "tonne" | "liter" | "piece",
       contractLimitEnabled: true,
       vatRateId: "",
     });

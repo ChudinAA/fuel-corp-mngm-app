@@ -8,7 +8,7 @@ import type { Price } from "@shared/schema";
 
 export interface PriceApi extends Omit<Price, "priceValues"> {
   priceRate?: {
-    unit: "tonne" | "liter";
+    unit: "tonne" | "liter" | "piece";
     values: Array<number | null>;
   };
   contractVolume?: {
@@ -40,7 +40,7 @@ export interface PriceFormData {
   currency?: string;
   currencyId?: string;
   loadingBasisId?: string;
-  priceUnit?: "tonne" | "liter";
+  priceUnit?: "tonne" | "liter" | "piece";
   contractLimitEnabled?: boolean;
   vatRateId?: string | null;
 }

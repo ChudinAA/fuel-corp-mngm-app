@@ -11,6 +11,7 @@ import { Integration1CSourceBadge } from "@/components/integration-1c/source-bad
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 import { EntityActionsMenu } from "@/components/entity-actions-menu";
 import { ContractCatalogDialog } from "./catalogs/contract-catalog-dialog";
+import { ContractNomenclatureTemplateDialog } from "./catalogs/contract-nomenclature-template-dialog";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -28,6 +29,7 @@ type Contract = {
   buyerId: string | null;
   carrierId: string | null;
   counterparty1cId?: string | null;
+  isDefault?: boolean;
   parentContractId: string | null;
   counterpartyName: string;
   counterpartyType: "supplier" | "buyer" | "carrier";
@@ -60,6 +62,7 @@ export function ContractsTab() {
   const [editing, setEditing] = useState<Contract | null>(null);
   const [appendixParent, setAppendixParent] = useState<Contract | null>(null);
   const [deleting, setDeleting] = useState<Contract | null>(null);
+  const [templateOpen, setTemplateOpen] = useState(false);
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
     return () => window.clearTimeout(timer);
@@ -158,7 +161,10 @@ export function ContractsTab() {
           <span className="rounded-md bg-primary/10 p-2 text-primary"><FileText className="h-5 w-5" /></span>
           <div><h2 className="text-lg font-semibold">Договоры</h2><p className="text-sm text-muted-foreground">Договоры и приложения контрагентов</p></div>
         </div>
-        {hasPermission("directories", "create") && <Button size="sm" onClick={openCreate}><Plus className="mr-2 h-4 w-4" />Новый договор</Button>}
+        <div className="flex flex-wrap gap-2">
+          {isAdmin && <Button size="sm" variant="outline" onClick={() => setTemplateOpen(true)}>Типовые номенклатуры</Button>}
+          {hasPermission("directories", "create") && <Button size="sm" onClick={openCreate}><Plus className="mr-2 h-4 w-4" />Новый договор</Button>}
+        </div>
       </header>
 
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
@@ -201,6 +207,7 @@ export function ContractsTab() {
                       {item.parentContractId && <span className="shrink-0 text-muted-foreground" aria-hidden="true">↳</span>}
                       <p className="truncate font-medium">{item.contractName}</p>
                       {item.parentContractId && <Badge variant="secondary" className="hidden shrink-0 sm:inline-flex">Приложение</Badge>}
+                      {item.isDefault && <Badge variant="outline" className="shrink-0">По умолчанию</Badge>}
                       <Integration1CSourceBadge id1c={item.id1c} />
                     </div>
                     <p className="truncate text-sm text-muted-foreground">№ {item.contractNumber || "не указан"} <span className="sm:hidden">· {item.contractDate?.slice(0, 10) || "—"}</span></p>
@@ -284,6 +291,7 @@ export function ContractsTab() {
         carriers={carriers}
         onOpenChange={(open) => { setDialogOpen(open); if (!open) { setEditing(null); setAppendixParent(null); } }}
       />
+      <ContractNomenclatureTemplateDialog open={templateOpen} onOpenChange={setTemplateOpen} />
       <DeleteConfirmDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(null)} onConfirm={() => deleting && remove.mutate(deleting.id)} title="Удалить договор?" description="Удалённую запись можно восстановить через историю аудита." />
     </section>
   );

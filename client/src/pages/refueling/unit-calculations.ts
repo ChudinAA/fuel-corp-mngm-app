@@ -5,7 +5,7 @@ import {
 } from "@shared/units";
 
 export type RefuelingInputMode = "liters" | "tonnes";
-export type RefuelingPriceUnit = "liter" | "tonne";
+export type RefuelingPriceUnit = "liter" | "tonne" | "piece";
 
 export function formatRefuelingPriceOption(
   sourcePrice: number | string,
@@ -16,6 +16,10 @@ export function formatRefuelingPriceOption(
 ): string {
   const price = parseFinite(sourcePrice);
   const unit = sourceUnit ?? (inputMode === "liters" ? "liter" : "tonne");
+  if (unit === "piece") {
+    const formatted = price === null ? "—" : new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(price);
+    return `${formatted} ${currency}/шт.`;
+  }
   const pricePerTonne = calculateRefuelingPricePerTonne(
     sourcePrice,
     inputMode,
@@ -67,11 +71,21 @@ export function calculateRefuelingPricePerTonne(
   if (price === null || price < 0) return null;
 
   const unit = sourceUnit ?? (inputMode === "liters" ? "liter" : "tonne");
+  if (unit === "piece") return null;
   if (unit === "tonne") return price;
 
   const parsedDensity = parseFinite(density);
   if (parsedDensity === null || parsedDensity <= 0) return null;
   return pricePerLitreToPerTonne(price, parsedDensity);
+}
+
+export function calculateRefuelingPieceAmount(
+  pricePerPiece: number | null,
+  quantity: number | string | null | undefined,
+): number | null {
+  const count = parseFinite(quantity);
+  if (pricePerPiece === null || count === null || pricePerPiece < 0 || count < 0) return null;
+  return pricePerPiece * count;
 }
 
 export function calculateRefuelingAmount(

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useMinimizableDialog } from "@/hooks/use-minimizable-dialog";
@@ -11,11 +11,14 @@ import {
   MinimizableDialogContent,
 } from "@/components/ui/dialog";
 import { Loader2 } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 
 type Contract = {
   id: string; contractName: string; contractNumber: string | null; contractDate: string | null;
   supplierId: string | null; buyerId: string | null; carrierId: string | null;
   parentContractId: string | null; counterpartyName: string;
+  isDefault?: boolean;
+  nomenclatureSelections?: Array<{ nomenclatureId: string; productType: string; isDefault: boolean }>;
   counterpartyType: "supplier" | "buyer" | "carrier";
   counterpartyGroupMemberIds?: string[];
   counterpartyGroupNames?: string[];
@@ -24,6 +27,8 @@ type Party = { id: string; name: string };
 type ContractForm = {
   contractName: string; contractNumber: string; contractDate: string;
   partyType: "supplier" | "buyer" | "carrier"; partyId: string; parentContractId: string;
+  isDefault: boolean;
+  nomenclatureSelections: Array<{ productType: string; nomenclatureId: string; isDefault: boolean }>;
 };
 
 interface ContractCatalogDialogProps {
@@ -39,7 +44,7 @@ interface ContractCatalogDialogProps {
 
 const blankForm = (): ContractForm => ({
   contractName: "", contractNumber: "", contractDate: new Date().toISOString().slice(0, 10),
-  partyType: "supplier", partyId: "", parentContractId: "",
+  partyType: "supplier", partyId: "", parentContractId: "", isDefault: false, nomenclatureSelections: [],
 });
 const parseError = async (response: Response, fallback: string) => {
   try { const body = await response.json(); return body.message || fallback; } catch { return fallback; }
@@ -48,6 +53,9 @@ const parseError = async (response: Response, fallback: string) => {
 export function ContractCatalogDialog({ open, editItem, initialParent, contracts, suppliers, buyers, carriers, onOpenChange }: ContractCatalogDialogProps) {
   const { toast } = useToast();
   const [form, setForm] = useState<ContractForm>(blankForm);
+  const { data: nomenclatureList = [] } = useQuery<Array<{
+    id: string; name: string; productType: string | null; unitId: string | null; unitShortName?: string | null;
+  }>>({ queryKey: ["/api/nomenclature"], enabled: open });
   const parties = form.partyType === "supplier" ? suppliers : form.partyType === "buyer" ? buyers : carriers;
   const parentOptions = useMemo(() => contracts.filter((item) => {
     const partyId = form.partyType === "supplier" ? item.supplierId : form.partyType === "buyer" ? item.buyerId : item.carrierId;
@@ -64,6 +72,12 @@ export function ContractCatalogDialog({ open, editItem, initialParent, contracts
       partyType: editItem.counterpartyType,
       partyId: editItem.supplierId || editItem.buyerId || editItem.carrierId || "",
       parentContractId: editItem.parentContractId || "",
+      isDefault: editItem.isDefault === true,
+      nomenclatureSelections: (editItem.nomenclatureSelections || []).map((item) => ({
+        productType: item.productType,
+        nomenclatureId: item.nomenclatureId,
+        isDefault: item.isDefault,
+      })),
     } : initialParent ? {
       ...blankForm(),
       partyType: initialParent.counterpartyType,
@@ -86,6 +100,8 @@ export function ContractCatalogDialog({ open, editItem, initialParent, contracts
         buyerId: form.partyType === "buyer" ? form.partyId : null,
         carrierId: form.partyType === "carrier" ? form.partyId : null,
         parentContractId: form.parentContractId || null,
+        isDefault: form.isDefault,
+        nomenclatureSelections: form.nomenclatureSelections,
       };
       const response = editItem
         ? await apiRequest("PATCH", `/api/contracts/${editItem.id}`, payload)
@@ -108,6 +124,34 @@ export function ContractCatalogDialog({ open, editItem, initialParent, contracts
     onOpenChange(next);
   };
   const { isMinimized, MinimizeButton, MinimizedBar } = useMinimizableDialog({ title, onClose: () => handleOpenChange(false) });
+  const productTypes = [
+    { value: "kerosene", label: "Керосин" },
+    { value: "pvkj", label: "ПВКЖ" },
+    { value: "service", label: "Услуга" },
+  ];
+  const toggleNomenclature = (productType: string, nomenclatureId: string, checked: boolean) => {
+    setForm((current) => {
+      const selections = current.nomenclatureSelections.filter((item) => item.nomenclatureId !== nomenclatureId);
+      if (checked) {
+        selections.push({ productType, nomenclatureId, isDefault: false });
+        const sameType = selections.filter((item) => item.productType === productType);
+        if (sameType.length === 1) sameType[0].isDefault = true;
+      }
+      const remaining = selections.filter((item) => item.productType === productType);
+      if (remaining.length && !remaining.some((item) => item.isDefault)) remaining[0].isDefault = true;
+      return { ...current, nomenclatureSelections: selections };
+    });
+  };
+  const setDefaultNomenclature = (productType: string, nomenclatureId: string) => {
+    setForm((current) => ({
+      ...current,
+      nomenclatureSelections: current.nomenclatureSelections.map((item) =>
+        item.productType === productType
+          ? { ...item, isDefault: item.nomenclatureId === nomenclatureId }
+          : item,
+      ),
+    }));
+  };
 
   return (
     <>
@@ -124,6 +168,44 @@ export function ContractCatalogDialog({ open, editItem, initialParent, contracts
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5"><Label htmlFor="contract-number">Номер</Label><Input id="contract-number" value={form.contractNumber} onChange={(event) => setForm({ ...form, contractNumber: event.target.value })} required maxLength={100} /></div>
               <div className="space-y-1.5"><Label htmlFor="contract-date">Дата</Label><Input id="contract-date" type="date" value={form.contractDate} onChange={(event) => setForm({ ...form, contractDate: event.target.value })} required /></div>
+            </div>
+            <label className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm">
+              <Checkbox checked={form.isDefault} onCheckedChange={(checked) => setForm({ ...form, isDefault: checked === true })} />
+              Договор по умолчанию для контрагента
+            </label>
+            <div className="space-y-3 rounded-md border p-3">
+              <div>
+                <p className="text-sm font-medium">Номенклатура договора</p>
+                <p className="text-xs text-muted-foreground">Выбранные позиции появятся при создании цены по этому договору.</p>
+              </div>
+              {productTypes.map((type) => {
+                const selected = form.nomenclatureSelections.filter((item) => item.productType === type.value);
+                const available = nomenclatureList.filter((item) => item.productType === type.value && item.unitId);
+                return (
+                  <div key={type.value} className="space-y-2 border-t pt-2">
+                    <p className="text-sm font-medium">{type.label}</p>
+                    {available.length === 0 ? <p className="text-xs text-muted-foreground">Нет номенклатуры с единицей измерения.</p> : (
+                      <div className="grid gap-1 sm:grid-cols-2">
+                        {available.map((item) => {
+                          const checked = selected.some((value) => value.nomenclatureId === item.id);
+                          const isDefault = selected.find((value) => value.nomenclatureId === item.id)?.isDefault ?? false;
+                          return (
+                            <div key={item.id} className="flex min-w-0 items-center gap-2 rounded px-1 py-1">
+                              <Checkbox checked={checked} onCheckedChange={(value) => toggleNomenclature(type.value, item.id, value === true)} />
+                              <span className="min-w-0 flex-1 truncate text-xs" title={item.name}>{item.name} ({item.unitShortName || "ед."})</span>
+                              {checked && (
+                                <button type="button" className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${isDefault ? "border-primary bg-primary text-primary-foreground" : "text-muted-foreground"}`} onClick={() => setDefaultNomenclature(type.value, item.id)}>
+                                  {isDefault ? "По умолчанию" : "Сделать основным"}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5"><Label htmlFor="contract-party-type">Сторона договора</Label><select id="contract-party-type" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.partyType} onChange={(event) => setForm({ ...form, partyType: event.target.value as ContractForm["partyType"], partyId: "", parentContractId: "" })}><option value="supplier">Поставщик</option><option value="buyer">Покупатель</option><option value="carrier">Перевозчик</option></select></div>

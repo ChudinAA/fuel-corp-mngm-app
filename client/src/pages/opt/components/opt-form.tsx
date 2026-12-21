@@ -96,6 +96,7 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
         isDraft: editData?.isDraft || false,
         productType: editData?.productType || PRODUCT_TYPE.KEROSENE,
         nomenclatureId: (editData as any)?.nomenclatureId || "",
+        nomenclatureQuantity: (editData as any)?.nomenclatureQuantity?.toString() || "",
         selectedPurchasePriceId: "",
         selectedSalePriceId: "",
         basis: "",
@@ -172,6 +173,18 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
     const watchDeliveryLocationId = form.watch("deliveryLocationId");
     const watchProductType = form.watch("productType");
     const watchNomenclatureId = form.watch("nomenclatureId");
+    const watchNomenclatureQuantity = form.watch("nomenclatureQuantity");
+    const { data: nomenclatureList = [] } = useQuery<any[]>({ queryKey: ["/api/nomenclature"] });
+    const selectedNomenclature = nomenclatureList.find((item) => item.id === watchNomenclatureId);
+    const nomenclatureUnitCode = selectedNomenclature?.unitInternationalCode || "";
+    useEffect(() => {
+      if (watchProductType === PRODUCT_TYPE.SERVICE && nomenclatureUnitCode.toUpperCase() === "PCE") {
+        form.setValue("inputMode", "tonnes", { shouldDirty: true });
+        form.setValue("quantityLiters", "", { shouldDirty: true });
+        form.setValue("quantityTonnes", "0", { shouldDirty: true });
+        setInputMode("tonnes");
+      }
+    }, [watchProductType, nomenclatureUnitCode, form]);
     const watchBasisId = form.watch("basisId");
     const watchCustomerBasisId = form.watch("customerBasisId");
     const autoSelectedDeliveryLocationIdRef = useRef<string | null>(null);
@@ -240,6 +253,8 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
       quantityLiters: watchLiters || "",
       density: watchDensity || "",
       quantityTonnes: watchTonnes || "",
+      nomenclatureUnitCode,
+      nomenclatureQuantity: watchNomenclatureQuantity || "",
       isWarehouseSupplier,
       supplierWarehouse,
       basisId: watchBasisId || "",
@@ -255,8 +270,12 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
       initialQuantityTonnes,
       dealDate: watchDealDate,
       productType: watchProductType || PRODUCT_TYPE.KEROSENE,
+      nomenclatureUnitCode,
+      nomenclatureQuantity: watchNomenclatureQuantity || "",
       selectedSupplier,
       noDeliveryRequired,
+      initialPurchaseAmount: Number((editData as any)?.purchaseAmount || 0),
+      initialSaleAmount: Number((editData as any)?.saleAmount || 0),
     });
 
     const {
@@ -444,6 +463,7 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
           warehouseId: editData.warehouseId || "",
           productType: editData.productType || PRODUCT_TYPE.KEROSENE,
           nomenclatureId: (editData as any).nomenclatureId || "",
+          nomenclatureQuantity: (editData as any).nomenclatureQuantity?.toString() || "",
           quantityLiters: editData.quantityLiters?.toString() || "",
           density: editData.density?.toString() || "",
           quantityTonnes: formatTonnesForInput(
@@ -521,6 +541,7 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
               : null,
           productType: data.productType || PRODUCT_TYPE.KEROSENE,
           nomenclatureId: data.nomenclatureId || null,
+          nomenclatureQuantity: data.nomenclatureQuantity ? Number(data.nomenclatureQuantity) : null,
           basis: data.basis || null,
           basisId: data.basisId || null,
           customerBasis: data.customerBasis || null,
@@ -590,6 +611,8 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
           buyerId: "",
           warehouseId: "",
           productType: PRODUCT_TYPE.KEROSENE,
+          nomenclatureId: "",
+          nomenclatureQuantity: "",
           quantityLiters: "",
           density: "",
           quantityTonnes: "",
@@ -705,6 +728,7 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
               : null,
           productType: data.productType || PRODUCT_TYPE.KEROSENE,
           nomenclatureId: data.nomenclatureId || null,
+          nomenclatureQuantity: data.nomenclatureQuantity ? Number(data.nomenclatureQuantity) : null,
           basis: data.basis || null,
           basisId: data.basisId || null,
           customerBasis: data.customerBasis || null,
@@ -790,6 +814,8 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
           buyerId: "",
           warehouseId: "",
           productType: PRODUCT_TYPE.KEROSENE,
+          nomenclatureId: "",
+          nomenclatureQuantity: "",
           quantityLiters: "",
           density: "",
           quantityTonnes: "",
@@ -944,6 +970,7 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
               form={form}
               setInputMode={setInputMode}
               calculatedTonnes={calculatedTonnes}
+              nomenclatureUnitCode={nomenclatureUnitCode}
             />
 
             <LogisticsSection

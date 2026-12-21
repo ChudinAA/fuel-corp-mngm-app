@@ -6,6 +6,7 @@ export interface PriceContractCandidate {
   createdAt?: string | Date | null;
   contractNumber?: string | null;
   parentContractId?: string | null;
+  isDefault?: boolean;
 }
 
 export function getMissingPriceContractDetails(
@@ -40,6 +41,10 @@ export function getLatestPriceContract<T extends PriceContractCandidate>(contrac
   const newest = sorted.filter((item) => dateKey(item) === dateKey(sorted[0]));
   const supersededParents = new Set(newest.map((item) => item.parentContractId).filter(Boolean));
   return newest.find((item) => !supersededParents.has(item.id));
+}
+
+export function getDefaultPriceContract<T extends PriceContractCandidate>(contracts: T[]): T | undefined {
+  return contracts.find((item) => item.isDefault) ?? getLatestPriceContract(contracts);
 }
 
 export function isPriceContractRequired(counterpartyType: string): boolean {

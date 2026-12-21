@@ -37,8 +37,8 @@ import {
   COUNTERPARTY_ROLE,
 } from "@shared/constants";
 import { AddBaseDialog } from "@/pages/directories/bases-dialog";
-import { useEffect, useState } from "react";
-import { getNomenclatureOptions, getNomenclatureSelection } from "@/pages/shared/utils/nomenclature-selection";
+import { useEffect, useRef, useState } from "react";
+import { getNomenclatureOptions } from "@/pages/shared/utils/nomenclature-selection";
 import { useAuth } from "@/hooks/use-auth";
 import { BaseTypeBadge } from "@/components/base-type-badge";
 
@@ -90,12 +90,51 @@ export function PriceFormFields({
     ? getMissingPriceContractDetails(selectedContract)
     : [];
   const selectedNomenclatureId = useWatch({ control, name: "nomenclatureId" });
-  const nomenclatureForProduct = getNomenclatureOptions(nomenclatureList, productType, selectedNomenclatureId);
+  const contractNomenclature = (selectedContract?.nomenclatureSelections || [])
+    .filter((item: any) => item.productType === productType);
+  const allowedIds = new Set(contractNomenclature.map((item: any) => item.nomenclatureId));
+  const allowedNomenclature = selectedContract
+    ? nomenclatureList.filter((item) => allowedIds.has(item.id))
+    : nomenclatureList;
+  const selectedNomenclature = nomenclatureList.find((item) => item.id === selectedNomenclatureId);
+  const selectedUnitCode = String(selectedNomenclature?.unitInternationalCode || "").trim().toUpperCase();
+  const servicePriceUnit = productType === PRODUCT_TYPE.SERVICE
+    ? selectedUnitCode === "PCE" ? "piece"
+      : selectedUnitCode === "LTR" ? "liter"
+        : ["KGM", "TNE"].includes(selectedUnitCode) ? "tonne"
+          : undefined
+    : undefined;
+  const nomenclatureForProduct = getNomenclatureOptions(
+    selectedNomenclature && !allowedNomenclature.some((item) => item.id === selectedNomenclature.id)
+      ? [...allowedNomenclature, selectedNomenclature]
+      : allowedNomenclature,
+    productType,
+    selectedNomenclatureId,
+  );
+  const selectionContextRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const next = getNomenclatureSelection(nomenclatureList, productType, selectedNomenclatureId, nomenclatureLoaded, preserveLegacySelection);
-    if (next !== undefined) setValue("nomenclatureId", next, { shouldValidate: true });
-  }, [productType, nomenclatureList, selectedNomenclatureId, setValue, preserveLegacySelection, nomenclatureLoaded]);
+    if (!nomenclatureLoaded) return;
+    const context = `${selectedContractId || ""}|${productType}`;
+    const previous = selectionContextRef.current;
+    selectionContextRef.current = context;
+    if (previous === context || (previous === null && selectedNomenclatureId)) return;
+    const allowed = selectedContract
+      ? nomenclatureList.filter((item) => allowedIds.has(item.id) && item.productType === productType && item.unitId)
+      : nomenclatureList.filter((item) => item.productType === productType && item.unitId);
+    if (selectedNomenclatureId && allowed.some((item) => item.id === selectedNomenclatureId)) return;
+    const defaultId = contractNomenclature.find((item: any) => item.isDefault)?.nomenclatureId
+      || (!selectedContract ? allowed.find((item) => item.isDefault)?.id : undefined)
+      || "";
+    setValue("nomenclatureId", defaultId, { shouldValidate: true });
+  }, [productType, selectedContractId, selectedContract, contractNomenclature, allowedIds, nomenclatureList, selectedNomenclatureId, setValue, nomenclatureLoaded]);
+
+  useEffect(() => {
+    if (productType !== PRODUCT_TYPE.SERVICE || !selectedNomenclature) return;
+    const code = String(selectedNomenclature.unitInternationalCode || "").trim().toUpperCase();
+    const unit = code === "PCE" ? "piece" : code === "LTR" ? "liter" : ["KGM", "TNE"].includes(code) ? "tonne" : undefined;
+    if (unit) setValue("priceUnit", unit, { shouldValidate: true });
+  }, [productType, selectedNomenclature, setValue]);
 
   return (
     <>
@@ -164,6 +203,9 @@ export function PriceFormFields({
                   </SelectItem>
                 </SelectContent>
               </Select>
+              {selectedContract && contractNomenclature.length === 0 && (
+                <p className="text-xs text-amber-700 dark:text-amber-400">Для этого договора ещё не привязана номенклатура типа «{productType}».</p>
+              )}
               <FormMessage />
             </FormItem>
           )}
@@ -569,40 +611,20 @@ export function PriceFormFields({
       <div className="space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <FormLabel>Цены (добавьте одну или несколько)</FormLabel>
-          <FormField
-            control={control}
-            name="priceUnit"
-            render={({ field }) => (
+          {servicePriceUnit ? (
+            <span className="rounded-md border bg-muted px-2 py-1 text-xs" data-testid="label-price-unit">
+              {servicePriceUnit === "piece" ? "за штуку" : servicePriceUnit === "liter" ? "за литр" : "за тонну"}
+            </span>
+          ) : (
+            <FormField control={control} name="priceUnit" render={({ field }) => (
               <FormItem>
                 <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => field.onChange("tonne")}
-                    className={`px-2 py-1 text-xs rounded-md border transition-colors ${
-                      field.value === "tonne"
-                        ? "bg-primary text-primary-foreground border-primary"
-                        : "border-input hover-elevate"
-                    }`}
-                    data-testid="button-price-unit-tonne"
-                  >
-                    за тонну
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => field.onChange("liter")}
-                    className={`px-2 py-1 text-xs rounded-md border transition-colors ${
-                      field.value === "liter"
-                        ? "bg-primary text-primary-foreground border-primary"
-                        : "border-input hover-elevate"
-                    }`}
-                    data-testid="button-price-unit-liter"
-                  >
-                    за литр
-                  </button>
+                  <button type="button" onClick={() => field.onChange("tonne")} className={`px-2 py-1 text-xs rounded-md border transition-colors ${field.value === "tonne" ? "bg-primary text-primary-foreground border-primary" : "border-input hover-elevate"}`} data-testid="button-price-unit-tonne">за тонну</button>
+                  <button type="button" onClick={() => field.onChange("liter")} className={`px-2 py-1 text-xs rounded-md border transition-colors ${field.value === "liter" ? "bg-primary text-primary-foreground border-primary" : "border-input hover-elevate"}`} data-testid="button-price-unit-liter">за литр</button>
                 </div>
               </FormItem>
-            )}
-          />
+            )} />
+          )}
         </div>
         {fields.map((field, index) => (
           <div key={field.id} className="flex gap-2 items-end">
@@ -666,7 +688,7 @@ export function PriceFormFields({
               <SelectContent>
                 {!isPriceContractRequired(counterpartyType) && <SelectItem value="__none__">Без договора</SelectItem>}
                 {contractsForParty.map((item) => <SelectItem key={item.id} value={item.id}>
-                  {item.contractNumber || "Без номера"} — {item.contractName}{item.parentContractId ? " (приложение)" : ""}{item.counterpartyGroupNames?.length ? " · общая группа 1С" : ""}
+                  {item.isDefault ? "★ " : ""}{item.contractNumber || "Без номера"} — {item.contractName}{item.parentContractId ? " (приложение)" : ""}{item.counterpartyGroupNames?.length ? " · общая группа 1С" : ""}
                 </SelectItem>)}
               </SelectContent>
             </Select>

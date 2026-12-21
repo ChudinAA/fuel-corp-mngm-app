@@ -8,6 +8,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  ne,
   or,
   sql,
 } from "drizzle-orm";
@@ -15,6 +16,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "server/db";
 import {
   counterpartyContracts,
+  contractNomenclature,
   nomenclature,
   nomenclatureTypes,
   unitsOfMeasure,
@@ -221,7 +223,7 @@ export class CatalogStorage {
         memberIdsByGroup.set(key, [...(memberIdsByGroup.get(key) ?? []), groupRow.id]);
       }
     }
-    return rows.map((contract) => {
+    const contractRows = rows.map((contract) => {
       const sharedGroup = (() => {
         const ownerType = contract.supplierId ? "supplier" : contract.buyerId ? "customer" : "carrier";
         const ownerId = contract.supplierId || contract.buyerId || contract.carrierId || "";
@@ -254,6 +256,32 @@ export class CatalogStorage {
         counterpartyGroupMemberIds: sharedGroup?.groupMemberIds,
       };
     });
+    const contractIds = rows.map((row) => row.id);
+    const selections = contractIds.length ? await db.select({
+      contractId: contractNomenclature.contractId,
+      nomenclatureId: contractNomenclature.nomenclatureId,
+      productType: contractNomenclature.productType,
+      isDefault: contractNomenclature.isDefault,
+      name: nomenclature.name,
+      unitId: nomenclature.unitId,
+      unitShortName: unitsOfMeasure.shortName,
+      unitInternationalCode: unitsOfMeasure.internationalCode,
+    }).from(contractNomenclature)
+      .innerJoin(nomenclature, eq(nomenclature.id, contractNomenclature.nomenclatureId))
+      .leftJoin(unitsOfMeasure, eq(unitsOfMeasure.id, nomenclature.unitId))
+      .where(inArray(contractNomenclature.contractId, contractIds))
+      .orderBy(asc(contractNomenclature.productType), asc(nomenclature.name)) : [];
+    const selectionsByContract = new Map<string, typeof selections>();
+    for (const selection of selections) {
+      selectionsByContract.set(selection.contractId, [
+        ...(selectionsByContract.get(selection.contractId) ?? []),
+        selection,
+      ]);
+    }
+    return contractRows.map((contract) => ({
+      ...contract,
+      nomenclatureSelections: selectionsByContract.get(contract.id) ?? [],
+    }));
   }
 
   async getContractsPage(filters: {
@@ -464,17 +492,137 @@ export class CatalogStorage {
   }
 
   async createContract(data: any) {
-    const [row] = await db.insert(counterpartyContracts).values(data).returning();
-    return row;
+    return db.transaction(async (tx) => {
+      const owner = this.getOwner(data);
+      if (owner) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('contract-default'), hashtext(${`${owner.type}:${owner.id}`}))`);
+      }
+      const [row] = await tx.insert(counterpartyContracts).values(data).returning();
+      if (owner && data.isDefault) {
+        await this.clearOtherContractDefaults(tx, owner, row.id);
+      } else if (owner) {
+        const ownerColumn = this.ownerColumn(owner.type);
+        const active = await tx.select({ id: counterpartyContracts.id })
+          .from(counterpartyContracts)
+          .where(and(eq(ownerColumn, owner.id), isNull(counterpartyContracts.deletedAt)));
+        if (active.length === 1) {
+          const [updated] = await tx.update(counterpartyContracts)
+            .set({ isDefault: true })
+            .where(eq(counterpartyContracts.id, row.id))
+            .returning();
+          return updated;
+        }
+      }
+      return row;
+    });
   }
 
   async updateContract(id: string, data: any) {
-    const [row] = await db
-      .update(counterpartyContracts)
-      .set({ ...data, updatedAt: new Date().toISOString() })
-      .where(and(eq(counterpartyContracts.id, id), isNull(counterpartyContracts.deletedAt)))
-      .returning();
-    return row;
+    return db.transaction(async (tx) => {
+      const [current] = await tx.select().from(counterpartyContracts)
+        .where(and(eq(counterpartyContracts.id, id), isNull(counterpartyContracts.deletedAt)))
+        .limit(1).for("update");
+      if (!current) return undefined;
+      const effective = { ...current, ...data };
+      const owner = this.getOwner(effective);
+      if (owner) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('contract-default'), hashtext(${`${owner.type}:${owner.id}`}))`);
+      }
+      if (owner && data.isDefault === true) {
+        await this.clearOtherContractDefaults(tx, owner, id);
+      }
+      const [row] = await tx.update(counterpartyContracts)
+        .set({ ...data, updatedAt: new Date().toISOString() })
+        .where(eq(counterpartyContracts.id, id))
+        .returning();
+      return row;
+    });
+  }
+
+  async setContractNomenclature(
+    contractId: string,
+    selections: Array<{ nomenclatureId: string; productType: string; isDefault: boolean }>,
+    userId: string,
+  ) {
+    return db.transaction(async (tx) => {
+      await tx.delete(contractNomenclature).where(eq(contractNomenclature.contractId, contractId));
+      if (selections.length) {
+        await tx.insert(contractNomenclature).values(selections.map((selection) => ({
+          ...selection,
+          contractId,
+          createdById: userId,
+          updatedById: userId,
+        })));
+      }
+      return selections;
+    });
+  }
+
+  async applyContractNomenclatureTemplate(
+    isForeign: boolean,
+    selections: Array<{ nomenclatureId: string; productType: string; isDefault: boolean }>,
+    userId: string,
+  ) {
+    const [supplierContracts, buyerContracts] = await Promise.all([
+      db.select({ id: counterpartyContracts.id })
+        .from(counterpartyContracts)
+        .innerJoin(suppliers, eq(suppliers.id, counterpartyContracts.supplierId))
+        .where(and(
+          eq(suppliers.isForeign, isForeign),
+          isNull(suppliers.deletedAt),
+          isNull(counterpartyContracts.deletedAt),
+        )),
+      db.select({ id: counterpartyContracts.id })
+        .from(counterpartyContracts)
+        .innerJoin(customers, eq(customers.id, counterpartyContracts.buyerId))
+        .where(and(
+          eq(customers.isForeign, isForeign),
+          isNull(customers.deletedAt),
+          isNull(counterpartyContracts.deletedAt),
+        )),
+    ]);
+    const ids = [...new Set([...supplierContracts, ...buyerContracts].map((row) => row.id))];
+    if (!ids.length) return { updatedContracts: 0 };
+    await db.transaction(async (tx) => {
+      await tx.delete(contractNomenclature).where(inArray(contractNomenclature.contractId, ids));
+      if (selections.length) {
+        const rows = ids.flatMap((contractId) => selections.map((selection) => ({
+          ...selection,
+          contractId,
+          createdById: userId,
+          updatedById: userId,
+        })));
+        await tx.insert(contractNomenclature).values(rows);
+      }
+    });
+    return { updatedContracts: ids.length };
+  }
+
+  private getOwner(contract: { supplierId?: string | null; buyerId?: string | null; carrierId?: string | null }) {
+    if (contract.supplierId) return { type: "supplier" as const, id: contract.supplierId };
+    if (contract.buyerId) return { type: "buyer" as const, id: contract.buyerId };
+    if (contract.carrierId) return { type: "carrier" as const, id: contract.carrierId };
+    return null;
+  }
+
+  private ownerColumn(type: "supplier" | "buyer" | "carrier") {
+    return type === "supplier" ? counterpartyContracts.supplierId
+      : type === "buyer" ? counterpartyContracts.buyerId
+        : counterpartyContracts.carrierId;
+  }
+
+  private async clearOtherContractDefaults(
+    transaction: any,
+    owner: { type: "supplier" | "buyer" | "carrier"; id: string },
+    excludeId: string,
+  ) {
+    await transaction.update(counterpartyContracts).set({ isDefault: false })
+      .where(and(
+        eq(this.ownerColumn(owner.type), owner.id),
+        ne(counterpartyContracts.id, excludeId),
+        eq(counterpartyContracts.isDefault, true),
+        isNull(counterpartyContracts.deletedAt),
+      ));
   }
 
   async deleteContract(id: string, userId: string) {
@@ -525,7 +673,14 @@ export class CatalogStorage {
       conditions.push(eq(nomenclature.productType, typeCode), isNotNull(unitsOfMeasure.id));
     }
     const rows = await db
-      .select({ item: nomenclature, typeCode: nomenclature.productType, typeName: nomenclatureTypes.name, unitShortName: unitsOfMeasure.shortName, unitFullName: unitsOfMeasure.fullName })
+      .select({
+        item: nomenclature,
+        typeCode: nomenclature.productType,
+        typeName: nomenclatureTypes.name,
+        unitShortName: unitsOfMeasure.shortName,
+        unitFullName: unitsOfMeasure.fullName,
+        unitInternationalCode: unitsOfMeasure.internationalCode,
+      })
       .from(nomenclature)
       .leftJoin(nomenclatureTypes, eq(nomenclature.nomenclatureTypeId, nomenclatureTypes.id))
       .leftJoin(unitsOfMeasure, and(
@@ -540,6 +695,22 @@ export class CatalogStorage {
   async getNomenclatureItem(id: string) {
     const [row] = await db.select().from(nomenclature)
       .where(and(eq(nomenclature.id, id), isNull(nomenclature.deletedAt))).limit(1);
+    return row;
+  }
+
+  async getNomenclatureUnitInfo(id: string) {
+    const [row] = await db.select({
+      id: nomenclature.id,
+      productType: nomenclature.productType,
+      unitId: nomenclature.unitId,
+      unitInternationalCode: unitsOfMeasure.internationalCode,
+    }).from(nomenclature)
+      .leftJoin(unitsOfMeasure, and(
+        eq(unitsOfMeasure.id, nomenclature.unitId),
+        isNull(unitsOfMeasure.deletedAt),
+      ))
+      .where(and(eq(nomenclature.id, id), isNull(nomenclature.deletedAt)))
+      .limit(1);
     return row;
   }
 

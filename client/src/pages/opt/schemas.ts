@@ -7,6 +7,7 @@ export const optFormSchema = z.object({
   warehouseId: z.string().optional().nullable().describe("Склад"),
   productType: z.string().min(1, "Выберите продукт").describe("Тип топлива"),
   nomenclatureId: z.string().optional().nullable().describe("Номенклатура"),
+  nomenclatureQuantity: z.string().optional().nullable().describe("Количество в единицах номенклатуры"),
   quantityLiters: z.string().optional().nullable().describe("Количество (л)"),
   density: z.string().optional().nullable().describe("Плотность"),
   quantityTonnes: z.string().optional().nullable().describe("Количество (т)"),

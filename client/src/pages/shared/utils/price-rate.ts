@@ -1,10 +1,10 @@
 import type { Price } from "@shared/schema";
 
-export type PriceRateUnit = "tonne" | "liter";
+export type PriceRateUnit = "tonne" | "liter" | "piece";
 
 export interface PriceWithApiRate extends Price {
   priceRate?: {
-    unit: "tonne" | "liter";
+    unit: PriceRateUnit;
     values: Array<number | null>;
   };
   contractVolume?: {

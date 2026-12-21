@@ -37,8 +37,12 @@ interface UseOptCalculationsProps {
   initialQuantityTonnes?: number;
   dealDate?: Date;
   productType: string;
+  nomenclatureUnitCode?: string;
+  nomenclatureQuantity?: string;
   selectedSupplier?: Supplier;
   noDeliveryRequired?: boolean;
+  initialPurchaseAmount?: number;
+  initialSaleAmount?: number;
 }
 
 export function useOptCalculations({
@@ -61,10 +65,15 @@ export function useOptCalculations({
   initialQuantityTonnes = 0,
   dealDate,
   productType,
+  nomenclatureUnitCode,
+  nomenclatureQuantity,
   selectedSupplier,
   noDeliveryRequired = false,
+  initialPurchaseAmount = 0,
+  initialSaleAmount = 0,
 }: UseOptCalculationsProps) {
-  const finalTonnes = calculateOptTonnes({
+  const isPieceService = productType === PRODUCT_TYPE.SERVICE && nomenclatureUnitCode?.toUpperCase() === "PCE";
+  const finalTonnes = isPieceService ? 0 : calculateOptTonnes({
     inputMode,
     quantityTonnes,
     quantityLiters,
@@ -104,9 +113,6 @@ export function useOptCalculations({
   const purchaseVat = useSelectedPriceVat(purchasePrices, selectedPurchasePriceId);
   const saleVat = useSelectedPriceVat(salePrices, selectedSalePriceId);
 
-  const basisPrice = selectedSupplier?.basisPrices?.find(
-    (price) => price.basisId === basisId,
-  );
   const purchasePriceUnit =
     isWarehouseSupplier && warehousePricePerTonneAtDate !== null
       ? "tonne"
@@ -230,12 +236,19 @@ export function useOptCalculations({
         ? Number(matchedDeliveryCost.costPerTonne) * finalTonnes
         : null;
 
-  const purchaseAmount =
-    purchasePricePerTonne !== null && finalTonnes > 0
+  const pieceQuantity = Number(nomenclatureQuantity || 0);
+  const purchaseAmount = isPieceService && purchasePriceUnit === "piece"
+    ? Number.isFinite(pieceQuantity) && pieceQuantity >= 0 && rawPurchasePrice !== null
+      ? rawPurchasePrice * pieceQuantity
+      : null
+    : purchasePricePerTonne !== null && finalTonnes > 0
       ? purchasePricePerTonne * finalTonnes
       : null;
-  const saleAmount =
-    salePricePerTonne !== null && finalTonnes > 0
+  const saleAmount = isPieceService && salePriceUnit === "piece"
+    ? Number.isFinite(pieceQuantity) && pieceQuantity >= 0 && extractedSalePrice !== null
+      ? extractedSalePrice * pieceQuantity
+      : null
+    : salePricePerTonne !== null && finalTonnes > 0
       ? salePricePerTonne * finalTonnes
       : null;
   const purchaseVatRateId = isWarehouseSupplier ? null : purchaseVat.vatRateId;
@@ -251,18 +264,7 @@ export function useOptCalculations({
   const netPurchaseAmount = amountOfStoredVat(purchaseAmount, purchaseVatAmount);
   const netSaleAmount = amountOfStoredVat(saleAmount, saleVatAmount);
 
-  const otherServiceFee = useMemo(() => {
-    if (basisId && selectedSupplier?.basisPrices && finalTonnes > 0) {
-      const bp = selectedSupplier.basisPrices.find((b) => b.basisId === basisId);
-      if (!bp?.otherServiceType || !bp?.otherServiceValue) return 0;
-      const val = parseFloat(bp.otherServiceValue);
-      if (isNaN(val) || val <= 0) return 0;
-      if (bp.otherServiceType === "royalty_per_ton") return val * finalTonnes;
-      if (bp.otherServiceType === "percent_of_amount" && saleAmount !== null) return saleAmount * val / 100;
-      if (bp.otherServiceType === "fixed") return val;
-    }
-    return 0;
-  }, [selectedSupplier, basisId, finalTonnes, saleAmount]);
+  const otherServiceFee = 0;
 
   const profit = useMemo(() => {
     if (
@@ -290,8 +292,7 @@ export function useOptCalculations({
     initialQuantityTonnes,
     mode: "opt",
     currentDealAmount: saleAmount ?? 0,
-    initialDealAmount:
-      (salePricePerTonne ?? 0) * initialQuantityTonnes,
+    initialDealAmount: initialSaleAmount || (salePricePerTonne ?? 0) * initialQuantityTonnes,
   });
 
   // Логика проверки объема по договору поставщика
@@ -301,8 +302,7 @@ export function useOptCalculations({
     initialQuantityTonnes,
     mode: "opt",
     currentDealAmount: purchaseAmount ?? 0,
-    initialDealAmount:
-      (purchasePricePerTonne ?? 0) * initialQuantityTonnes,
+    initialDealAmount: initialPurchaseAmount || (purchasePricePerTonne ?? 0) * initialQuantityTonnes,
   });
 
   return {

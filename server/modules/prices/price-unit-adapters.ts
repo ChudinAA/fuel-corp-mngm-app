@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const rateInputSchema = z
   .object({
-    unit: z.enum(["tonne", "liter"]),
+    unit: z.enum(["tonne", "liter", "piece"]),
     values: z.array(z.number().finite()).min(1),
   })
   .strict();
@@ -104,7 +104,7 @@ export function priceToApi<T extends StoredPriceShape>(price: T) {
     oldPriceValues?: unknown;
   };
   const storedUnit = price.priceUnit ?? "tonne";
-  if (!["tonne", "liter"].includes(storedUnit)) {
+  if (!["tonne", "liter", "piece"].includes(storedUnit)) {
     throw new TypeError(`Неизвестная сохранённая единица цены: ${storedUnit}`);
   }
   const unit = storedUnit;
@@ -153,6 +153,7 @@ export function priceUnitFilterToStorage(value: unknown): string[] | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (value === "tonne") return ["tonne"];
   if (value === "liter") return ["liter"];
+  if (value === "piece") return ["piece"];
   throw new TypeError("Неизвестная единица цены");
 }
 

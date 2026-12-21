@@ -148,7 +148,7 @@ export const insertPriceSchema = createInsertSchema(prices)
     id: true,
   })
   .extend({
-  priceUnit: z.enum(["tonne", "liter"]).default("tonne"),
+  priceUnit: z.enum(["tonne", "liter", "piece"]).default("tonne"),
   volumeUnit: z.literal("tonne").default("tonne"),
   nomenclatureId: z.string().uuid().nullable().optional(),
   contractId: z.string().uuid().nullable().optional(),

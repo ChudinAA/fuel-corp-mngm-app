@@ -263,8 +263,26 @@ export function registerPricesRoutes(app: Express) {
         }
         if (requiresNomenclature) {
           const available = await storage.catalogs.getNomenclature(String(body.productType));
-          if (!available.some((item) => item.id === body.nomenclatureId)) {
+          const selectedNomenclature = available.find((item) => item.id === body.nomenclatureId);
+          if (!selectedNomenclature) {
             return res.status(400).json({ message: "Номенклатура не соответствует выбранному типу продукта" });
+          }
+          if (body.productType === "service") {
+            const expectedUnit = selectedNomenclature.unitInternationalCode?.toUpperCase() === "PCE"
+              ? "piece"
+              : selectedNomenclature.unitInternationalCode?.toUpperCase() === "LTR"
+                ? "liter"
+                : ["KGM", "TNE"].includes(selectedNomenclature.unitInternationalCode?.toUpperCase() || "")
+                  ? "tonne"
+                  : undefined;
+            if (expectedUnit && body.priceUnit !== expectedUnit) {
+              return res.status(400).json({ message: "Единица цены должна соответствовать единице выбранной номенклатуры" });
+            }
+            if (body.priceUnit === "piece" && expectedUnit !== "piece") {
+              return res.status(400).json({ message: "Цена за штуку допустима только для номенклатуры с единицей PCE" });
+            }
+          } else if (body.priceUnit === "piece") {
+            return res.status(400).json({ message: "Цена за штуку доступна только для типа продукта «Услуга»" });
           }
         }
         const selectedContract = body.contractId
@@ -280,6 +298,16 @@ export function registerPricesRoutes(app: Express) {
           : false;
         if (selectedContract && !contractMatchesCounterparty) {
           return res.status(400).json({ message: "Договор не относится к выбранному контрагенту" });
+        }
+        if (selectedContract && requiresNomenclature) {
+          const [contractDetails] = await storage.catalogs.getContracts({ contractIds: [selectedContract.id] });
+          const allowed = contractDetails?.nomenclatureSelections?.some(
+            (item: { productType: string; nomenclatureId: string }) =>
+              item.productType === body.productType && item.nomenclatureId === body.nomenclatureId,
+          );
+          if (!allowed) {
+            return res.status(400).json({ message: "Номенклатура не привязана к выбранному договору" });
+          }
         }
 
         console.log("[PRICE CREATE DEBUG] body.limitType:", body.limitType, "body.volume:", body.volume, "body.maxDealAmount:", body.maxDealAmount);
@@ -400,17 +428,44 @@ export function registerPricesRoutes(app: Express) {
 
         const currentPrice = await storage.prices.getPrice(id);
         const effectiveProductType = String(body.productType || currentPrice?.productType || "");
-        if (body.nomenclatureId && ["kerosene", "pvkj", "service"].includes(effectiveProductType)) {
+        const effectiveNomenclatureId = body.nomenclatureId ?? currentPrice?.nomenclatureId ?? undefined;
+        if (effectiveNomenclatureId && ["kerosene", "pvkj", "service"].includes(effectiveProductType)) {
           const availableNomenclature = await storage.catalogs.getNomenclature(effectiveProductType);
-          if (!availableNomenclature.some((item) => item.id === body.nomenclatureId)) {
-            const currentNomenclature = await storage.catalogs.getNomenclatureItem(body.nomenclatureId);
+          const selectedNomenclature = availableNomenclature.find((item) => item.id === effectiveNomenclatureId);
+          if (!selectedNomenclature) {
+            const currentNomenclature = await storage.catalogs.getNomenclatureItem(effectiveNomenclatureId);
             const preservingLegacySelection =
-              currentPrice?.nomenclatureId === body.nomenclatureId &&
+              currentPrice?.nomenclatureId === effectiveNomenclatureId &&
               currentPrice?.productType === effectiveProductType &&
               currentNomenclature?.productType === effectiveProductType &&
               !currentNomenclature.unitId;
             if (!preservingLegacySelection) {
               return res.status(400).json({ message: "Номенклатура не соответствует выбранному типу продукта" });
+            }
+          } else if (effectiveProductType === "service") {
+            const expectedUnit = selectedNomenclature.unitInternationalCode?.toUpperCase() === "PCE"
+              ? "piece"
+              : selectedNomenclature.unitInternationalCode?.toUpperCase() === "LTR"
+                ? "liter"
+                : ["KGM", "TNE"].includes(selectedNomenclature.unitInternationalCode?.toUpperCase() || "")
+                  ? "tonne"
+                  : undefined;
+            if (expectedUnit && body.priceUnit && body.priceUnit !== expectedUnit) {
+              return res.status(400).json({ message: "Единица цены должна соответствовать единице выбранной номенклатуры" });
+            }
+          }
+          const effectiveContractId = String(body.contractId === "" ? "" : body.contractId || currentPrice?.contractId || "");
+          if (effectiveContractId) {
+            const [contractDetails] = await storage.catalogs.getContracts({ contractIds: [effectiveContractId] });
+            const allowed = contractDetails?.nomenclatureSelections?.some(
+              (item: { productType: string; nomenclatureId: string }) =>
+                item.productType === effectiveProductType && item.nomenclatureId === effectiveNomenclatureId,
+            );
+            const preservingExistingContractSelection =
+              currentPrice?.contractId === effectiveContractId &&
+              currentPrice?.nomenclatureId === effectiveNomenclatureId;
+            if (!allowed && !preservingExistingContractSelection) {
+              return res.status(400).json({ message: "Номенклатура не привязана к выбранному договору" });
             }
           }
         }

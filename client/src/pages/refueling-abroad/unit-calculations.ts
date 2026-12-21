@@ -4,7 +4,7 @@ import {
 } from "@shared/units";
 
 export type RefuelingInputMode = "liters" | "tonnes";
-export type RefuelingPriceUnit = "tonne" | "liter";
+export type RefuelingPriceUnit = "tonne" | "liter" | "piece";
 
 function parseUnitValue(value: number | string | null | undefined): number | null {
   const parsed = typeof value === "number" ? value : Number.parseFloat(value ?? "");
@@ -35,6 +35,7 @@ export function calculateRefuelingPricePerTonne(
   const price = parseUnitValue(sourcePrice);
   if (price === null || price < 0) return null;
   const unit = sourceUnit ?? (inputMode === "tonnes" ? "tonne" : "liter");
+  if (unit === "piece") return null;
   if (unit === "tonne") return price;
 
   const density = parseUnitValue(densityKilogramsPerLitre);

@@ -5,7 +5,7 @@ import {
 } from "@shared/units";
 
 export type TransportationInputMode = "liters" | "tonnes";
-export type TransportationPriceUnit = "liter" | "tonne";
+export type TransportationPriceUnit = "liter" | "tonne" | "piece";
 
 function parseFinite(value: number | string | null | undefined): number | null {
   if (value === null || value === undefined || value === "") return null;
@@ -35,6 +35,7 @@ export function calculateTransportationPricePerTonne(
 ): number | null {
   const price = parseFinite(sourcePrice);
   if (price === null || price < 0) return null;
+  if (sourceUnit === "piece") return null;
   if (sourceUnit === "tonne") return price;
 
   const parsedDensity = parseFinite(density);

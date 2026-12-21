@@ -4,6 +4,7 @@ import {
   getOperationNomenclatureError,
   getOperationNomenclatureUpdateError,
 } from "../../catalogs/nomenclature-validation";
+import { withNomenclatureUnitSnapshot } from "../../catalogs/nomenclature-unit-snapshot";
 import { insertOptSchema } from "@shared/schema";
 import { updateOptSchema } from "../entities/opt";
 import { z } from "zod";
@@ -46,6 +47,9 @@ function normalizeOptInput(body: unknown): Record<string, unknown> {
     );
     normalized.quantityTonnes =
       tonnes === null ? null : Number(tonnes.toFixed(5));
+  }
+  if (Object.prototype.hasOwnProperty.call(input, "nomenclatureQuantity")) {
+    normalized.nomenclatureQuantity = parseOptionalMass(input.nomenclatureQuantity, "Количество по единице номенклатуры");
   }
   for (const apiField of [
     "purchasePricePerTonne",
@@ -170,8 +174,13 @@ export function registerOptRoutes(app: Express) {
     }),
     async (req, res) => {
       try {
+        const normalized = normalizeOptInput(req.body);
+        const unitSnapshot = await withNomenclatureUnitSnapshot(
+          normalized as Parameters<typeof withNomenclatureUnitSnapshot>[0],
+          (id) => storage.catalogs.getNomenclatureUnitInfo(id),
+        );
         const data = insertOptSchema.parse({
-          ...normalizeOptInput(req.body),
+          ...unitSnapshot,
           createdById: req.session.userId,
         });
         const nomenclatureError = await getOperationNomenclatureError(
@@ -225,7 +234,16 @@ export function registerOptRoutes(app: Express) {
         if (!current) {
           return res.status(404).json({ message: "Сделка не найдена" });
         }
-        const data = updateOptSchema.parse(normalizeOptInput(req.body));
+        const normalized = normalizeOptInput(req.body);
+        const unitSnapshot = await withNomenclatureUnitSnapshot(
+          { ...current, ...normalized } as Parameters<typeof withNomenclatureUnitSnapshot>[0],
+          (nomenclatureId) => storage.catalogs.getNomenclatureUnitInfo(nomenclatureId),
+        );
+        const data = updateOptSchema.parse({
+          ...normalized,
+          nomenclatureUnitCode: unitSnapshot.nomenclatureUnitCode,
+          nomenclatureQuantity: unitSnapshot.nomenclatureQuantity,
+        });
         const nomenclatureError = await getOperationNomenclatureUpdateError(
           current,
           data,

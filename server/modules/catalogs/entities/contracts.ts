@@ -1,11 +1,12 @@
 import { relations, sql } from "drizzle-orm";
-import { pgTable, uuid, text, date, timestamp, index, uniqueIndex, check, foreignKey } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, date, timestamp, boolean, index, uniqueIndex, check, foreignKey } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { users } from "../../users/entities/users";
 import { suppliers } from "../../suppliers/entities/suppliers";
 import { customers } from "../../customers/entities/customers";
 import { logisticsCarriers } from "../../logistics/entities/logistics";
+import { nomenclature } from "./nomenclature";
 
 export const counterpartyContracts = pgTable(
   "counterparty_contracts",
@@ -19,6 +20,7 @@ export const counterpartyContracts = pgTable(
     contractName: text("contract_name").notNull(),
     contractNumber: text("contract_number"),
     contractDate: date("contract_date"),
+    isDefault: boolean("is_default").notNull().default(false),
     supplierId: uuid("supplier_id").references(() => suppliers.id),
     buyerId: uuid("buyer_id").references(() => customers.id),
     carrierId: uuid("carrier_id").references(() => logisticsCarriers.id),
@@ -74,6 +76,45 @@ export const counterpartyContractsRelations = relations(counterpartyContracts, (
   updatedBy: one(users, { fields: [counterpartyContracts.updatedById], references: [users.id] }),
 }));
 
+export const contractNomenclature = pgTable(
+  "contract_nomenclature",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    contractId: uuid("contract_id").notNull().references(() => counterpartyContracts.id, { onDelete: "cascade" }),
+    nomenclatureId: uuid("nomenclature_id").notNull().references(() => nomenclature.id),
+    productType: text("product_type").notNull(),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: timestamp("created_at", { mode: "string" }).defaultNow(),
+    updatedAt: timestamp("updated_at", { mode: "string" }),
+    createdById: uuid("created_by_id").references(() => users.id),
+    updatedById: uuid("updated_by_id").references(() => users.id),
+  },
+  (table) => ({
+    contractProductIdx: index("contract_nomenclature_contract_idx").on(table.contractId, table.productType),
+    contractItemUnique: uniqueIndex("contract_nomenclature_contract_item_unique").on(
+      table.contractId,
+      table.productType,
+      table.nomenclatureId,
+    ),
+    oneDefaultPerTypeIdx: uniqueIndex("contract_nomenclature_one_default_per_type_idx")
+      .on(table.contractId, table.productType)
+      .where(sql`${table.isDefault} = true`),
+  }),
+);
+
+export const contractNomenclatureRelations = relations(contractNomenclature, ({ one }) => ({
+  contract: one(counterpartyContracts, {
+    fields: [contractNomenclature.contractId],
+    references: [counterpartyContracts.id],
+  }),
+  nomenclature: one(nomenclature, {
+    fields: [contractNomenclature.nomenclatureId],
+    references: [nomenclature.id],
+  }),
+  createdBy: one(users, { fields: [contractNomenclature.createdById], references: [users.id] }),
+  updatedBy: one(users, { fields: [contractNomenclature.updatedById], references: [users.id] }),
+}));
+
 export const counterpartyContractBaseSchema = createInsertSchema(counterpartyContracts)
   .omit({ id: true, createdAt: true, updatedAt: true, deletedAt: true, deletedById: true })
   .extend({
@@ -86,6 +127,7 @@ export const counterpartyContractBaseSchema = createInsertSchema(counterpartyCon
     parent1cId: z.string().uuid().nullable().optional(),
     integrationStatus: z.string().nullable().optional(),
     parentContractId: z.string().uuid().nullable().optional(),
+    isDefault: z.boolean().optional(),
     contractNumber: z.string().trim().min(1, "Укажите номер договора").max(120),
     contractDate: z.string().min(1, "Укажите дату договора"),
   });

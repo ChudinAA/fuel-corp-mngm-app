@@ -482,23 +482,24 @@ export class AircraftRefuelingStorage {
    */
   async updateRefuelingOrder(
     anchorId: string,
-    items: InsertAircraftRefueling[],
+    items: Array<InsertAircraftRefueling & { id?: string }>,
     userId?: string,
   ): Promise<{ oldDeals: AircraftRefueling[]; deals: AircraftRefueling[] }> {
-    if (items.length < 1 || items.length > 3) {
-      throw new Error("Заказ должен содержать от одного до трёх продуктов");
+    if (items.length < 1 || items.length > 10) {
+      throw new Error("Заказ должен содержать от одного до десяти продуктов");
     }
     const productTypes = items.map((item) => String(item.productType || ""));
     if (
-      new Set(productTypes).size !== productTypes.length ||
       productTypes.some(
         (type) =>
           type !== PRODUCT_TYPE.KEROSENE &&
           type !== PRODUCT_TYPE.PVKJ &&
           type !== PRODUCT_TYPE.SERVICE,
-      )
+      ) ||
+      productTypes.filter((type) => type === PRODUCT_TYPE.KEROSENE).length > 1 ||
+      productTypes.filter((type) => type === PRODUCT_TYPE.PVKJ).length > 1
     ) {
-      throw new Error("В заказе не должно быть повторяющихся или неизвестных продуктов");
+      throw new Error("В заказе может быть не более одной позиции керосина и ПВКЖ");
     }
 
     return db.transaction(async (tx) => {
@@ -531,29 +532,30 @@ export class AircraftRefuelingStorage {
       }
       const refuelingOrderId = anchor.refuelingOrderId || randomUUID();
       const existingByType = new Map(
-        oldDeals.map((deal) => [String(deal.productType), deal] as const),
+        oldDeals.filter((deal) => deal.productType !== PRODUCT_TYPE.SERVICE)
+          .map((deal) => [String(deal.productType), deal] as const),
       );
+      const existingById = new Map(oldDeals.map((deal) => [deal.id, deal] as const));
+      const usedOldIds = new Set<string>();
 
       // Reverse every prior movement before applying the new order state.
       for (const deal of oldDeals) {
         await this.reverseOrderDealStock(tx, deal, userId);
       }
 
-      const keptTypes = new Set(productTypes);
-      for (const deal of oldDeals) {
-        if (!keptTypes.has(deal.productType)) {
-          await tx
-            .update(aircraftRefueling)
-            .set({ deletedAt: sql`NOW()`, deletedById: userId })
-            .where(eq(aircraftRefueling.id, deal.id));
-        }
-      }
-
       const savedDeals: AircraftRefueling[] = [];
       for (const item of items) {
-        const current = existingByType.get(String(item.productType));
+        const current = item.id
+          ? existingById.get(item.id)
+          : item.productType === PRODUCT_TYPE.SERVICE
+            ? oldDeals.find((deal) => deal.productType === PRODUCT_TYPE.SERVICE && !usedOldIds.has(deal.id))
+            : existingByType.get(String(item.productType));
+        if (item.id && !current) {
+          throw new Error("Позиция заказа не найдена. Обновите страницу и повторите попытку");
+        }
         let deal: AircraftRefueling;
         if (current) {
+          usedOldIds.add(current.id);
           const [updated] = await tx
             .update(aircraftRefueling)
             .set({
@@ -580,6 +582,14 @@ export class AircraftRefuelingStorage {
           deal = created;
         }
         savedDeals.push(await this.applyOrderDealStock(tx, deal, userId));
+      }
+      for (const oldDeal of oldDeals) {
+        if (!usedOldIds.has(oldDeal.id)) {
+          await tx
+            .update(aircraftRefueling)
+            .set({ deletedAt: sql`NOW()`, deletedById: userId })
+            .where(eq(aircraftRefueling.id, oldDeal.id));
+        }
       }
       return { oldDeals, deals: savedDeals };
     });

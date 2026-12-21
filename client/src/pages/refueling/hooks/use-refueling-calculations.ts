@@ -17,7 +17,6 @@ import {
   calculateRefuelingPricePerTonne,
   type RefuelingPriceUnit,
 } from "../unit-calculations";
-import { getStoredBasisPriceRate } from "@/pages/shared/utils/basis-price-units";
 import { useSelectedPriceVat } from "@/pages/shared/hooks/use-selected-price-vat";
 
 interface UseRefuelingCalculationsProps {
@@ -35,6 +34,8 @@ interface UseRefuelingCalculationsProps {
   selectedSalePriceId: string;
   selectedSupplier: Supplier | undefined;
   productType: string;
+  nomenclatureUnitCode?: string;
+  nomenclatureQuantity?: string;
   isEditing: boolean;
   initialQuantityTonnes?: number;
   initialPurchaseAmount?: number;
@@ -50,6 +51,12 @@ interface UseRefuelingCalculationsProps {
   isAgentFeeEnabled?: boolean;
   /** Включена ли прочая услуга в экономику сделки */
   isOtherServiceEnabled?: boolean;
+  initialAgentFee?: number;
+  initialAgentFeeRatePerTonne?: number;
+  initialOtherServiceFee?: number;
+  initialOtherServiceName?: string | null;
+  initialOtherServiceType?: string | null;
+  initialOtherServiceQuantity?: number | null;
 }
 
 export function useRefuelingCalculations({
@@ -67,6 +74,8 @@ export function useRefuelingCalculations({
   selectedSalePriceId,
   selectedSupplier,
   productType,
+  nomenclatureUnitCode,
+  nomenclatureQuantity,
   isEditing,
   initialQuantityTonnes = 0,
   initialPurchaseAmount = 0,
@@ -80,9 +89,16 @@ export function useRefuelingCalculations({
   equipmentBalanceTonnes = 0,
   isAgentFeeEnabled = true,
   isOtherServiceEnabled = true,
+  initialAgentFee = 0,
+  initialAgentFeeRatePerTonne = 0,
+  initialOtherServiceFee = 0,
+  initialOtherServiceName = null,
+  initialOtherServiceType = null,
+  initialOtherServiceQuantity = null,
 }: UseRefuelingCalculationsProps) {
   const quantityInput = inputMode === "liters" ? quantityLiters : quantityTonnes;
-  const finalTonnes =
+  const isPieceService = productType === PRODUCT_TYPE.SERVICE && nomenclatureUnitCode?.toUpperCase() === "PCE";
+  const finalTonnes = isPieceService ? 0 :
     calculateRefuelingMassTonnes(inputMode, quantityInput, density) ?? 0;
   const normalizedInitialQuantityTonnes = Math.max(
     0,

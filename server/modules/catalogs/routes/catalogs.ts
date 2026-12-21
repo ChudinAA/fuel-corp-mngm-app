@@ -84,6 +84,38 @@ type ContractPartyReference = {
   id: string;
 };
 
+const contractNomenclatureInputSchema = z.array(z.object({
+  nomenclatureId: z.string().uuid(),
+  productType: z.enum(["kerosene", "pvkj", "service"]),
+  isDefault: z.boolean().optional(),
+})).max(500);
+
+async function validateContractNomenclatureSelections(value: unknown) {
+  const parsed = contractNomenclatureInputSchema.safeParse(value);
+  if (!parsed.success) throw new z.ZodError(parsed.error.issues);
+  const unique = new Set<string>();
+  const defaultsByType = new Map<string, number>();
+  for (const item of parsed.data) {
+    const key = `${item.productType}:${item.nomenclatureId}`;
+    if (unique.has(key)) throw new Error("Номенклатура не должна повторяться в одном типе продукта");
+    unique.add(key);
+    if (item.isDefault) defaultsByType.set(item.productType, (defaultsByType.get(item.productType) ?? 0) + 1);
+    const record = await storage.catalogs.getNomenclatureItem(item.nomenclatureId);
+    if (!record || record.productType !== item.productType || !record.unitId) {
+      throw new Error("Выберите активную номенклатуру с единицей измерения для указанного типа продукта");
+    }
+  }
+  if ([...defaultsByType.values()].some((count) => count > 1)) {
+    throw new Error("Для каждого типа продукта можно выбрать только одну номенклатуру по умолчанию");
+  }
+  const countByType = new Map<string, number>();
+  for (const item of parsed.data) countByType.set(item.productType, (countByType.get(item.productType) ?? 0) + 1);
+  return parsed.data.map((item) => ({
+    ...item,
+    isDefault: item.isDefault === true || (countByType.get(item.productType) === 1),
+  }));
+}
+
 function getContractPartyReference(contract: {
   supplierId?: string | null;
   buyerId?: string | null;
@@ -192,12 +224,57 @@ export function registerCatalogRoutes(app: Express) {
       res.status(500).json({ message: "Не удалось загрузить договоры" });
     }
   });
+  app.put("/api/contracts/apply-nomenclature-template", requireAuth, edit, requireAdministrator, auditLog({
+    entityType: ENTITY_TYPES.CONTRACT,
+    operation: AUDIT_OPERATIONS.UPDATE,
+    getNewData: (req) => req.body,
+  }), async (req, res) => {
+    try {
+      const parsed = z.object({
+        isForeign: z.boolean(),
+        nomenclatureSelections: contractNomenclatureInputSchema,
+      }).strict().parse(req.body);
+      const selections = await validateContractNomenclatureSelections(parsed.nomenclatureSelections);
+      res.json(await storage.catalogs.applyContractNomenclatureTemplate(
+        parsed.isForeign,
+        selections,
+        String(req.session.userId),
+      ));
+    } catch (error) {
+      res.status(error instanceof z.ZodError ? 400 : 400).json({
+        message: error instanceof Error ? error.message : "Не удалось применить шаблон номенклатуры",
+      });
+    }
+  });
+  app.put("/api/contracts/:id/nomenclature", requireAuth, edit,
+    allowOnlyUnlinkedForNonAdmin((id) => storage.catalogs.getContract(id), ["nomenclatureSelections"]),
+    auditLog({
+      entityType: ENTITY_TYPES.CONTRACT,
+      operation: AUDIT_OPERATIONS.UPDATE,
+      getOldData: (req) => storage.catalogs.getContract(req.params.id),
+      getNewData: (req) => req.body,
+    }), async (req, res) => {
+      try {
+        const parsed = z.object({ nomenclatureSelections: contractNomenclatureInputSchema }).strict().parse(req.body);
+        const contract = await storage.catalogs.getContract(req.params.id);
+        if (!contract) return res.status(404).json({ message: "Договор не найден" });
+        const selections = await validateContractNomenclatureSelections(parsed.nomenclatureSelections);
+        await storage.catalogs.setContractNomenclature(req.params.id, selections, String(req.session.userId));
+        const [updated] = await storage.catalogs.getContracts({ contractIds: [req.params.id] });
+        res.json(updated);
+      } catch (error) {
+        res.status(400).json({ message: error instanceof Error ? error.message : "Не удалось сохранить номенклатуру договора" });
+      }
+    });
   app.post("/api/contracts", requireAuth, create, rejectManaged1cFields, auditLog({
     entityType: ENTITY_TYPES.CONTRACT,
     operation: AUDIT_OPERATIONS.CREATE,
     getNewData: (req) => req.body,
   }), async (req, res) => {
     try {
+      const nomenclatureSelections = Object.prototype.hasOwnProperty.call(req.body ?? {}, "nomenclatureSelections")
+        ? await validateContractNomenclatureSelections(req.body.nomenclatureSelections)
+        : [];
       const data = insertCounterpartyContractSchema.parse({ ...req.body, createdById: req.session.userId });
       if (data.parentContractId) {
         const parent = await storage.catalogs.getContract(data.parentContractId);
@@ -206,18 +283,26 @@ export function registerCatalogRoutes(app: Express) {
         }
         data.parent1cId = parent.id1c;
       }
-      res.status(201).json(await storage.catalogs.createContract(data));
+      const created = await storage.catalogs.createContract(data);
+      if (nomenclatureSelections.length) {
+        await storage.catalogs.setContractNomenclature(created.id, nomenclatureSelections, String(req.session.userId));
+      }
+      const [item] = await storage.catalogs.getContracts({ contractIds: [created.id] });
+      res.status(201).json(item);
     } catch (error: any) {
       res.status(error instanceof z.ZodError ? 400 : 500).json({ message: error instanceof z.ZodError ? error.errors[0]?.message : "Не удалось создать договор" });
     }
   });
-  app.patch("/api/contracts/:id", requireAuth, edit, allowOnlyUnlinkedForNonAdmin((id) => storage.catalogs.getContract(id)), rejectManaged1cFields, auditLog({
+  app.patch("/api/contracts/:id", requireAuth, edit, allowOnlyUnlinkedForNonAdmin((id) => storage.catalogs.getContract(id), ["isDefault", "nomenclatureSelections"]), rejectManaged1cFields, auditLog({
     entityType: ENTITY_TYPES.CONTRACT,
     operation: AUDIT_OPERATIONS.UPDATE,
     getOldData: (req) => storage.catalogs.getContract(req.params.id),
     getNewData: (req) => req.body,
   }), async (req, res) => {
     try {
+      const nomenclatureSelections = Object.prototype.hasOwnProperty.call(req.body ?? {}, "nomenclatureSelections")
+        ? await validateContractNomenclatureSelections(req.body.nomenclatureSelections)
+        : undefined;
       const data = counterpartyContractBaseSchema.partial().parse({ ...req.body, updatedById: req.session.userId });
       const current = await storage.catalogs.getContract(req.params.id);
       if (!current) return res.status(404).json({ message: "Договор не найден" });
@@ -239,7 +324,11 @@ export function registerCatalogRoutes(app: Express) {
       }
       const item = await storage.catalogs.updateContract(req.params.id, data);
       if (!item) return res.status(404).json({ message: "Договор не найден" });
-      res.json(item);
+      if (nomenclatureSelections !== undefined) {
+        await storage.catalogs.setContractNomenclature(req.params.id, nomenclatureSelections, String(req.session.userId));
+      }
+      const [updated] = await storage.catalogs.getContracts({ contractIds: [req.params.id] });
+      res.json(updated);
     } catch (error: any) {
       res.status(error instanceof z.ZodError ? 400 : 500).json({ message: error instanceof z.ZodError ? error.errors[0]?.message : "Не удалось обновить договор" });
     }
