@@ -2079,10 +2079,44 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     publicOpenApi.data.paths["/deals"].get.parameters.find((parameter) => parameter.name === "operation_key").schema.enum,
     ["opt", "refueling", "lik_refueling", "abroad"],
   );
+  assert.equal(
+    publicOpenApi.data.paths["/deals/status"].post.requestBody.content["application/json"].schema.$ref,
+    "#/components/schemas/DealStatusUpdateRequest",
+  );
   assert.deepEqual(
-    publicOpenApi.data.paths["/deals/status"].post.requestBody.content["application/json"].schema.required,
+    publicOpenApi.data.components.schemas.DealStatusUpdateRequest.required,
     ["operation_key", "id_web", "status", "version"],
   );
+  const dealExportSchema = publicOpenApi.data.components.schemas.DealExportItem;
+  assert.ok(dealExportSchema, "GET deal payload is documented in Schemas");
+  for (const field of [
+    "id_web", "operation_key", "deal_date", "supplier_id_1c", "supplier_contract_id_1c",
+    "warehouse_id_1c", "buyer_id_1c", "buyer_contract_id_1c", "nomenclature_id_1c",
+    "nomenclature_type_id_1c", "purchase_vat_rate_id_1c", "purchase_currency_id_1c",
+    "sale_vat_rate_id_1c", "sale_currency_id_1c", "supplier_basis_id", "buyer_basis_id",
+    "purchase_price_without_vat", "sale_price_without_vat", "quantity", "unit_code",
+    "document_1c", "deal_url", "version",
+  ]) {
+    assert.ok(dealExportSchema.properties[field], `DealExportItem documents ${field}`);
+  }
+  assert.deepEqual(
+    publicOpenApi.data.components.schemas.DealStatus.enum,
+    ["exported", "posted"],
+  );
+  assert.deepEqual(
+    publicOpenApi.data.components.schemas.DealLifecycleStatus.enum,
+    ["ready", "exported", "posted"],
+  );
+  assert.deepEqual(
+    publicOpenApi.data.components.schemas.DealOperationKey.enum,
+    ["opt", "refueling", "lik_refueling", "abroad"],
+  );
+  assert.match(
+    publicOpenApi.data.components.schemas.DealStatusUpdateRequest.properties.version.description,
+    /409 stale_deal_version/,
+  );
+  assert.ok(publicOpenApi.data.paths["/deals"].get.responses["200"].content["application/json"].schema);
+  assert.ok(publicOpenApi.data.paths["/deals/status"].post.responses["200"].content["application/json"].schema);
   for (const legacyPath of [
     "/deals/opt",
     "/deals/refueling",

@@ -102,7 +102,11 @@ const dealReadOperation = () => ({
   get: {
     tags: ["Сделки"],
     summary: "Получить готовые сделки по ключу операции",
-    description: "Источник данных — приложение. Возвращаются только сделки, готовые к загрузке и ещё не выгруженные. Элементы содержат operation_key и version, которые нужно передать в POST /deals/status.",
+    description: [
+      "Источник данных — приложение. Возвращаются только сделки в состоянии «Документ готов к выгрузке», которые ещё не выгружены. Это состояние вычисляется приложением и не передаётся в POST.",
+      "Каждый элемент содержит version — номер редакции этой сделки. Сохраните его и передайте без изменений в POST /deals/status. Это не версия API.",
+      "Для продолжения выгрузки после 409 stale_deal_version снова запросите сделку через GET: вероятно, её изменили в приложении после предыдущей выгрузки.",
+    ].join("\n\n"),
     security: [{ bearerAuth: [] }],
     parameters: [
       {
@@ -115,7 +119,10 @@ const dealReadOperation = () => ({
       { name: "offset", in: "query", required: false, schema: { type: "integer", minimum: 0, default: 0 } },
     ],
     responses: {
-      "200": { description: "Страница сделок получена; элементы содержат ссылки на справочники 1С, цены без НДС и количество в единице номенклатуры." },
+      "200": {
+        description: "Страница сделок получена; поля сделки описаны в DealExportItem.",
+        content: { "application/json": { schema: schemaRef("DealExportResponse") } },
+      },
       "400": errorResponse("Параметры страницы не прошли проверку."),
       "401": errorResponse("Неверный API-ключ"),
       "404": errorResponse("Неизвестный тип сделки"),
@@ -127,35 +134,25 @@ const dealStatusOperation = {
   post: {
     tags: ["Сделки"],
     summary: "Обновить статус сделки после обработки в 1С",
-    description: "Передайте operation_key и id_web. После загрузки укажите status=exported и номер/дату документа 1С. После проведения передайте status=posted. Версия должна совпадать с версией, полученной при GET; проведённая сделка блокируется от редактирования.",
+    description: [
+      "Передайте operation_key, id_web и version из ответа GET /deals. version обязательна: сервер сравнивает её с текущей редакцией сделки и отклоняет устаревший ответ с 409 stale_deal_version. Это защищает от подтверждения выгрузки или проведения по данным, которые пользователь уже изменил.",
+      "При status=exported обязательно передайте document_1c.number и document_1c.date. При status=posted документ можно не передавать: приложение сверит статус с ранее сохранённым документом.",
+      "Допустимые значения status: exported — документ создан в 1С; posted — документ проведён в 1С. Проведённая сделка закрывается для редактирования.",
+    ].join("\n\n"),
     security: [{ bearerAuth: [] }],
     requestBody: {
       required: true,
       content: {
         "application/json": {
-          schema: {
-            type: "object",
-            required: ["operation_key", "id_web", "status", "version"],
-            properties: {
-              operation_key: { type: "string", enum: ["opt", "refueling", "lik_refueling", "abroad"] },
-              id_web: uuid,
-              status: { type: "string", enum: ["exported", "posted"] },
-              version: { type: "integer", minimum: 0 },
-              document_1c: {
-                type: "object",
-                required: ["number", "date"],
-                properties: {
-                  number: { type: "string", minLength: 1, maxLength: 120 },
-                  date: { type: "string", format: "date" },
-                },
-              },
-            },
-          },
+          schema: schemaRef("DealStatusUpdateRequest"),
         },
       },
     },
     responses: {
-      "200": { description: "Статус сделки обновлён" },
+      "200": {
+        description: "Статус сделки обновлён.",
+        content: { "application/json": { schema: schemaRef("DealStatusUpdateResponse") } },
+      },
       "400": errorResponse("Некорректные данные статуса или документа 1С"),
       "401": errorResponse("Неверный API-ключ"),
       "404": errorResponse("Сделка или тип сделки не найдены"),
@@ -338,6 +335,125 @@ export const openApiSpec = {
           responsible_person_name: { type: "string", nullable: true, maxLength: 255 },
           responsible_person_position: { type: "string", nullable: true, maxLength: 255 },
           status: schemaRef("Status"),
+        },
+      },
+      DealOperationKey: {
+        type: "string",
+        description: "Тип сделки: ОПТ, обычная заправка, заправка на складе хранителя или зарубежная заправка.",
+        enum: ["opt", "refueling", "lik_refueling", "abroad"],
+      },
+      DealLifecycleStatus: {
+        type: "string",
+        description: "Состояния интеграции: ready — приложение отдаёт сделку через GET /deals; exported — 1С создала документ; posted — документ проведён. В POST /deals/status передаются только exported или posted.",
+        enum: ["ready", "exported", "posted"],
+      },
+      DealStatus: {
+        type: "string",
+        description: "Допустимое значение для поля status в POST /deals/status. Состояние ready рассчитывается приложением и в этот запрос не передаётся.",
+        enum: ["exported", "posted"],
+      },
+      DealDocument1c: {
+        type: "object",
+        description: "Идентификатор документа 1С, связанного со сделкой.",
+        required: ["number", "date"],
+        properties: {
+          number: { type: "string", minLength: 1, maxLength: 120, description: "Номер документа в 1С." },
+          date: { type: "string", format: "date", description: "Дата документа в формате YYYY-MM-DD." },
+        },
+      },
+      DealExportItem: {
+        type: "object",
+        description: "Сделка, готовая к выгрузке. Идентификаторы справочников 1С заполнены; идентификаторы базисов остаются внутренними ID приложения.",
+        required: [
+          "id_web", "operation_type", "operation_key", "deal_date", "aircraft_number", "rt_number",
+          "supplier_id_1c", "supplier_contract_id_1c", "warehouse_id_1c", "buyer_id_1c",
+          "buyer_contract_id_1c", "nomenclature_id_1c", "nomenclature_type_id_1c",
+          "purchase_vat_rate_id_1c", "purchase_currency_id_1c", "sale_vat_rate_id_1c",
+          "sale_currency_id_1c", "supplier_basis_id", "buyer_basis_id",
+          "purchase_price_without_vat", "sale_price_without_vat", "quantity", "unit_code",
+          "document_1c", "deal_url", "version",
+        ],
+        properties: {
+          id_web: { ...uuid, description: "Внутренний ID сделки в приложении; передаётся обратно как id_web." },
+          operation_type: { type: "string", enum: ["ОПТ", "Заправка ВС", "Заправка ВС ОП", "Заправка ВС Зарубеж"] },
+          operation_key: schemaRef("DealOperationKey"),
+          deal_date: { type: "string", format: "date", nullable: true },
+          aircraft_number: { type: "string", nullable: true, description: "Бортовой номер." },
+          rt_number: { type: "string", nullable: true, description: "Номер РТ." },
+          supplier_id_1c: { ...uuid, description: "ID_1C поставщика." },
+          supplier_contract_id_1c: { ...uuid, description: "ID_1C договора поставки из выбранной цены." },
+          warehouse_id_1c: { ...nullableUuid, description: "ID_1C склада поставщика; null, если для сделки склад не требуется." },
+          buyer_id_1c: { ...uuid, description: "ID_1C покупателя." },
+          buyer_contract_id_1c: { ...uuid, description: "ID_1C договора покупателя из выбранной цены." },
+          nomenclature_id_1c: { ...uuid, description: "ID_1C номенклатуры." },
+          nomenclature_type_id_1c: { ...uuid, description: "ID_1C вида номенклатуры (товар/услуга)." },
+          purchase_vat_rate_id_1c: { ...uuid, description: "ID_1C ставки НДС для покупки." },
+          purchase_currency_id_1c: { ...uuid, description: "ID_1C валюты покупки." },
+          sale_vat_rate_id_1c: { ...uuid, description: "ID_1C ставки НДС для продажи." },
+          sale_currency_id_1c: { ...uuid, description: "ID_1C валюты продажи." },
+          supplier_basis_id: { ...nullableUuid, description: "Внутренний ID базиса поставщика в приложении, не ID_1C." },
+          buyer_basis_id: { ...nullableUuid, description: "Внутренний ID базиса покупателя в приложении, не ID_1C." },
+          purchase_price_without_vat: { type: "number", nullable: true, description: "Цена покупки без НДС." },
+          sale_price_without_vat: { type: "number", nullable: true, description: "Цена продажи без НДС." },
+          quantity: { type: "string", nullable: true, description: "Десятичное количество в единице номенклатуры; пересчёт выполняет приложение." },
+          unit_code: { type: "string", nullable: true, description: "Код единицы измерения количества." },
+          document_1c: {
+            allOf: [schemaRef("DealDocument1c")],
+            nullable: true,
+            description: "Документ 1С для сопоставления при повторной выгрузке; null, если документ ещё не создан.",
+          },
+          deal_url: { type: "string", format: "uri", description: "Ссылка на сделку в приложении." },
+          version: {
+            type: "integer",
+            minimum: 0,
+            description: "Номер редакции сделки. Обязателен в POST /deals/status: передайте это значение без изменений, не вычисляйте и не увеличивайте его самостоятельно.",
+          },
+        },
+      },
+      DealExportResponse: {
+        type: "object",
+        required: ["operation_key", "operation_type", "items", "count", "limit", "offset", "has_more"],
+        properties: {
+          operation_key: schemaRef("DealOperationKey"),
+          operation_type: { type: "string", description: "Человекочитаемое название типа операции." },
+          items: { type: "array", items: schemaRef("DealExportItem") },
+          count: { type: "integer", description: "Количество элементов в текущей странице." },
+          limit: { type: "integer" },
+          offset: { type: "integer" },
+          has_more: { type: "boolean", description: "Есть ли следующая страница результатов." },
+        },
+      },
+      DealStatusUpdateRequest: {
+        type: "object",
+        required: ["operation_key", "id_web", "status", "version"],
+        properties: {
+          operation_key: schemaRef("DealOperationKey"),
+          id_web: { ...uuid, description: "Внутренний ID сделки из GET /deals." },
+          status: schemaRef("DealStatus"),
+          version: {
+            type: "integer",
+            minimum: 0,
+            description: "Обязательная редакция из GET /deals. Если сделку изменили после чтения, сервер вернёт 409 stale_deal_version; повторно запросите актуальную сделку.",
+          },
+          document_1c: {
+            allOf: [schemaRef("DealDocument1c")],
+            description: "Обязательно при status=exported; при status=posted поле можно не передавать.",
+          },
+        },
+      },
+      DealStatusUpdateResponse: {
+        type: "object",
+        required: ["operation_key", "id_web", "status", "version", "document_1c"],
+        properties: {
+          operation_key: schemaRef("DealOperationKey"),
+          id_web: uuid,
+          status: schemaRef("DealStatus"),
+          version: { type: "integer", minimum: 0 },
+          document_1c: {
+            allOf: [schemaRef("DealDocument1c")],
+            nullable: true,
+            description: "Сохранённый документ 1С или null, если его нет.",
+          },
         },
       },
     },
