@@ -30,6 +30,13 @@ export function normalizeRefuelingAbroadInput(
   }
 
   const normalized = { ...input };
+  if (Object.prototype.hasOwnProperty.call(input, "nomenclatureQuantity")) {
+    const quantity = optionalNumber(input.nomenclatureQuantity, "nomenclatureQuantity");
+    if (quantity !== null && quantity < 0) {
+      throw new RefuelingAbroadApiInputError("Количество не может быть отрицательным");
+    }
+    normalized.nomenclatureQuantity = quantity;
+  }
   if (Object.prototype.hasOwnProperty.call(input, "quantityTonnes")) {
     const tonnes = optionalNumber(input.quantityTonnes, "quantityTonnes");
     if (tonnes !== null && tonnes < 0) {

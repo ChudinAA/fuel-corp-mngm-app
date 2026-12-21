@@ -27,6 +27,12 @@ Do not automatically assign the default nomenclature item to historical prices o
 
 **How to apply:** a selected nomenclature must match prices strictly. A legacy record with no selection uses only legacy prices without nomenclature; never mix the two sets. Apply migrations additively and retain legacy columns until an explicit data migration is approved.
 
+For new deals, keep existing tonne-based economics authoritative and store the selected nomenclature unit and its corresponding quantity separately. Convert tonnes to kilograms only in that snapshot when the nomenclature is KGM; keep LTR and PCE quantities in their own units.
+
+**Why:** downstream 1C transfer needs the nomenclature's accounting unit, but changing the current deal economics would alter established margins and totals.
+
+**How to apply:** calculate and display using existing deal rules, persist the unit snapshot alongside the deal, and never backfill historical rows from current defaults.
+
 ## Product terminology and conversions
 
 Тип продукта means Керосин/ПВКЖ/Услуга and controls application defaults and price matching. Вид номенклатуры is a separate integration-only structure, not a product type. Unit conversion links one unit to another, e.g. 1 т = 1000 кг, never a unit to a nomenclature item.
@@ -51,8 +57,8 @@ Price dropdowns display only amounts and units; show the selected price's contra
 
 **How to apply:** reserve helper-line height even without contract text so selecting a contract does not shift neighboring fields. Preserve existing tariffs and historical movements with missing catalog links rather than guessing their identity.
 
-For a new price, choose the linked counterparty's latest contract or appendix by contract date, then compare numbers naturally (10 after 9). If an appendix and its parent share the newest date, prefer the appendix, regardless of the parent's number. Keep a manual selection until the counterparty changes. Refueling-abroad prices may have no contract; other new price types require one.
+For a new price, choose the linked counterparty's explicitly marked default contract; keep the latest contract/appendix fallback by contract date only for counterparties without a default. Compare appendix numbers naturally (10 after 9), prefer an appendix when dates tie, and preserve manual choices until the counterparty changes. Refueling-abroad prices may have no contract; other new price types require one.
 
-**Why:** appendices usually contain newer terms, but an international refueling price may legitimately exist without a contract.
+**Why:** an explicit default is the user's choice and must override chronology; the legacy fallback keeps old counterparties usable, and international refueling prices may legitimately exist without a contract.
 
-**How to apply:** never infer a contract for historical prices or replace a manual choice during background refresh. Validate the contract requirement consistently in UI and API. Align price controls by their actual control heights; a fixed hint height alone does not align fallback calculated fields and adjacent add buttons.
+**How to apply:** never infer a contract for historical prices or replace a manual choice during background refresh. Validate contract ownership consistently in UI and API. Align price controls by their actual control heights; a fixed hint height alone does not align fallback calculated fields and adjacent add buttons.

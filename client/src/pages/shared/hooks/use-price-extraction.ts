@@ -7,7 +7,6 @@ import {
   warehouseAverageCostRate,
   type PriceRateUnit,
 } from "../utils/price-rate";
-import { getStoredBasisPriceRate } from "../utils/basis-price-units";
 
 type WarehouseWithCostRates = Warehouse & {
   averageCostPerTonne?: string | null;
@@ -38,51 +37,11 @@ export function usePriceExtraction({
   basisId,
 }: UsePriceExtractionProps) {
   const purchaseRate = useMemo(() => {
-    // Для услуги заправки сначала проверяем тонную ставку поставщика по базису.
-    if (productType === PRODUCT_TYPE.SERVICE) {
-      if (basisId && selectedSupplier?.basisPrices) {
-        const basisPrice = selectedSupplier.basisPrices.find(
-          (bp) => bp.basisId === basisId
-        );
-        const serviceRate = basisPrice
-          ? getStoredBasisPriceRate(
-              basisPrice.servicePricePerTonne,
-            )
-          : null;
-        if (serviceRate?.value) {
-          return serviceRate;
-        }
-      }
-    }
-
-    // Для ПВКЖ сначала проверяем тонную ставку поставщика по базису.
-    if (productType === PRODUCT_TYPE.PVKJ) {
-      if (basisId && selectedSupplier?.basisPrices) {
-        const basisPrice = selectedSupplier.basisPrices.find(
-          (bp) => bp.basisId === basisId
-        );
-        const pvkjRate = basisPrice
-          ? getStoredBasisPriceRate(
-              basisPrice.pvkjPricePerTonne,
-            )
-          : null;
-        if (pvkjRate?.value) {
-          return pvkjRate;
-        }
-      }
-      // Если basis price не задана — берём со склада
-      if (isWarehouseSupplier && supplierWarehouse) {
-        return warehouseAverageCostRate(
-          supplierWarehouse.pvkjAverageCostPerTonne,
-        );
-      }
-      // Если нет basis-price и поставщик не склад — используем цену из таблицы цен (fall-through ниже)
-    }
-
-    // Для керосина со склада
     if (isWarehouseSupplier && supplierWarehouse && productType !== PRODUCT_TYPE.SERVICE) {
       return warehouseAverageCostRate(
-        supplierWarehouse.averageCostPerTonne,
+        productType === PRODUCT_TYPE.PVKJ
+          ? supplierWarehouse.pvkjAverageCostPerTonne
+          : supplierWarehouse.averageCostPerTonne,
       );
     }
 

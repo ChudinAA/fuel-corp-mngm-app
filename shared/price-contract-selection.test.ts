@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   getLatestPriceContract,
+  getDefaultPriceContract,
   getMissingPriceContractDetails,
   isPriceContractRequired,
 } from "./price-contract-selection";
@@ -66,4 +67,20 @@ test("detects missing contract number and date without rejecting the contract", 
   assert.deepEqual(getMissingPriceContractDetails({ contractNumber: "  ", contractDate: "2026-01-01" }), ["номер"]);
   assert.deepEqual(getMissingPriceContractDetails({ contractNumber: "A-1", contractDate: "" }), ["дата"]);
   assert.deepEqual(getMissingPriceContractDetails({ contractNumber: "A-1", contractDate: new Date("2026-01-01") }), []);
+});
+
+test("explicitly marked default contract takes precedence over the latest contract", () => {
+  const contracts = [
+    { id: "older", contractDate: "2025-01-01", isDefault: true },
+    { id: "newer", contractDate: "2026-01-01", isDefault: false },
+  ];
+  assert.equal(getDefaultPriceContract(contracts)?.id, "older");
+});
+
+test("latest contract remains the compatibility fallback without a default", () => {
+  const contracts = [
+    { id: "older", contractDate: "2025-01-01" },
+    { id: "newer", contractDate: "2026-01-01" },
+  ];
+  assert.equal(getDefaultPriceContract(contracts)?.id, "newer");
 });

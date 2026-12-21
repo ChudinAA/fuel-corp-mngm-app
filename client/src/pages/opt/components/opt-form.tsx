@@ -178,10 +178,21 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
     const selectedNomenclature = nomenclatureList.find((item) => item.id === watchNomenclatureId);
     const nomenclatureUnitCode = selectedNomenclature?.unitInternationalCode || "";
     useEffect(() => {
-      if (watchProductType === PRODUCT_TYPE.SERVICE && nomenclatureUnitCode.toUpperCase() === "PCE") {
+      if (
+        watchProductType === PRODUCT_TYPE.SERVICE &&
+        ["PCE", "LTR", "KGM", "TNE"].includes(nomenclatureUnitCode.toUpperCase())
+      ) {
         form.setValue("inputMode", "tonnes", { shouldDirty: true });
-        form.setValue("quantityLiters", "", { shouldDirty: true });
-        form.setValue("quantityTonnes", "0", { shouldDirty: true });
+        if (["PCE", "LTR"].includes(nomenclatureUnitCode.toUpperCase())) {
+          form.setValue("quantityTonnes", "0", { shouldDirty: true });
+        }
+        form.setValue("density", "", { shouldDirty: true });
+        if (nomenclatureUnitCode.toUpperCase() === "PCE") {
+          form.setValue("quantityLiters", "", { shouldDirty: true });
+        }
+        if (["KGM", "TNE"].includes(nomenclatureUnitCode.toUpperCase())) {
+          form.setValue("quantityLiters", "", { shouldDirty: true });
+        }
         setInputMode("tonnes");
       }
     }, [watchProductType, nomenclatureUnitCode, form]);
@@ -253,8 +264,6 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
       quantityLiters: watchLiters || "",
       density: watchDensity || "",
       quantityTonnes: watchTonnes || "",
-      nomenclatureUnitCode,
-      nomenclatureQuantity: watchNomenclatureQuantity || "",
       isWarehouseSupplier,
       supplierWarehouse,
       basisId: watchBasisId || "",
@@ -519,7 +528,7 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
           selectedSalePriceId,
           purchasePrices,
           salePrices,
-          isWarehouseSupplier,
+          isWarehouseSupplier && data.productType !== PRODUCT_TYPE.SERVICE,
         );
         const {
           quantityTonnes: _quantityTonnes,
@@ -649,7 +658,7 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
           selectedSalePriceId,
           purchasePrices,
           salePrices,
-          isWarehouseSupplier,
+          isWarehouseSupplier && data.productType !== PRODUCT_TYPE.SERVICE,
         );
         const existingDeal =
           editData?.id === data.id && !editData.isDraft && !data.isDraft
@@ -846,8 +855,16 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
       // Если это не черновик, выполняем полную валидацию
       if (!isDraft) {
         // Проверяем наличие количества
-        if (finalTonnes <= 0) {
-          showError("Укажите корректную массу в тоннах или объём в литрах с плотностью.");
+        const unitCode = nomenclatureUnitCode.toUpperCase();
+        const quantityValid = unitCode === "PCE"
+          ? Number(watchNomenclatureQuantity || 0) > 0
+          : unitCode === "LTR"
+            ? Number(watchLiters || 0) > 0
+            : finalTonnes > 0;
+        if (!quantityValid) {
+          showError(watchProductType === PRODUCT_TYPE.SERVICE
+            ? "Укажите количество услуги."
+            : "Укажите корректную массу в тоннах или объём в литрах с плотностью.");
           return;
         }
 
@@ -857,12 +874,12 @@ export const OptForm = forwardRef<OptFormHandle, OptFormProps>(
         }
 
         // Проверяем налич �е ошибок в ценах
-        if (!isWarehouseSupplier && purchasePricePerTonne === null) {
+        if (purchaseAmount === null) {
           showError("Не указана цена покупки. Выберите цену из списка или проверьте настройки поставщика и базиса.");
           return;
         }
 
-        if (salePricePerTonne === null) {
+        if (saleAmount === null) {
           showError("Не указана цена продажи. Выберите цену из списка или проверьте настройки покупателя.");
           return;
         }

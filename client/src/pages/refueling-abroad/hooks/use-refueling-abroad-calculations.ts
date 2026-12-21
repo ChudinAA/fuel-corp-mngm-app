@@ -23,6 +23,8 @@ interface UseRefuelingAbroadCalculationsProps {
   quantityLiters: string;
   density: string;
   quantityTonnes: string;
+  nomenclatureUnitCode?: string;
+  nomenclatureQuantity?: string;
   purchaseExchangeRate: number;
   saleExchangeRate: number;
   purchasePrices: Price[];
@@ -41,6 +43,8 @@ export function useRefuelingAbroadCalculations({
   quantityLiters,
   density,
   quantityTonnes,
+  nomenclatureUnitCode,
+  nomenclatureQuantity,
   purchaseExchangeRate,
   saleExchangeRate,
   salePrices,
@@ -53,7 +57,10 @@ export function useRefuelingAbroadCalculations({
   initialPurchaseAmountUsd = 0,
   initialSaleAmountUsd = 0,
 }: UseRefuelingAbroadCalculationsProps) {
-  const finalTonnes =
+  const isService = productType === "service";
+  const isPieceService = isService && nomenclatureUnitCode?.toUpperCase() === "PCE";
+  const isLiterService = isService && nomenclatureUnitCode?.toUpperCase() === "LTR";
+  const finalTonnes = isPieceService || isLiterService ? 0 :
     calculateRefuelingMassTonnes(
       inputMode,
       inputMode === "liters" ? quantityLiters : quantityTonnes,
@@ -111,13 +118,29 @@ export function useRefuelingAbroadCalculations({
     [salePrice, inputMode, density, salePriceUnit],
   );
 
+  const serviceQuantity = isPieceService
+    ? Number(nomenclatureQuantity || 0)
+    : isLiterService
+      ? Number(quantityLiters || 0)
+      : null;
+  const serviceUnit = isPieceService ? "piece" : isLiterService ? "liter" : null;
   const purchaseAmountUsd = useMemo(() => {
+    if (serviceQuantity !== null && purchasePriceUnit === serviceUnit) {
+      return purchasePrice === null || !Number.isFinite(serviceQuantity)
+        ? null
+        : purchasePrice * serviceQuantity;
+    }
     return calculateRefuelingAmount(purchasePricePerTonne, finalTonnes);
-  }, [purchasePricePerTonne, finalTonnes]);
+  }, [serviceQuantity, serviceUnit, purchasePriceUnit, purchasePrice, purchasePricePerTonne, finalTonnes]);
 
   const saleAmountUsd = useMemo(() => {
+    if (serviceQuantity !== null && salePriceUnit === serviceUnit) {
+      return salePrice === null || !Number.isFinite(serviceQuantity)
+        ? null
+        : salePrice * serviceQuantity;
+    }
     return calculateRefuelingAmount(salePricePerTonne, finalTonnes);
-  }, [salePricePerTonne, finalTonnes]);
+  }, [serviceQuantity, serviceUnit, salePriceUnit, salePrice, salePricePerTonne, finalTonnes]);
   const purchaseVatRateId = purchaseVat.vatRateId;
   const purchaseVatRate = purchaseVat.vatRate;
   const saleVatRateId = saleVat.vatRateId;

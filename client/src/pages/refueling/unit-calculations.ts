@@ -20,6 +20,16 @@ export function formatRefuelingPriceOption(
     const formatted = price === null ? "—" : new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(price);
     return `${formatted} ${currency}/шт.`;
   }
+  if (unit === "liter") {
+    const parsedDensity = parseFinite(density);
+    if (parsedDensity === null || parsedDensity <= 0) {
+      const formatted = price === null ? "—" : new Intl.NumberFormat("ru-RU", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(price);
+      return `${formatted} ${currency}/л`;
+    }
+  }
   const pricePerTonne = calculateRefuelingPricePerTonne(
     sourcePrice,
     inputMode,

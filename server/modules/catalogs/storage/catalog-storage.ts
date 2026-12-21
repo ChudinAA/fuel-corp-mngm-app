@@ -2,6 +2,7 @@ import {
   and,
   asc,
   count,
+  desc,
   eq,
   exists,
   ilike,
@@ -501,11 +502,13 @@ export class CatalogStorage {
       if (owner && data.isDefault) {
         await this.clearOtherContractDefaults(tx, owner, row.id);
       } else if (owner) {
-        const ownerColumn = this.ownerColumn(owner.type);
-        const active = await tx.select({ id: counterpartyContracts.id })
+        const active = await tx.select({
+          id: counterpartyContracts.id,
+          isDefault: counterpartyContracts.isDefault,
+        })
           .from(counterpartyContracts)
-          .where(and(eq(ownerColumn, owner.id), isNull(counterpartyContracts.deletedAt)));
-        if (active.length === 1) {
+          .where(and(eq(this.ownerColumn(owner.type), owner.id), isNull(counterpartyContracts.deletedAt)));
+        if (active.length === 1 || !active.some((contract) => contract.isDefault)) {
           const [updated] = await tx.update(counterpartyContracts)
             .set({ isDefault: true })
             .where(eq(counterpartyContracts.id, row.id))
@@ -528,11 +531,37 @@ export class CatalogStorage {
       if (owner) {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('contract-default'), hashtext(${`${owner.type}:${owner.id}`}))`);
       }
-      if (owner && data.isDefault === true) {
+      const updateData = { ...data };
+      if (owner && data.isDefault === false) {
+        const active = await tx.select({ id: counterpartyContracts.id })
+          .from(counterpartyContracts)
+          .where(and(eq(this.ownerColumn(owner.type), owner.id), isNull(counterpartyContracts.deletedAt)));
+        if (active.length <= 1) {
+          updateData.isDefault = true;
+        } else if (current.isDefault) {
+          const otherContracts = await tx.select({
+            id: counterpartyContracts.id,
+            isDefault: counterpartyContracts.isDefault,
+          }).from(counterpartyContracts)
+            .where(and(
+              eq(this.ownerColumn(owner.type), owner.id),
+              ne(counterpartyContracts.id, id),
+              isNull(counterpartyContracts.deletedAt),
+            ))
+            .orderBy(desc(counterpartyContracts.contractDate), desc(counterpartyContracts.createdAt));
+          const nextDefault = otherContracts.find((contract: { isDefault: boolean }) => contract.isDefault) ?? otherContracts[0];
+          if (nextDefault) {
+            await tx.update(counterpartyContracts).set({ isDefault: true })
+              .where(eq(counterpartyContracts.id, nextDefault.id));
+          }
+          updateData.isDefault = false;
+        }
+      }
+      if (owner && updateData.isDefault === true) {
         await this.clearOtherContractDefaults(tx, owner, id);
       }
       const [row] = await tx.update(counterpartyContracts)
-        .set({ ...data, updatedAt: new Date().toISOString() })
+        .set({ ...updateData, updatedAt: new Date().toISOString() })
         .where(eq(counterpartyContracts.id, id))
         .returning();
       return row;
@@ -626,20 +655,56 @@ export class CatalogStorage {
   }
 
   async deleteContract(id: string, userId: string) {
-    const [row] = await db
-      .update(counterpartyContracts)
-      .set({ deletedAt: new Date().toISOString(), deletedById: userId })
-      .where(and(eq(counterpartyContracts.id, id), isNull(counterpartyContracts.deletedAt)))
-      .returning();
-    return row;
+    return db.transaction(async (tx) => {
+      const [current] = await tx.select().from(counterpartyContracts)
+        .where(and(eq(counterpartyContracts.id, id), isNull(counterpartyContracts.deletedAt)))
+        .limit(1).for("update");
+      if (!current) return undefined;
+      const owner = this.getOwner(current);
+      if (owner) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('contract-default'), hashtext(${`${owner.type}:${owner.id}`}))`);
+      }
+      const [row] = await tx.update(counterpartyContracts)
+        .set({ deletedAt: new Date().toISOString(), deletedById: userId, isDefault: false })
+        .where(eq(counterpartyContracts.id, id))
+        .returning();
+      if (owner) {
+        const remaining = await tx.select({
+          id: counterpartyContracts.id,
+          isDefault: counterpartyContracts.isDefault,
+        })
+          .from(counterpartyContracts)
+          .where(and(eq(this.ownerColumn(owner.type), owner.id), isNull(counterpartyContracts.deletedAt)))
+          .orderBy(desc(counterpartyContracts.contractDate), desc(counterpartyContracts.createdAt));
+        if (remaining.length > 0 && !remaining.some((contract) => contract.isDefault)) {
+          await tx.update(counterpartyContracts).set({ isDefault: true })
+            .where(eq(counterpartyContracts.id, remaining[0].id));
+        }
+      }
+      return row;
+    });
   }
 
   async restoreContract(id: string, _oldData?: any, userId?: string, transaction: any = db) {
     const [row] = await transaction
       .update(counterpartyContracts)
-      .set({ deletedAt: null, deletedById: null, updatedAt: new Date().toISOString(), updatedById: userId })
+      .set({ deletedAt: null, deletedById: null, updatedAt: new Date().toISOString(), updatedById: userId, isDefault: false })
       .where(eq(counterpartyContracts.id, id))
       .returning();
+    const owner = row ? this.getOwner(row) : null;
+    if (owner) {
+      const active = await transaction.select({
+        id: counterpartyContracts.id,
+        isDefault: counterpartyContracts.isDefault,
+      })
+        .from(counterpartyContracts)
+        .where(and(eq(this.ownerColumn(owner.type), owner.id), isNull(counterpartyContracts.deletedAt)))
+        .orderBy(desc(counterpartyContracts.contractDate), desc(counterpartyContracts.createdAt));
+      if (active.length > 0 && !active.some((contract: { isDefault: boolean }) => contract.isDefault)) {
+        await transaction.update(counterpartyContracts).set({ isDefault: true })
+          .where(eq(counterpartyContracts.id, active[0].id));
+      }
+    }
     return row;
   }
 

@@ -18,16 +18,74 @@ interface VolumeInputSectionProps {
   form: UseFormReturn<RefuelingFormData>;
   setInputMode: (mode: "liters" | "tonnes") => void;
   calculatedTonnes: number;
+  nomenclatureUnitCode?: string;
 }
 
 export function VolumeInputSection({
   form,
   setInputMode,
   calculatedTonnes,
+  nomenclatureUnitCode,
 }: VolumeInputSectionProps) {
   const watchLiters = form.watch("quantityLiters");
   const watchDensity = form.watch("density");
   const inputMode = form.watch("inputMode");
+  if (form.watch("productType") === "service" && ["KGM", "TNE"].includes(nomenclatureUnitCode?.toUpperCase() || "")) {
+    return (
+      <Card>
+        <CardHeader className="pb-4"><CardTitle className="text-lg">Количество услуги</CardTitle></CardHeader>
+        <CardContent>
+          <FormField control={form.control} name="quantityTonnes" render={({ field }) => (
+            <FormItem className="max-w-sm">
+              <FormLabel>Количество (т)</FormLabel>
+              <FormControl><Input type="number" min="0" step="0.00001" {...field} value={field.value ?? ""} /></FormControl>
+              <FormMessage />
+            </FormItem>
+          )} />
+        </CardContent>
+      </Card>
+    );
+  }
+  if (form.watch("productType") === "service" && nomenclatureUnitCode?.toUpperCase() === "LTR") {
+    return (
+      <Card>
+        <CardHeader className="pb-4"><CardTitle className="text-lg">Количество услуги</CardTitle></CardHeader>
+        <CardContent>
+          <FormField
+            control={form.control}
+            name="quantityLiters"
+            render={({ field }) => (
+              <FormItem className="max-w-sm">
+                <FormLabel>Количество (л)</FormLabel>
+                <FormControl><Input type="number" min="0" step="0.01" {...field} value={field.value ?? ""} /></FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </CardContent>
+      </Card>
+    );
+  }
+  if (form.watch("productType") === "service" && nomenclatureUnitCode?.toUpperCase() === "PCE") {
+    return (
+      <Card>
+        <CardHeader className="pb-4"><CardTitle className="text-lg">Количество услуги</CardTitle></CardHeader>
+        <CardContent>
+          <FormField
+            control={form.control}
+            name="nomenclatureQuantity"
+            render={({ field }) => (
+              <FormItem className="max-w-sm">
+                <FormLabel>Количество (шт.)</FormLabel>
+                <FormControl><Input type="number" min="0" step="1" {...field} value={field.value ?? ""} /></FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card>

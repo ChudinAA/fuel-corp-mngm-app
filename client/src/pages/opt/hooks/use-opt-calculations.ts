@@ -73,7 +73,8 @@ export function useOptCalculations({
   initialSaleAmount = 0,
 }: UseOptCalculationsProps) {
   const isPieceService = productType === PRODUCT_TYPE.SERVICE && nomenclatureUnitCode?.toUpperCase() === "PCE";
-  const finalTonnes = isPieceService ? 0 : calculateOptTonnes({
+  const isLiterService = productType === PRODUCT_TYPE.SERVICE && nomenclatureUnitCode?.toUpperCase() === "LTR";
+  const finalTonnes = isPieceService || isLiterService ? 0 : calculateOptTonnes({
     inputMode,
     quantityTonnes,
     quantityLiters,
@@ -113,18 +114,21 @@ export function useOptCalculations({
   const purchaseVat = useSelectedPriceVat(purchasePrices, selectedPurchasePriceId);
   const saleVat = useSelectedPriceVat(salePrices, selectedSalePriceId);
 
+  const useWarehouseCost = isWarehouseSupplier &&
+    productType !== PRODUCT_TYPE.SERVICE &&
+    warehousePricePerTonneAtDate !== null;
   const purchasePriceUnit =
-    isWarehouseSupplier && warehousePricePerTonneAtDate !== null
+    useWarehouseCost
       ? "tonne"
       : extractedPurchasePriceUnit;
   const salePriceUnit = extractedSalePriceUnit;
 
   const rawPurchasePrice =
-    isWarehouseSupplier && warehousePricePerTonneAtDate !== null
+    useWarehouseCost
       ? warehousePricePerTonneAtDate
       : extractedPurchasePrice;
   const purchasePricePerTonne =
-    isWarehouseSupplier && warehousePricePerTonneAtDate !== null
+    useWarehouseCost
       ? warehousePricePerTonneAtDate
       : contractPricePerTonne(rawPurchasePrice, purchasePriceUnit, density);
   const salePricePerTonne = contractPricePerTonne(
@@ -138,7 +142,7 @@ export function useOptCalculations({
     purchasePriceUnit === "liter" && !validDensity;
   const salePriceRequiresDensity = salePriceUnit === "liter" && !validDensity;
   const priceRequiresDensity =
-    purchasePriceRequiresDensity || salePriceRequiresDensity;
+    !isLiterService && (purchasePriceRequiresDensity || salePriceRequiresDensity);
 
   // Получение стоимости доставки с гибким поиском тарифа по приоритету:
   // 1. Самовывоз (noDeliveryRequired) → 0
@@ -236,26 +240,31 @@ export function useOptCalculations({
         ? Number(matchedDeliveryCost.costPerTonne) * finalTonnes
         : null;
 
-  const pieceQuantity = Number(nomenclatureQuantity || 0);
-  const purchaseAmount = isPieceService && purchasePriceUnit === "piece"
-    ? Number.isFinite(pieceQuantity) && pieceQuantity >= 0 && rawPurchasePrice !== null
-      ? rawPurchasePrice * pieceQuantity
+  const directServiceQuantity = isPieceService
+    ? Number(nomenclatureQuantity || 0)
+    : isLiterService
+      ? Number(quantityLiters || 0)
+      : null;
+  const directServiceUnit = isPieceService ? "piece" : isLiterService ? "liter" : null;
+  const purchaseAmount = directServiceQuantity !== null && purchasePriceUnit === directServiceUnit
+    ? Number.isFinite(directServiceQuantity) && directServiceQuantity >= 0 && rawPurchasePrice !== null
+      ? rawPurchasePrice * directServiceQuantity
       : null
     : purchasePricePerTonne !== null && finalTonnes > 0
       ? purchasePricePerTonne * finalTonnes
       : null;
-  const saleAmount = isPieceService && salePriceUnit === "piece"
-    ? Number.isFinite(pieceQuantity) && pieceQuantity >= 0 && extractedSalePrice !== null
-      ? extractedSalePrice * pieceQuantity
+  const saleAmount = directServiceQuantity !== null && salePriceUnit === directServiceUnit
+    ? Number.isFinite(directServiceQuantity) && directServiceQuantity >= 0 && extractedSalePrice !== null
+      ? extractedSalePrice * directServiceQuantity
       : null
     : salePricePerTonne !== null && finalTonnes > 0
       ? salePricePerTonne * finalTonnes
       : null;
-  const purchaseVatRateId = isWarehouseSupplier ? null : purchaseVat.vatRateId;
-  const purchaseVatRate = isWarehouseSupplier ? null : purchaseVat.vatRate;
+  const purchaseVatRateId = useWarehouseCost ? null : purchaseVat.vatRateId;
+  const purchaseVatRate = useWarehouseCost ? null : purchaseVat.vatRate;
   const purchaseVatAmount = purchaseAmount === null
     ? null
-    : isWarehouseSupplier
+    : useWarehouseCost
       ? (warehouseVatPerTonneAtDate ?? 0) * finalTonnes
       : amountOfVat(purchaseAmount, purchaseVatRate);
   const saleVatRateId = saleVat.vatRateId;

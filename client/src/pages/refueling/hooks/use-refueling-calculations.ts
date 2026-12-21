@@ -98,7 +98,8 @@ export function useRefuelingCalculations({
 }: UseRefuelingCalculationsProps) {
   const quantityInput = inputMode === "liters" ? quantityLiters : quantityTonnes;
   const isPieceService = productType === PRODUCT_TYPE.SERVICE && nomenclatureUnitCode?.toUpperCase() === "PCE";
-  const finalTonnes = isPieceService ? 0 :
+  const isLiterService = productType === PRODUCT_TYPE.SERVICE && nomenclatureUnitCode?.toUpperCase() === "LTR";
+  const finalTonnes = isPieceService || isLiterService ? 0 :
     calculateRefuelingMassTonnes(inputMode, quantityInput, density) ?? 0;
   const normalizedInitialQuantityTonnes = Math.max(
     0,
@@ -198,28 +199,17 @@ export function useRefuelingCalculations({
     return Number.isFinite(rate) ? rate : null;
   }, [isLikMode, equipmentData, isEquipmentLoading]);
 
-  // Если поставщик задал basis-specific pvkjPrice, используем его напрямую (как для SERVICE)
-  const hasBasisPvkjPrice = useMemo(() => {
-    if (productType !== PRODUCT_TYPE.PVKJ || !selectedBasisId || !selectedSupplier?.basisPrices) return false;
-    const bp = selectedSupplier.basisPrices.find((b) => b.basisId === selectedBasisId);
-    const rate = bp
-      ? getStoredBasisPriceRate(bp.pvkjPricePerTonne)
-      : null;
-    return !!rate?.value;
-  }, [productType, selectedBasisId, selectedSupplier]);
-
   const purchasePrice = useMemo(() => {
-    // LIK mode: cost comes from the selected equipment (СЗ) average cost at refueling date
-    // (не применяется для SERVICE и для PVKJ с basis price)
-    if (isLikMode && productType !== PRODUCT_TYPE.SERVICE && !hasBasisPvkjPrice) {
+    // LIK mode: cost comes from the selected equipment (СЗ) average cost at refueling date.
+    if (isLikMode && productType !== PRODUCT_TYPE.SERVICE) {
       return equipmentPriceAtDate !== null ? equipmentPriceAtDate : extractedPurchasePrice;
     }
-    // Warehouse supplier override (не применяется для SERVICE и PVKJ с basis price)
-    if (isWarehouseSupplier && productType !== PRODUCT_TYPE.SERVICE && !hasBasisPvkjPrice) {
+    // Warehouse supplier cost remains authoritative for fuel and PVKJ.
+    if (isWarehouseSupplier && productType !== PRODUCT_TYPE.SERVICE) {
       return warehousePriceAtDate !== null ? warehousePriceAtDate : extractedPurchasePrice;
     }
     return extractedPurchasePrice;
-  }, [isLikMode, isWarehouseSupplier, productType, hasBasisPvkjPrice, equipmentPriceAtDate, warehousePriceAtDate, extractedPurchasePrice]);
+  }, [isLikMode, isWarehouseSupplier, productType, equipmentPriceAtDate, warehousePriceAtDate, extractedPurchasePrice]);
 
   const isRechargeActive =
     (isPriceRecharge && productType === PRODUCT_TYPE.SERVICE) ||
@@ -241,12 +231,10 @@ export function useRefuelingCalculations({
   const equipmentCostSelected =
     isLikMode &&
     productType !== PRODUCT_TYPE.SERVICE &&
-    !hasBasisPvkjPrice &&
     equipmentPriceAtDate !== null;
   const warehouseCostSelected =
     isWarehouseSupplier &&
     productType !== PRODUCT_TYPE.SERVICE &&
-    !hasBasisPvkjPrice &&
     warehousePriceAtDate !== null;
   const purchasePriceUnit: RefuelingPriceUnit = equipmentCostSelected
     ? "tonne"
@@ -277,111 +265,79 @@ export function useRefuelingCalculations({
     salePricePerTonne,
     finalTonnes,
   );
+  const directServiceQuantity = isPieceService
+    ? Number.parseFloat(nomenclatureQuantity || "0")
+    : isLiterService
+      ? Number.parseFloat(quantityLiters || "0")
+      : null;
+  const directServiceUnit = isPieceService ? "piece" : isLiterService ? "liter" : null;
+  const piecePurchaseAmount =
+    directServiceQuantity !== null && purchasePrice !== null &&
+    purchasePriceUnit === directServiceUnit && Number.isFinite(directServiceQuantity)
+      ? purchasePrice * directServiceQuantity
+      : null;
+  const pieceSaleAmount =
+    directServiceQuantity !== null && salePrice !== null &&
+    salePriceUnit === directServiceUnit && Number.isFinite(directServiceQuantity)
+      ? salePrice * directServiceQuantity
+      : null;
+  const effectivePurchaseAmount = piecePurchaseAmount ?? purchaseAmount;
+  const effectiveBaseSaleAmount = pieceSaleAmount ?? baseSaleAmount;
   const warehouseVatPerTonne = Number(
     (warehouseData as { averageVatPerTonne?: string | number } | null)?.averageVatPerTonne ?? 0,
   );
   const purchaseVatRateId = warehouseCostSelected || equipmentCostSelected ? null : purchaseVat.vatRateId;
   const purchaseVatRate = warehouseCostSelected || equipmentCostSelected ? null : purchaseVat.vatRate;
-  const purchaseVatAmount = purchaseAmount === null
+  const purchaseVatAmount = effectivePurchaseAmount === null
     ? null
     : warehouseCostSelected && Number.isFinite(warehouseVatPerTonne)
       ? warehouseVatPerTonne * finalTonnes
       : equipmentCostSelected
         ? 0
-        : amountOfVat(purchaseAmount, purchaseVatRate);
+        : amountOfVat(effectivePurchaseAmount, purchaseVatRate);
   const effectiveSaleVatRateId = isRechargeActive ? purchaseVatRateId : saleVat.vatRateId;
   const effectiveSaleVatRate = isRechargeActive ? purchaseVatRate : saleVat.vatRate;
-  const saleVatAmount = baseSaleAmount === null
+  const saleVatAmount = effectiveBaseSaleAmount === null
     ? null
     : isRechargeActive && warehouseCostSelected
       ? (Number.isFinite(warehouseVatPerTonne) ? warehouseVatPerTonne * finalTonnes : 0)
       : isRechargeActive && equipmentCostSelected
         ? 0
-        : amountOfVat(baseSaleAmount, effectiveSaleVatRate);
+        : amountOfVat(effectiveBaseSaleAmount, effectiveSaleVatRate);
 
-  // Use the supplier's authoritative ₽/т rate.
-  const storedAgentFeeRate = useMemo(() => {
-    if (selectedBasisId && selectedSupplier?.basisPrices) {
-      const basisPrice = selectedSupplier.basisPrices.find(
-        (bp) => bp.basisId === selectedBasisId
-      );
-      if (basisPrice) {
-        return getStoredBasisPriceRate(
-          basisPrice.agentFeePerTonne,
-        );
-      }
-    }
-    return null;
-  }, [selectedSupplier, selectedBasisId]);
-
-  const agentFeeRatePerTonne = calculateRefuelingPricePerTonne(
-    storedAgentFeeRate?.value ?? 0,
-    "tonnes",
-    density,
-    storedAgentFeeRate?.unit ?? "tonne",
-  ) ?? 0;
+  const agentFeeRatePerTonne = initialAgentFeeRatePerTonne;
 
   const agentFee = useMemo(() => {
     return agentFeeRatePerTonne > 0 && finalTonnes > 0
       ? agentFeeRatePerTonne * finalTonnes
-      : 0;
-  }, [agentFeeRatePerTonne, finalTonnes]);
+      : initialAgentFee;
+  }, [agentFeeRatePerTonne, finalTonnes, initialAgentFee]);
 
-  // Флаг: настроена ли "Прочая услуга" для выбранного базиса (для немедленного отображения)
-  const hasOtherService = useMemo(() => {
-    if (!selectedBasisId || !selectedSupplier?.basisPrices) return false;
-    const bp = selectedSupplier.basisPrices.find((b) => b.basisId === selectedBasisId);
-    return !!(bp?.otherServiceType && bp?.otherServiceValue);
-  }, [selectedSupplier, selectedBasisId]);
-
-  // Данные прочей услуги из настроек базиса поставщика
-  const otherServiceBasisData = useMemo(() => {
-    if (!selectedBasisId || !selectedSupplier?.basisPrices) return null;
-    const bp = selectedSupplier.basisPrices.find((b) => b.basisId === selectedBasisId);
-    if (!bp?.otherServiceType || !bp?.otherServiceValue) return null;
-    return bp;
-  }, [selectedSupplier, selectedBasisId]);
-
-  const otherServiceName = useMemo(() => {
-    return (otherServiceBasisData as any)?.otherServiceName || null;
-  }, [otherServiceBasisData]);
-
-  const otherServiceType = useMemo(() => {
-    return otherServiceBasisData?.otherServiceType || null;
-  }, [otherServiceBasisData]);
-
-  const otherServiceQuantity = useMemo(() => {
-    return (otherServiceBasisData as any)?.otherServiceQuantity || null;
-  }, [otherServiceBasisData]);
-
-  const otherServiceFee = useMemo(() => {
-    if (!otherServiceBasisData) return 0;
-    const val = parseFloat(otherServiceBasisData.otherServiceValue!);
-    if (isNaN(val) || val <= 0) return 0;
-    if (otherServiceBasisData.otherServiceType === "royalty_per_ton") return finalTonnes > 0 ? val * finalTonnes : 0;
-    if (otherServiceBasisData.otherServiceType === "percent_of_amount") return (baseSaleAmount !== null && baseSaleAmount > 0) ? baseSaleAmount * val / 100 : 0;
-    if (otherServiceBasisData.otherServiceType === "fixed") {
-      const qty = otherServiceQuantity ? parseFloat(otherServiceQuantity) : 1;
-      return val * (isNaN(qty) || qty <= 0 ? 1 : qty);
-    }
-    return 0;
-  }, [otherServiceBasisData, otherServiceQuantity, finalTonnes, baseSaleAmount]);
+  const otherServiceName = initialOtherServiceName;
+  const otherServiceType = initialOtherServiceType;
+  const otherServiceQuantity = initialOtherServiceQuantity == null
+    ? null
+    : String(initialOtherServiceQuantity);
+  const hasOtherService = Boolean(
+    initialOtherServiceName || initialOtherServiceType || initialOtherServiceFee,
+  );
+  const otherServiceFee = initialOtherServiceFee;
 
   // Эффективные суммы с учётом чекбоксов включения
   const effectiveAgentFee = isAgentFeeEnabled ? agentFee : 0;
   const effectiveOtherServiceFee = isOtherServiceEnabled ? otherServiceFee : 0;
   const saleAmount =
-    baseSaleAmount !== null
-      ? baseSaleAmount +
+    effectiveBaseSaleAmount !== null
+      ? effectiveBaseSaleAmount +
         (isRechargeActive
           ? effectiveAgentFee + effectiveOtherServiceFee
           : 0)
       : null;
 
-  const netPurchaseAmount = amountOfStoredVat(purchaseAmount, purchaseVatAmount);
+  const netPurchaseAmount = amountOfStoredVat(effectivePurchaseAmount, purchaseVatAmount);
   const netSaleAmount = amountOfStoredVat(saleAmount, saleVatAmount);
   const rawProfit =
-    purchaseAmount !== null && saleAmount !== null
+    effectivePurchaseAmount !== null && saleAmount !== null
       ? netSaleAmount - netPurchaseAmount - effectiveAgentFee - effectiveOtherServiceFee
       : null;
   const profit =
@@ -392,11 +348,6 @@ export function useRefuelingCalculations({
     message: string;
   } => {
     if (productType === PRODUCT_TYPE.SERVICE) {
-      return { status: "ok", message: "—" };
-    }
-
-    // Если для ПВКЖ задана цена поставщика — склад не используется как источник
-    if (productType === PRODUCT_TYPE.PVKJ && hasBasisPvkjPrice) {
       return { status: "ok", message: "—" };
     }
 
@@ -488,7 +439,7 @@ export function useRefuelingCalculations({
     salePriceUnit,
     purchasePricePerTonne,
     salePricePerTonne,
-    purchaseAmount,
+    purchaseAmount: effectivePurchaseAmount,
     purchaseVatRateId,
     purchaseVatRate,
     purchaseVatAmount,

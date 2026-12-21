@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   calculateRefuelingPricePerTonne,
   calculateRefuelingMassTonnes,
+  calculateRefuelingPieceAmount,
+  formatRefuelingPriceOption,
 } from "./unit-calculations";
 
 test("refueling uses tonne rates directly", () => {
@@ -16,4 +18,15 @@ test("refueling computes authoritative mass in tonnes", () => {
 
 test("refueling converts per-liter rates using the deal density", () => {
   assert.equal(calculateRefuelingPricePerTonne(12.5, "liters", 0.8, "liter"), 15625);
+});
+
+test("piece prices stay per piece and multiply by the entered service count", () => {
+  assert.equal(calculateRefuelingPricePerTonne(250, "tonnes", null, "piece"), null);
+  assert.equal(calculateRefuelingPieceAmount(250, 3), 750);
+  assert.match(formatRefuelingPriceOption(250, "tonnes", null, "₽", "piece"), /₽\/шт\./);
+});
+
+test("liter-denominated services remain usable without a density conversion", () => {
+  assert.equal(calculateRefuelingPricePerTonne(12.5, "tonnes", null, "liter"), null);
+  assert.match(formatRefuelingPriceOption(12.5, "tonnes", null, "₽", "liter"), /₽\/л/);
 });

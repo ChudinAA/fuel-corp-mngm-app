@@ -23,6 +23,7 @@ import {
   RefuelingAbroadApiInputError,
   normalizeRefuelingAbroadInput,
 } from "../refueling-abroad-input-validation";
+import { withNomenclatureUnitSnapshot } from "../../catalogs/nomenclature-unit-snapshot";
 
 /** Строит полную метку сделки для записей аудита — в формате entity summary */
 async function buildDealLabel(refuelingId: string): Promise<string> {
@@ -201,7 +202,7 @@ export function registerRefuelingAbroadRoutes(app: Express) {
     }),
     async (req, res) => {
       try {
-        const validatedData = insertRefuelingAbroadSchema.parse(
+        let validatedData = insertRefuelingAbroadSchema.parse(
           normalizeRefuelingAbroadInput(req.body),
         );
         const nomenclatureError = await getOperationNomenclatureError(
@@ -210,6 +211,17 @@ export function registerRefuelingAbroadRoutes(app: Express) {
         );
         if (nomenclatureError) {
           return res.status(400).json({ message: nomenclatureError });
+        }
+        if (validatedData.nomenclatureId) {
+          validatedData = {
+            ...validatedData,
+            ...await withNomenclatureUnitSnapshot(
+              validatedData as Parameters<typeof withNomenclatureUnitSnapshot>[0],
+              (id) => storage.catalogs.getNomenclatureUnitInfo(id),
+            ),
+          } as typeof validatedData;
+        } else {
+          validatedData = { ...validatedData, nomenclatureUnitCode: null, nomenclatureQuantity: null };
         }
         const userId = req.session.userId?.toString();
         const item = await refuelingAbroadStorage.create(validatedData, userId);
@@ -268,7 +280,7 @@ export function registerRefuelingAbroadRoutes(app: Express) {
     }),
     async (req, res) => {
       try {
-        const validatedData = insertRefuelingAbroadSchema.parse(
+        let validatedData = insertRefuelingAbroadSchema.parse(
           normalizeRefuelingAbroadInput(req.body),
         );
         const current = await refuelingAbroadStorage.getById(req.params.id);
@@ -283,6 +295,17 @@ export function registerRefuelingAbroadRoutes(app: Express) {
           );
         if (nomenclatureError) {
           return res.status(400).json({ message: nomenclatureError });
+        }
+        if (validatedData.nomenclatureId) {
+          validatedData = {
+            ...validatedData,
+            ...await withNomenclatureUnitSnapshot(
+              { ...current, ...validatedData } as Parameters<typeof withNomenclatureUnitSnapshot>[0],
+              (id) => storage.catalogs.getNomenclatureUnitInfo(id),
+            ),
+          } as typeof validatedData;
+        } else {
+          validatedData = { ...validatedData, nomenclatureUnitCode: null, nomenclatureQuantity: null };
         }
         const userId = req.session.userId?.toString();
         const item = await refuelingAbroadStorage.update(

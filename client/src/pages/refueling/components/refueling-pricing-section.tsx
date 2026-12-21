@@ -145,14 +145,6 @@ export function RefuelingPricingSection({
     isOtherServiceEnabled && otherServiceFee > 0 ? "прочие услуги" : null,
   ].filter((label): label is string => Boolean(label));
 
-  const basisServicePrice = selectedSupplier?.basisPrices?.find(
-    (bp) => bp.basisId === watchBasisId
-  )?.servicePricePerTonne ?? null;
-
-  const basisPvkjPrice = selectedSupplier?.basisPrices?.find(
-    (bp) => bp.basisId === watchBasisId
-  )?.pvkjPricePerTonne ?? null;
-
   const [addPurchasePriceOpen, setAddPurchasePriceOpen] = useState(false);
   const handlePurchasePriceCreated = (id: string) => {
     form.setValue("selectedPurchasePriceId", id);
@@ -201,18 +193,6 @@ export function RefuelingPricingSection({
       {productType === PRODUCT_TYPE.PVKJ && (
         <div className="mb-4 flex items-center justify-between rounded-md border p-3 bg-accent/5">
           <div className="flex items-center gap-4">
-            {basisPvkjPrice && (
-              <div className="flex flex-col">
-                <span className="text-xs text-muted-foreground leading-none mb-1">
-                  Цена, установленная поставщиком
-                </span>
-                <span className="text-sm font-medium">
-                  {formatPricePerTonne(
-                    Number(basisPvkjPrice),
-                  )} ₽/т
-                </span>
-              </div>
-            )}
             <FormField
               control={form.control}
               name="isPvkjRecharge"
@@ -237,18 +217,6 @@ export function RefuelingPricingSection({
       {productType === PRODUCT_TYPE.SERVICE && (
         <div className="mb-4 flex items-center justify-between rounded-md border p-3 bg-accent/5">
           <div className="flex items-center gap-4">
-            {basisServicePrice && (
-              <div className="flex flex-col">
-                <span className="text-xs text-muted-foreground leading-none mb-1">
-                  Цена, установленная поставщиком
-                </span>
-                <span className="text-sm font-medium">
-                  {formatPricePerTonne(
-                    Number(basisServicePrice),
-                  )} ₽/т
-                </span>
-              </div>
-            )}
             <FormField
               control={form.control}
               name="isPriceRecharge"
@@ -303,10 +271,7 @@ export function RefuelingPricingSection({
         </div>
       )}
       <div className="grid items-start gap-3 md:grid-cols-4">
-        {!isWarehouseSupplier &&
-        purchasePrices.length > 0 &&
-        !(basisServicePrice && productType === PRODUCT_TYPE.SERVICE) &&
-        !(basisPvkjPrice && productType === PRODUCT_TYPE.PVKJ) ? (
+        {(!isWarehouseSupplier || productType === PRODUCT_TYPE.SERVICE) && purchasePrices.length > 0 ? (
           <FormField
             control={form.control}
             name="selectedPurchasePriceId"
@@ -378,30 +343,6 @@ export function RefuelingPricingSection({
                 </FormItem>
               );
             }}
-          />
-        ) : basisServicePrice &&
-          productType === PRODUCT_TYPE.SERVICE ? (
-          <CalculatedField
-            label="Покупка"
-            value={
-              purchasePricePerTonne !== null
-                ? formatPricePerTonne(purchasePricePerTonne)
-                : "—"
-            }
-            suffix={purchasePricePerTonne !== null ? " ₽/т" : ""}
-            status="ok"
-          />
-        ) : basisPvkjPrice &&
-          productType === PRODUCT_TYPE.PVKJ ? (
-          <CalculatedField
-            label="Покупка"
-            value={
-              purchasePricePerTonne !== null
-                ? formatPricePerTonne(purchasePricePerTonne)
-                : "—"
-            }
-            suffix={purchasePricePerTonne !== null ? " ₽/т" : ""}
-            status="ok"
           />
         ) : !isWarehouseSupplier && productType !== PRODUCT_TYPE.SERVICE ? (
           purchasePricePerTonne !== null ? (

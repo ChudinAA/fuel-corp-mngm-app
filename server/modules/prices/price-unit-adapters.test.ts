@@ -254,9 +254,10 @@ test("volume-limited new price writes require explicit volume units", () => {
   );
 });
 
-test("price lookup accepts tonne and liter rates only", () => {
+test("price lookup accepts tonne, liter, and piece rates", () => {
   assert.deepEqual(priceUnitFilterToStorage("tonne"), ["tonne"]);
   assert.deepEqual(priceUnitFilterToStorage("liter"), ["liter"]);
+  assert.deepEqual(priceUnitFilterToStorage("piece"), ["piece"]);
   assert.equal(priceUnitFilterToStorage(undefined), undefined);
   assert.throws(() => priceUnitFilterToStorage("kg"), /Неизвестная единица/);
   assert.throws(() => priceUnitFilterToStorage("gallon"), /Неизвестная единица/);

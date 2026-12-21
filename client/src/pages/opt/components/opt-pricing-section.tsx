@@ -98,6 +98,18 @@ export function OptPricingSection({
   const watchCustomerBasis = form.watch("customerBasis");
   const watchProductType = form.watch("productType");
   const watchDensity = form.watch("density");
+  const formatPriceOption = (value: number, unit: string) => {
+    if (watchProductType === PRODUCT_TYPE.SERVICE && unit === "piece") {
+      return `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(value)} ₽/шт.`;
+    }
+    if (watchProductType === PRODUCT_TYPE.SERVICE && unit === "liter") {
+      return `${new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)} ₽/л`;
+    }
+    const pricePerTonne = contractPricePerTonne(value, unit as any, watchDensity);
+    return pricePerTonne === null
+      ? "Укажите плотность"
+      : `${formatPricePerTonne(pricePerTonne)} ₽/т`;
+  };
 
   const [addPurchasePriceOpen, setAddPurchasePriceOpen] = useState(false);
   const handlePurchasePriceCreated = (id: string) => {
@@ -113,7 +125,7 @@ export function OptPricingSection({
     status: "ok" | "warning" | "error";
     message: string;
   } => {
-    if (!isWarehouseSupplier) {
+    if (!isWarehouseSupplier || watchProductType === PRODUCT_TYPE.SERVICE) {
       return { status: "ok", message: "Объем не со склада" };
     }
 
@@ -152,7 +164,7 @@ export function OptPricingSection({
   return (
     <>
       <div className="grid items-start gap-3 md:grid-cols-4">
-        {!isWarehouseSupplier && purchasePrices.length > 0 ? (
+        {(!isWarehouseSupplier || watchProductType === PRODUCT_TYPE.SERVICE) && purchasePrices.length > 0 ? (
           <FormField
             control={form.control}
             name="selectedPurchasePriceId"
@@ -195,19 +207,12 @@ export function OptPricingSection({
                         {purchasePrices.map((price) =>
                           getPriceRateOptions(price).map(({ value, unit }, idx) => {
                             if (value === null) return null;
-                            const pricePerTonne = contractPricePerTonne(
-                              value,
-                              unit,
-                              watchDensity,
-                            );
                             return (
                               <SelectItem
                                 key={`${price.id}-${idx}`}
                                 value={`${price.id}-${idx}`}
                               >
-                                {pricePerTonne === null
-                                  ? "Укажите плотность"
-                                  : `${formatPricePerTonne(pricePerTonne)} ₽/т`}
+                                {formatPriceOption(value, unit)}
                               </SelectItem>
                             );
                           }),
@@ -318,19 +323,12 @@ export function OptPricingSection({
                         {salePrices.map((price) =>
                           getPriceRateOptions(price).map(({ value, unit }, idx) => {
                             if (value === null) return null;
-                            const pricePerTonne = contractPricePerTonne(
-                              value,
-                              unit,
-                              watchDensity,
-                            );
                             return (
                               <SelectItem
                                 key={`${price.id}-${idx}`}
                                 value={`${price.id}-${idx}`}
                               >
-                                {pricePerTonne === null
-                                  ? "Укажите плотность"
-                                  : `${formatPricePerTonne(pricePerTonne)} ₽/т`}
+                                {formatPriceOption(value, unit)}
                               </SelectItem>
                             );
                           }),

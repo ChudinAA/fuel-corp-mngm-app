@@ -37,6 +37,15 @@ export const counterpartyContracts = pgTable(
     buyerIdx: index("counterparty_contracts_buyer_idx").on(table.buyerId),
     carrierIdx: index("counterparty_contracts_carrier_idx").on(table.carrierId),
     parentIdx: index("counterparty_contracts_parent_idx").on(table.parentContractId),
+    oneDefaultSupplierIdx: uniqueIndex("counterparty_contracts_one_default_supplier_idx")
+      .on(table.supplierId)
+      .where(sql`${table.isDefault} = true AND ${table.deletedAt} IS NULL AND ${table.supplierId} IS NOT NULL`),
+    oneDefaultBuyerIdx: uniqueIndex("counterparty_contracts_one_default_buyer_idx")
+      .on(table.buyerId)
+      .where(sql`${table.isDefault} = true AND ${table.deletedAt} IS NULL AND ${table.buyerId} IS NOT NULL`),
+    oneDefaultCarrierIdx: uniqueIndex("counterparty_contracts_one_default_carrier_idx")
+      .on(table.carrierId)
+      .where(sql`${table.isDefault} = true AND ${table.deletedAt} IS NULL AND ${table.carrierId} IS NOT NULL`),
     parentFk: foreignKey({
       columns: [table.parentContractId],
       foreignColumns: [table.id],
@@ -95,6 +104,10 @@ export const contractNomenclature = pgTable(
       table.contractId,
       table.productType,
       table.nomenclatureId,
+    ),
+    productTypeCheck: check(
+      "contract_nomenclature_product_type_check",
+      sql`${table.productType} IN ('kerosene', 'pvkj', 'service')`,
     ),
     oneDefaultPerTypeIdx: uniqueIndex("contract_nomenclature_one_default_per_type_idx")
       .on(table.contractId, table.productType)

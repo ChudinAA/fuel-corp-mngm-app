@@ -70,6 +70,12 @@ function formatRefuelingPriceOption(
 ): string {
   const price = Number.parseFloat(String(sourcePrice));
   const unit = sourceUnit ?? (inputMode === "liters" ? "liter" : "tonne");
+  if (unit === "piece") {
+    return `${formatPrice(price)} $/шт.`;
+  }
+  if (unit === "liter" && (!Number.isFinite(Number.parseFloat(density)) || Number.parseFloat(density) <= 0)) {
+    return `${formatPrice(price)} $/л`;
+  }
   const pricePerTonne = calculateRefuelingPricePerTonne(
     price,
     inputMode,
@@ -242,6 +248,7 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
           : new Date(),
         productType: editData.productType || PRODUCT_TYPE.KEROSENE,
         nomenclatureId: editData.nomenclatureId || "",
+        nomenclatureQuantity: editData.nomenclatureQuantity?.toString() || "",
         aircraftNumber: editData.aircraftNumber || "",
         flightNumber: editData.flightNumber || "",
         rtNumber: editData.rtNumber || "",
@@ -377,6 +384,7 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
         : new Date(),
       productType: editData?.productType || PRODUCT_TYPE.KEROSENE,
       nomenclatureId: editData?.nomenclatureId || "",
+      nomenclatureQuantity: editData?.nomenclatureQuantity?.toString() || "",
       aircraftNumber: editData?.aircraftNumber || "",
       flightNumber: editData?.flightNumber || "",
       rtNumber: editData?.rtNumber || "",
@@ -439,6 +447,23 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
   }));
 
   const watchedValues = form.watch();
+  const { data: nomenclatureList = [] } = useQuery<any[]>({
+    queryKey: ["/api/nomenclature"],
+  });
+  const selectedNomenclature = nomenclatureList.find((item) => item.id === watchedValues.nomenclatureId);
+  const nomenclatureUnitCode = String(selectedNomenclature?.unitInternationalCode || "").toUpperCase();
+  const isUnitCountService = watchedValues.productType === PRODUCT_TYPE.SERVICE &&
+    ["PCE", "LTR"].includes(nomenclatureUnitCode);
+  const isMassService = watchedValues.productType === PRODUCT_TYPE.SERVICE &&
+    ["KGM", "TNE"].includes(nomenclatureUnitCode);
+  useEffect(() => {
+    if (watchedValues.productType !== PRODUCT_TYPE.SERVICE || !nomenclatureUnitCode) return;
+    form.setValue("inputMode", "tonnes");
+    form.setValue("density", "");
+    if (isUnitCountService) form.setValue("quantityTonnes", "0");
+    if (nomenclatureUnitCode === "PCE") form.setValue("quantityLiters", "");
+    if (isMassService) form.setValue("quantityLiters", "");
+  }, [watchedValues.productType, nomenclatureUnitCode, isUnitCountService, form]);
   const foreignSuppliers = suppliers.filter((s) => s.isForeign);
   const foreignCustomers = customers.filter((c) => c.isForeign);
   const foreignBases =
@@ -551,8 +576,12 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
       : null);
 
   // Use filtering hook
-  const abroadPriceUnit: "tonne" | "liter" =
-    watchedValues.inputMode === "liters" ? "liter" : "tonne";
+  const abroadPriceUnit: "tonne" | "liter" | "piece" =
+    watchedValues.productType === PRODUCT_TYPE.SERVICE && nomenclatureUnitCode === "PCE"
+      ? "piece"
+      : watchedValues.productType === PRODUCT_TYPE.SERVICE && nomenclatureUnitCode === "LTR"
+        ? "liter"
+        : watchedValues.inputMode === "liters" ? "liter" : "tonne";
 
   const { refuelingSuppliers, availableBases, purchasePrices, salePrices } =
     useRefuelingFilters({
@@ -575,6 +604,8 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
     quantityLiters: watchedValues.quantityLiters || "",
     density: watchedValues.density || "0.8",
     quantityTonnes: watchedValues.quantityTonnes || "",
+    nomenclatureUnitCode,
+    nomenclatureQuantity: watchedValues.nomenclatureQuantity || "",
     purchaseExchangeRate,
     saleExchangeRate,
     purchasePrices,
@@ -680,6 +711,9 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
           : null,
         productType: data.productType || null,
         nomenclatureId: data.nomenclatureId || null,
+        nomenclatureQuantity: data.nomenclatureQuantity
+          ? Number(data.nomenclatureQuantity)
+          : null,
         contractNumber:
           purchasePrices.find((price) => price.id === purchasePriceId)?.contractNumber ||
           salePrices.find((price) => price.id === salePriceId)?.contractNumber || null,
@@ -699,7 +733,7 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
         intermediaryCommissionUsd: calculations.totalIntermediaryCommissionUsd,
         intermediaryCommissionRub: calculations.totalIntermediaryCommissionRub,
         quantityLiters:
-          data.inputMode === "liters" && data.quantityLiters
+          (data.inputMode === "liters" || (data.productType === PRODUCT_TYPE.SERVICE && nomenclatureUnitCode === "LTR")) && data.quantityLiters
             ? parseFloat(data.quantityLiters)
             : null,
         density: data.density ? parseFloat(data.density) : null,
@@ -870,6 +904,23 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
     // Update the form state directly so validation pass or fail based on current state
     form.setValue("isDraft", finalIsDraft);
 
+    if (!finalIsDraft) {
+      const quantityValid = nomenclatureUnitCode === "PCE"
+        ? Number(data.nomenclatureQuantity || 0) > 0
+        : nomenclatureUnitCode === "LTR"
+          ? Number(data.quantityLiters || 0) > 0
+          : calculations.finalTonnes > 0;
+      if (!quantityValid) {
+        showError(data.productType === PRODUCT_TYPE.SERVICE
+          ? "Укажите количество услуги."
+          : "Укажите корректный объем.");
+        return;
+      }
+      if (calculations.purchaseAmountUsd === null || calculations.saleAmountUsd === null) {
+        showError("Выберите цены покупки и продажи.");
+        return;
+      }
+    }
     if (calculations.contractVolumeStatus.status === "error") {
       showError(calculations.contractVolumeStatus.message);
       return;
@@ -1186,84 +1237,76 @@ export const RefuelingAbroadForm = forwardRef<RefuelingAbroadFormHandle, Refueli
               <CardTitle className="text-base">Объем топлива</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <FormField
-                control={form.control}
-                name="inputMode"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <RadioGroup
-                        value={field.value}
-                        onValueChange={field.onChange}
-                        className="flex gap-4"
-                      >
-                        <div className="flex items-center space-x-2">
-                          <RadioGroupItem value="tonnes" id="mode-tonnes" />
-                          <Label htmlFor="mode-tonnes">Ввод в тоннах</Label>
-                        </div>
-                        <div className="flex items-center space-x-2">
-                          <RadioGroupItem value="liters" id="mode-liters" />
-                          <Label htmlFor="mode-liters">Ввод в литрах</Label>
-                        </div>
-                      </RadioGroup>
-                    </FormControl>
+              {isUnitCountService ? (
+                nomenclatureUnitCode === "PCE" ? (
+                  <FormField control={form.control} name="nomenclatureQuantity" render={({ field }) => (
+                    <FormItem className="max-w-sm">
+                      <FormLabel>Количество (шт.)</FormLabel>
+                      <FormControl><Input type="number" min="0" step="1" {...field} value={field.value || ""} /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                ) : (
+                  <FormField control={form.control} name="quantityLiters" render={({ field }) => (
+                    <FormItem className="max-w-sm">
+                      <FormLabel>Количество (л)</FormLabel>
+                      <FormControl><Input type="number" min="0" step="0.01" {...field} value={field.value || ""} /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                )
+              ) : isMassService ? (
+                <FormField control={form.control} name="quantityTonnes" render={({ field }) => (
+                  <FormItem className="max-w-sm">
+                    <FormLabel>Количество (т)</FormLabel>
+                    <FormControl><Input type="number" min="0" step="0.00001" {...field} value={field.value || ""} /></FormControl>
+                    <FormMessage />
                   </FormItem>
-                )}
-              />
-
-              <div className="grid grid-cols-2 md:grid-cols-2 gap-4">
-                <FormField
-                  control={form.control}
-                  name="quantityTonnes"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="flex items-center gap-2">
-                        Масса (т)
-                      </FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          min="0"
-                          step="0.00001"
-                          disabled={watchedValues.inputMode === "liters"}
-                          {...field}
-                          value={field.value || ""}
-                          data-testid="input-quantity-tonnes"
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="quantityLiters"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="flex items-center gap-2">
-                        Литры
-                      </FormLabel>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          disabled={watchedValues.inputMode !== "liters"}
-                          {...field}
-                          value={field.value || ""}
-                          data-testid="input-quantity-liters"
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-
-                <div>
-                  <Label className="text-muted-foreground">Итого (т)</Label>
-                  <div className="h-9 px-3 flex items-center bg-muted rounded-md text-sm font-medium">
-                    {formatTonnes(calculations.finalTonnes)}
+                )} />
+              ) : (
+                <>
+                  <FormField
+                    control={form.control}
+                    name="inputMode"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormControl>
+                          <RadioGroup value={field.value} onValueChange={field.onChange} className="flex gap-4">
+                            <div className="flex items-center space-x-2">
+                              <RadioGroupItem value="tonnes" id="mode-tonnes" />
+                              <Label htmlFor="mode-tonnes">Ввод в тоннах</Label>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                              <RadioGroupItem value="liters" id="mode-liters" />
+                              <Label htmlFor="mode-liters">Ввод в литрах</Label>
+                            </div>
+                          </RadioGroup>
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                  <div className="grid grid-cols-2 md:grid-cols-2 gap-4">
+                    <FormField control={form.control} name="quantityTonnes" render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Масса (т)</FormLabel>
+                        <FormControl><Input type="number" min="0" step="0.00001" disabled={watchedValues.inputMode === "liters"} {...field} value={field.value || ""} data-testid="input-quantity-tonnes" /></FormControl>
+                      </FormItem>
+                    )} />
+                    <FormField control={form.control} name="quantityLiters" render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Литры</FormLabel>
+                        <FormControl><Input type="number" min="0" step="0.01" disabled={watchedValues.inputMode !== "liters"} {...field} value={field.value || ""} data-testid="input-quantity-liters" /></FormControl>
+                      </FormItem>
+                    )} />
+                    <div>
+                      <Label className="text-muted-foreground">Итого (т)</Label>
+                      <div className="h-9 px-3 flex items-center bg-muted rounded-md text-sm font-medium">
+                        {formatTonnes(calculations.finalTonnes)}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+                </>
+              )}
             </CardContent>
           </Card>
         </div>

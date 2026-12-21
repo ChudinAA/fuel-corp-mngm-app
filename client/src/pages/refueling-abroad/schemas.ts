@@ -16,6 +16,7 @@ export const refuelingAbroadFormSchema = z
     refuelingDate: z.date().optional().nullable().describe("Дата заправки"),
     productType: z.string().optional().nullable().describe("Тип топлива"),
     nomenclatureId: z.string().optional().nullable().describe("Номенклатура"),
+    nomenclatureQuantity: z.string().optional().nullable().describe("Количество в единицах номенклатуры"),
     aircraftNumber: z.string().optional().nullable().describe("Номер ВС"),
     flightNumber: z.string().optional().nullable().describe("Номер рейса"),
     airportCode: z.string().optional().nullable().describe("Код аэропорта"),

@@ -12,7 +12,7 @@ interface PriceLookupParams {
   nomenclatureId?: string;
   date: Date | null;
   enabled?: boolean;
-  priceUnit?: "tonne" | "liter";
+  priceUnit?: "tonne" | "liter" | "piece";
 }
 
 export function usePriceLookup({

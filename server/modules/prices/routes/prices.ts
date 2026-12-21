@@ -418,9 +418,11 @@ export function registerPricesRoutes(app: Express) {
           const current = await storage.prices.getPrice(id);
           const role = body.counterpartyRole || current?.counterpartyRole;
           const partyId = body.counterpartyId || current?.counterpartyId;
-          const matches = role === "supplier"
-            ? selectedContractForUpdate?.supplierId === partyId
-            : selectedContractForUpdate?.buyerId === partyId;
+          const matches = selectedContractForUpdate
+            ? role === "supplier"
+              ? await storage.catalogs.counterpartyMatches("supplier", selectedContractForUpdate.supplierId, partyId)
+              : await storage.catalogs.counterpartyMatches("buyer", selectedContractForUpdate.buyerId, partyId)
+            : false;
           if (!selectedContractForUpdate || !matches) {
             return res.status(400).json({ message: "Договор не относится к выбранному контрагенту" });
           }
@@ -453,6 +455,11 @@ export function registerPricesRoutes(app: Express) {
             if (expectedUnit && body.priceUnit && body.priceUnit !== expectedUnit) {
               return res.status(400).json({ message: "Единица цены должна соответствовать единице выбранной номенклатуры" });
             }
+            if (body.priceUnit === "piece" && expectedUnit !== "piece") {
+              return res.status(400).json({ message: "Цена за штуку допустима только для номенклатуры с единицей PCE" });
+            }
+          } else if (body.priceUnit === "piece") {
+            return res.status(400).json({ message: "Цена за штуку доступна только для типа продукта «Услуга»" });
           }
           const effectiveContractId = String(body.contractId === "" ? "" : body.contractId || currentPrice?.contractId || "");
           if (effectiveContractId) {

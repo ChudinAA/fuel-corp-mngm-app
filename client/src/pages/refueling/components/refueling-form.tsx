@@ -17,7 +17,7 @@ import {
   EQUIPMENT_TYPE,
 } from "@shared/constants";
 import { format } from "date-fns";
-import { formatTonnes, formatTonnesForInput } from "@shared/units";
+import { formatTonnesForInput } from "@shared/units";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useErrorModal } from "@/hooks/use-error-modal";
@@ -143,6 +143,7 @@ export const RefuelingForm = forwardRef<
           deal.quantityTonnes === null || deal.quantityTonnes === undefined
             ? ""
             : String(deal.quantityTonnes),
+        nomenclatureQuantity: deal.nomenclatureQuantity?.toString() || "",
       };
     });
     setAdditionalProducts(products);
@@ -156,6 +157,7 @@ export const RefuelingForm = forwardRef<
       refuelingDate: editData ? new Date(editData.refuelingDate) : new Date(),
       productType: editData?.productType || PRODUCT_TYPE.KEROSENE,
       nomenclatureId: (editData as any)?.nomenclatureId || "",
+      nomenclatureQuantity: editData?.nomenclatureQuantity?.toString() || "",
       aircraftNumber: editData?.aircraftNumber || "",
       orderNumber: editData?.orderNumber || "",
       supplierId: "",
@@ -202,10 +204,13 @@ export const RefuelingForm = forwardRef<
             selectedSalePriceId,
             purchasePrices,
             salePrices,
-            isWarehouseSupplier,
+            isWarehouseSupplier && values.productType !== PRODUCT_TYPE.SERVICE,
           );
         const commonPayload = {
           nomenclatureId: values.nomenclatureId || null,
+          nomenclatureQuantity: values.nomenclatureQuantity
+            ? Number(values.nomenclatureQuantity)
+            : null,
           supplierId: values.supplierId || null,
           buyerId: values.buyerId || null,
           isDraft: true,
@@ -232,6 +237,7 @@ export const RefuelingForm = forwardRef<
         };
         const mainPayload = {
           ...commonPayload,
+          ...(editData?.id ? { id: editData.id } : {}),
           productType: values.productType,
           purchasePricePerTonne,
           purchasePriceId: purchasePriceId || null,
@@ -288,7 +294,7 @@ export const RefuelingForm = forwardRef<
             selectedSalePriceId,
             purchasePrices,
             salePrices,
-            isWarehouseSupplier,
+            isWarehouseSupplier && values.productType !== PRODUCT_TYPE.SERVICE,
           );
         const commonPayload = buildCommonPayload(values, true);
         const mainPayload = {
@@ -384,6 +390,9 @@ export const RefuelingForm = forwardRef<
   const { data: customers } = useQuery<Customer[]>({
     queryKey: ["/api/customers"],
   });
+  const { data: nomenclatureList = [] } = useQuery<any[]>({
+    queryKey: ["/api/nomenclature"],
+  });
 
   const watchSupplierId = form.watch("supplierId");
   const watchBuyerId = form.watch("buyerId");
@@ -394,6 +403,9 @@ export const RefuelingForm = forwardRef<
   const watchInputMode = form.watch("inputMode");
   const watchProductType = form.watch("productType");
   const watchNomenclatureId = form.watch("nomenclatureId");
+  const watchNomenclatureQuantity = form.watch("nomenclatureQuantity");
+  const selectedNomenclature = nomenclatureList.find((item) => item.id === watchNomenclatureId);
+  const nomenclatureUnitCode = selectedNomenclature?.unitInternationalCode || "";
   const watchIsPriceRecharge = form.watch("isPriceRecharge");
   const watchIsPvkjRecharge = form.watch("isPvkjRecharge");
 
@@ -417,6 +429,11 @@ export const RefuelingForm = forwardRef<
       customerBasisId: watchCustomerBasisId || undefined,
       productType: watchProductType,
       nomenclatureId: watchNomenclatureId || undefined,
+      priceUnit: watchProductType === PRODUCT_TYPE.SERVICE
+        ? nomenclatureUnitCode.toUpperCase() === "PCE" ? "piece"
+          : nomenclatureUnitCode.toUpperCase() === "LTR" ? "liter"
+            : ["KGM", "TNE"].includes(nomenclatureUnitCode.toUpperCase()) ? "tonne" : undefined
+        : undefined,
       baseType: BASE_TYPE.REFUELING,
       counterpartyType: COUNTERPARTY_TYPE.REFUELING,
       suppliers: suppliers ?? [],
@@ -469,6 +486,8 @@ export const RefuelingForm = forwardRef<
     selectedSalePriceId,
     selectedSupplier,
     productType: watchProductType,
+    nomenclatureUnitCode,
+    nomenclatureQuantity: watchNomenclatureQuantity || "",
     isEditing,
     initialQuantityTonnes,
     initialPurchaseAmount:
@@ -488,7 +507,28 @@ export const RefuelingForm = forwardRef<
     equipmentBalanceTonnes,
     isAgentFeeEnabled,
     isOtherServiceEnabled,
+    initialAgentFee: Number(editData?.agentFee || 0),
+    initialAgentFeeRatePerTonne: Number(editData?.agentFeeRatePerTonne || 0),
+    initialOtherServiceFee: Number(editData?.otherServiceFee || 0),
+    initialOtherServiceName: editData?.otherServiceName || null,
+    initialOtherServiceType: editData?.otherServiceType || null,
+    initialOtherServiceQuantity: editData?.otherServiceQuantity == null
+      ? null
+      : Number(editData.otherServiceQuantity),
   });
+  useEffect(() => {
+    if (watchProductType !== PRODUCT_TYPE.SERVICE || !["PCE", "LTR", "KGM", "TNE"].includes(nomenclatureUnitCode.toUpperCase())) return;
+    form.setValue("inputMode", "tonnes");
+    if (["PCE", "LTR"].includes(nomenclatureUnitCode.toUpperCase())) {
+      form.setValue("quantityTonnes", "0");
+    }
+    if (nomenclatureUnitCode.toUpperCase() === "PCE") {
+      form.setValue("quantityLiters", "");
+    }
+    if (["KGM", "TNE"].includes(nomenclatureUnitCode.toUpperCase())) form.setValue("quantityLiters", "");
+    form.setValue("density", "");
+    setInputMode("tonnes");
+  }, [watchProductType, nomenclatureUnitCode, form]);
   const vatSnapshot = {
     purchaseVatRateId,
     purchaseVatRate,
@@ -619,6 +659,7 @@ export const RefuelingForm = forwardRef<
         refuelingDate: new Date(editData.refuelingDate),
         productType: editData.productType,
         nomenclatureId: (editData as any).nomenclatureId || "",
+        nomenclatureQuantity: editData.nomenclatureQuantity?.toString() || "",
         aircraftNumber: editData.aircraftNumber || "",
         orderNumber: editData.orderNumber || "",
         flightNumber: editData.flightNumber || "",
@@ -715,12 +756,15 @@ export const RefuelingForm = forwardRef<
         selectedSalePriceId,
         purchasePrices,
         salePrices,
-        isWarehouseSupplier,
+        isWarehouseSupplier && data.productType !== PRODUCT_TYPE.SERVICE,
       );
 
       const payload = {
         ...omitFormOnlyPriceSelectionFields(data),
         nomenclatureId: data.nomenclatureId || null,
+        nomenclatureQuantity: data.nomenclatureQuantity
+          ? Number(data.nomenclatureQuantity)
+          : null,
         supplierId: data.supplierId || null,
         buyerId: data.buyerId || null,
         isDraft: data.isDraft || false,
@@ -819,12 +863,15 @@ export const RefuelingForm = forwardRef<
         selectedSalePriceId,
         purchasePrices,
         salePrices,
-        isWarehouseSupplier,
+        isWarehouseSupplier && data.productType !== PRODUCT_TYPE.SERVICE,
       );
 
       const payload = {
         ...omitFormOnlyPriceSelectionFields(data),
         nomenclatureId: data.nomenclatureId || null,
+        nomenclatureQuantity: data.nomenclatureQuantity
+          ? Number(data.nomenclatureQuantity)
+          : null,
         supplierId: data.supplierId || null,
         buyerId: data.buyerId || null,
         isDraft: data.isDraft || false,
@@ -937,6 +984,9 @@ export const RefuelingForm = forwardRef<
   // Helper: builds the common (shared) payload fields from form data
   const buildCommonPayload = (data: RefuelingFormData, isDraft: boolean) => ({
     nomenclatureId: data.nomenclatureId || null,
+    nomenclatureQuantity: data.nomenclatureQuantity
+      ? Number(data.nomenclatureQuantity)
+      : null,
     supplierId: data.supplierId || null,
     buyerId: data.buyerId || null,
     isDraft,
@@ -1052,8 +1102,10 @@ export const RefuelingForm = forwardRef<
   }, [watchProductType, additionalProducts, isPrimaryProductIncluded]);
 
   const availableProductsToAdd = useMemo(
-    () => PRODUCT_TYPES.filter((p) => !usedProductTypes.has(p.value)),
-    [usedProductTypes],
+    () => additionalProducts.length + (isPrimaryProductIncluded ? 1 : 0) >= 10
+      ? []
+      : PRODUCT_TYPES.filter((p) => p.value === PRODUCT_TYPE.SERVICE || !usedProductTypes.has(p.value)),
+    [usedProductTypes, additionalProducts.length, isPrimaryProductIncluded],
   );
 
   const handleAddProduct = (productType: string) => {
@@ -1126,91 +1178,25 @@ export const RefuelingForm = forwardRef<
     });
   };
 
-  const sourceVolumes = [
-    isPrimaryProductIncluded &&
-    (watchProductType === PRODUCT_TYPE.KEROSENE ||
-    watchProductType === PRODUCT_TYPE.PVKJ)
-      ? {
-          productType: watchProductType,
-          tonnes:
-            watchInputMode === "tonnes"
-              ? Number.parseFloat(watchTonnes || "0")
-              : (Number.parseFloat(watchLiters || "0") *
-                  Number.parseFloat(watchDensity || "0.8")) /
-                1_000,
-        }
-      : null,
-    ...additionalProducts
-      .filter(
-        (product) =>
-          product.productType === PRODUCT_TYPE.KEROSENE ||
-          product.productType === PRODUCT_TYPE.PVKJ,
-      )
-      .map((product) => {
-        const volume = additionalVolumes[product.id];
-        const tonnes =
-          volume?.inputMode === "tonnes"
-            ? Number.parseFloat(volume.quantityTonnes || "0")
-            : (Number.parseFloat(volume?.quantityLiters || "0") *
-                Number.parseFloat(volume?.density || "0.8")) /
-              1_000;
-        return { productType: product.productType, tonnes };
-      }),
-  ].filter((volume): volume is { productType: string; tonnes: number } =>
-    Boolean(volume),
-  );
-  const serviceQuantityTonnes = sourceVolumes.reduce(
-    (sum, volume) =>
-      sum + (Number.isFinite(volume.tonnes) ? volume.tonnes : 0),
-    0,
-  );
-  const sourceVolumeSignature = sourceVolumes
-    .map(({ productType, tonnes }) => `${productType}:${tonnes}`)
-    .join("|");
-  const hasServiceProduct =
-    (isPrimaryProductIncluded && watchProductType === PRODUCT_TYPE.SERVICE) ||
-    additionalProducts.some((product) => product.productType === PRODUCT_TYPE.SERVICE);
-
-  useEffect(() => {
-    if (!hasServiceProduct || serviceQuantityTonnes <= 0) return;
-    const syncedVolume = (current?: RefuelingVolume): RefuelingVolume => ({
-      inputMode: "tonnes",
-      quantityLiters: "",
-      density: current?.density || "0.8",
-      quantityTonnes: formatTonnesForInput(serviceQuantityTonnes),
-    });
-    if (isPrimaryProductIncluded && watchProductType === PRODUCT_TYPE.SERVICE) {
-      const nextVolume = syncedVolume();
-      form.setValue("inputMode", "tonnes", { shouldDirty: false });
-      form.setValue("quantityTonnes", nextVolume.quantityTonnes, {
-        shouldDirty: false,
-      });
-      setInputMode("tonnes");
-    }
-    const service = additionalProducts.find(
-      (product) => product.productType === PRODUCT_TYPE.SERVICE,
-    );
-    if (service) {
-      setAdditionalVolumes((previous) => ({
-        ...previous,
-        [service.id]: syncedVolume(previous[service.id]),
-      }));
-    }
-  }, [sourceVolumeSignature, serviceQuantityTonnes, hasServiceProduct, watchProductType, additionalProducts, form, isPrimaryProductIncluded]);
-
   const onSubmit = async (data: RefuelingFormData, isDraftSubmit?: boolean) => {
     const productType = watchProductType;
     const isDraft = isDraftSubmit ?? data.isDraft;
 
     // Если не черновик, выполняем полную валидацию основного продукта
     if (!isDraft && isPrimaryProductIncluded) {
-      if (finalTonnes <= 0) {
-        showError("Укажите корректное количество топлива.");
+      const mainQuantityValid = nomenclatureUnitCode.toUpperCase() === "PCE"
+        ? Number(watchNomenclatureQuantity || 0) > 0
+        : nomenclatureUnitCode.toUpperCase() === "LTR"
+          ? Number(watchLiters || 0) > 0
+          : finalTonnes > 0;
+      if (!mainQuantityValid) {
+        showError(watchProductType === PRODUCT_TYPE.SERVICE
+          ? "Укажите количество услуги."
+          : "Укажите корректное количество топлива.");
         return;
       }
       if (
         !isWarehouseSupplier &&
-        productType !== PRODUCT_TYPE.SERVICE &&
         purchasePrice === null
       ) {
         showError("Не указана цена покупки. Выберите цену или проверьте настройки поставщика.");
@@ -1275,10 +1261,11 @@ export const RefuelingForm = forwardRef<
       selectedSalePriceId,
       purchasePrices,
       salePrices,
-      isWarehouseSupplier,
+      isWarehouseSupplier && productType !== PRODUCT_TYPE.SERVICE,
     );
     const mainPayload = {
       ...commonPayload,
+      ...(editData?.id && editDeals?.length ? { id: editData.id } : {}),
       productType,
       isPriceRecharge: data.isPriceRecharge || false,
       isPvkjRecharge: data.isPvkjRecharge || false,
@@ -1406,6 +1393,7 @@ export const RefuelingForm = forwardRef<
                 quantityLiters: watchLiters || "",
                 density: watchDensity || "0.8",
                 quantityTonnes: watchTonnes || "",
+                nomenclatureQuantity: watchNomenclatureQuantity || "",
               }}
               onChange={(volume) => {
                 form.setValue("inputMode", volume.inputMode, { shouldDirty: true });
@@ -1416,13 +1404,20 @@ export const RefuelingForm = forwardRef<
                 form.setValue("quantityTonnes", volume.quantityTonnes, {
                   shouldDirty: true,
                 });
-                if (watchProductType === PRODUCT_TYPE.SERVICE) {
+                form.setValue("nomenclatureQuantity", volume.nomenclatureQuantity || "", {
+                  shouldDirty: true,
+                });
+                if (
+                  watchProductType === PRODUCT_TYPE.SERVICE &&
+                  nomenclatureUnitCode.toUpperCase() !== "LTR"
+                ) {
                   form.setValue("quantityLiters", "");
                   form.setValue("density", "");
                 }
                 setInputMode(volume.inputMode);
               }}
               tonnesOnly={watchProductType === PRODUCT_TYPE.SERVICE}
+              nomenclatureUnitCode={nomenclatureUnitCode}
             />
           ) : (
             <VolumeInputSection

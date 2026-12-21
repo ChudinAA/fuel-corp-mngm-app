@@ -43,7 +43,27 @@ export function ProductVolumeSection({
 }: ProductVolumeSectionProps) {
   const calculatedTonnes = useMemo(() => getTonnes(value), [value]);
   const mode = tonnesOnly ? "tonnes" : value.inputMode;
-  if (nomenclatureUnitCode?.toUpperCase() === "PCE") {
+  if (tonnesOnly && nomenclatureUnitCode?.toUpperCase() === "LTR") {
+    return (
+      <Card>
+        <CardHeader className="pb-4"><CardTitle className="text-base">Количество услуги · {productLabel}</CardTitle></CardHeader>
+        <CardContent>
+          <div className="max-w-sm space-y-2">
+            <Label>Количество (л)</Label>
+            <Input
+              type="number"
+              min="0"
+              step="0.01"
+              value={value.quantityLiters}
+              onChange={(event) => onChange({ ...value, quantityLiters: event.target.value })}
+              data-testid="input-additional-service-liter-quantity"
+            />
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+  if (tonnesOnly && nomenclatureUnitCode?.toUpperCase() === "PCE") {
     return (
       <Card>
         <CardHeader className="pb-4"><CardTitle className="text-base">Количество услуги · {productLabel}</CardTitle></CardHeader>

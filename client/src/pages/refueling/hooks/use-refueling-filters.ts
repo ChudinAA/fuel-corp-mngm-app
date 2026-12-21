@@ -17,7 +17,7 @@ interface UseRefuelingFiltersProps {
   allBases: Base[];
   equipmentType?: string;
   warehouses?: Warehouse[];
-  priceUnit?: "tonne" | "liter";
+  priceUnit?: "tonne" | "liter" | "piece";
 }
 
 export function useRefuelingFilters({

@@ -187,7 +187,7 @@ const ENUM_MAP: Record<string, Record<string, string>> = {
   productType: {
     kerosene: "Керосин", diesel: "Дизельное топливо", pvkj: "ПВКЖ",
     pvkj_tk: "ПВКЖ ТК", gasoline: "Бензин", jet_fuel: "Авиакеросин",
-    mazut: "Мазут", service: "Услуга заправки", agent: "Агентское",
+    mazut: "Мазут", service: "Услуга", agent: "Агентское",
     storage: "Хранение",
   },
   movementType: {
@@ -209,7 +209,7 @@ const ENUM_MAP: Record<string, Record<string, string>> = {
   productTypeFull: {
     kerosene: "Керосин", diesel: "Дизельное топливо", pvkj: "ПВКЖ",
     pvkj_tk: "ПВКЖ ТК", gasoline: "Бензин", jet_fuel: "Авиакеросин",
-    mazut: "Мазут", service: "Услуга заправки", agent: "Агентское",
+    mazut: "Мазут", service: "Услуга", agent: "Агентское",
     storage: "Хранение",
   },
   otherServiceType: {
@@ -630,7 +630,7 @@ export function computeChanges(
 const PRODUCT_LABELS: Record<string, string> = {
   kerosene: "Керосин", diesel: "Дизель", pvkj: "ПВКЖ",
   pvkj_tk: "ПВКЖ ТК", gasoline: "Бензин", jet_fuel: "АТФ", mazut: "Мазут",
-  service: "Услуга заправки", agent: "Агентское", storage: "Хранение",
+  service: "Услуга", agent: "Агентское", storage: "Хранение",
 };
 function prodLabel(pt: unknown): string {
   if (!pt) return "";

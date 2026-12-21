@@ -46,8 +46,10 @@ const OTHER_SERVICE_TYPE_LABELS: Record<string, string> = {
 };
 
 export interface AdditionalProductPayload {
+  id?: string;
   productType: string;
   nomenclatureId: string | null;
+  nomenclatureQuantity: number | null;
   inputMode: "liters" | "tonnes";
   quantityLiters: number | null;
   density: number | null;
@@ -160,6 +162,8 @@ export const AdditionalProductSection = forwardRef<
     const [nomenclatureId, setNomenclatureId] = useState((editData as any)?.nomenclatureId || "");
     const { data: nomenclatureList = [] } = useQuery<any[]>({ queryKey: ["/api/nomenclature"] });
     const nomenclatureOptions = getNomenclatureOptions(nomenclatureList, productType, nomenclatureId);
+    const selectedNomenclature = nomenclatureList.find((item) => item.id === nomenclatureId);
+    const nomenclatureUnitCode = selectedNomenclature?.unitInternationalCode || "";
     useEffect(() => {
       if (!nomenclatureOptions.some((item) => item.id === nomenclatureId)) {
         setNomenclatureId(nomenclatureOptions.find((item) => item.isDefault)?.id || "");
@@ -175,6 +179,11 @@ export const AdditionalProductSection = forwardRef<
       customerBasisId: customerBasisId || undefined,
       productType,
       nomenclatureId: nomenclatureId || undefined,
+      priceUnit: productType === PRODUCT_TYPE.SERVICE
+        ? nomenclatureUnitCode.toUpperCase() === "PCE" ? "piece"
+          : nomenclatureUnitCode.toUpperCase() === "LTR" ? "liter"
+            : ["KGM", "TNE"].includes(nomenclatureUnitCode.toUpperCase()) ? "tonne" : undefined
+        : undefined,
       baseType: BASE_TYPE.REFUELING,
       counterpartyType: COUNTERPARTY_TYPE.REFUELING,
       suppliers,
@@ -186,7 +195,7 @@ export const AdditionalProductSection = forwardRef<
     // Auto-select first purchase price
     useEffect(() => {
       if (editData) return;
-      if (supplierId && purchasePrices.length > 0 && !isWarehouseSupplier) {
+      if (supplierId && purchasePrices.length > 0 && (!isWarehouseSupplier || productType === PRODUCT_TYPE.SERVICE)) {
         const firstId = `${purchasePrices[0].id}-0`;
         setSelectedPurchasePriceId(firstId);
       }
@@ -247,6 +256,8 @@ export const AdditionalProductSection = forwardRef<
       selectedSalePriceId,
       selectedSupplier,
       productType,
+      nomenclatureUnitCode,
+      nomenclatureQuantity: volume.nomenclatureQuantity || "",
       isEditing: !!editData,
       initialQuantityTonnes: Number(editData?.quantityTonnes || 0),
       initialPurchaseAmount: Number.parseFloat(
@@ -262,17 +273,15 @@ export const AdditionalProductSection = forwardRef<
       equipmentBalanceTonnes,
       isAgentFeeEnabled,
       isOtherServiceEnabled,
+      initialAgentFee: Number(editData?.agentFee || 0),
+      initialAgentFeeRatePerTonne: Number(editData?.agentFeeRatePerTonne || 0),
+      initialOtherServiceFee: Number(editData?.otherServiceFee || 0),
+      initialOtherServiceName: editData?.otherServiceName || null,
+      initialOtherServiceType: editData?.otherServiceType || null,
+      initialOtherServiceQuantity: editData?.otherServiceQuantity == null
+        ? null
+        : Number(editData.otherServiceQuantity),
     });
-
-    const basisServicePrice =
-      selectedSupplier?.basisPrices?.find(
-        (bp) => bp.basisId === selectedBasisId,
-      )?.servicePricePerTonne ?? null;
-
-    const basisPvkjPrice =
-      selectedSupplier?.basisPrices?.find(
-        (bp) => bp.basisId === selectedBasisId,
-      )?.pvkjPricePerTonne ?? null;
 
     const otherServiceTypeLabel = otherServiceType
       ? (OTHER_SERVICE_TYPE_LABELS[otherServiceType] ?? otherServiceType)
@@ -311,15 +320,19 @@ export const AdditionalProductSection = forwardRef<
             selectedSalePriceId,
             purchasePrices,
             salePrices,
-            isWarehouseSupplier,
+            isWarehouseSupplier && productType !== PRODUCT_TYPE.SERVICE,
           );
         return {
+          id: editData?.id,
           productType,
           nomenclatureId: nomenclatureId || null,
+          nomenclatureQuantity: volume.nomenclatureQuantity
+            ? Number.parseFloat(volume.nomenclatureQuantity)
+            : null,
           inputMode: productType === PRODUCT_TYPE.SERVICE ? "tonnes" : volume.inputMode,
           quantityLiters:
-            productType !== PRODUCT_TYPE.SERVICE &&
-            volume.inputMode === "liters" &&
+            (productType !== PRODUCT_TYPE.SERVICE || nomenclatureUnitCode.toUpperCase() === "LTR") &&
+            (volume.inputMode === "liters" || nomenclatureUnitCode.toUpperCase() === "LTR") &&
             volume.quantityLiters
             ? Number.parseFloat(volume.quantityLiters)
             : null,
@@ -358,12 +371,17 @@ export const AdditionalProductSection = forwardRef<
       validate: (isDraft: boolean): string | null => {
         if (isDraft) return null;
         if (!nomenclatureId) return `Продукт "${productLabel}": выберите номенклатуру.`;
-        if (finalTonnes <= 0) {
+        if (
+          nomenclatureUnitCode.toUpperCase() === "PCE"
+            ? Number.parseFloat(volume.nomenclatureQuantity || "0") <= 0
+            : nomenclatureUnitCode.toUpperCase() === "LTR"
+              ? Number.parseFloat(volume.quantityLiters || "0") <= 0
+              : finalTonnes <= 0
+        ) {
           return `Продукт "${productLabel}": укажите объём топлива.`;
         }
         if (
-          !isWarehouseSupplier &&
-          productType !== PRODUCT_TYPE.SERVICE &&
+          (!isWarehouseSupplier || productType === PRODUCT_TYPE.SERVICE) &&
           purchasePrice === null
         ) {
           return `Продукт "${productLabel}": не указана цена покупки.`;
@@ -413,6 +431,7 @@ export const AdditionalProductSection = forwardRef<
             value={volume}
             onChange={onVolumeChange}
             tonnesOnly={productType === PRODUCT_TYPE.SERVICE}
+            nomenclatureUnitCode={nomenclatureUnitCode}
           />
           <div className="space-y-2">
             <label className="text-sm font-medium">Номенклатура</label>
@@ -426,18 +445,6 @@ export const AdditionalProductSection = forwardRef<
           {/* PVKJ recharge banner */}
           {productType === PRODUCT_TYPE.PVKJ && (
             <div className="mb-2 flex items-center gap-4 rounded-md border p-3 bg-accent/5">
-              {basisPvkjPrice && (
-                <div className="flex flex-col">
-                  <span className="text-xs text-muted-foreground leading-none mb-1">
-                    Цена, установленная поставщиком
-                  </span>
-                  <span className="text-sm font-medium">
-                    {formatPricePerTonne(
-                      Number(basisPvkjPrice),
-                    )} ₽/т
-                  </span>
-                </div>
-              )}
               <div className="flex items-center gap-2">
                 <Checkbox
                   id={`pvkj-recharge-${productType}`}
@@ -457,18 +464,6 @@ export const AdditionalProductSection = forwardRef<
           {/* Service recharge banner */}
           {productType === PRODUCT_TYPE.SERVICE && (
             <div className="mb-2 flex items-center gap-4 rounded-md border p-3 bg-accent/5">
-              {basisServicePrice && (
-                <div className="flex flex-col">
-                  <span className="text-xs text-muted-foreground leading-none mb-1">
-                    Цена, установленная поставщиком
-                  </span>
-                  <span className="text-sm font-medium">
-                    {formatPricePerTonne(
-                      Number(basisServicePrice),
-                    )} ₽/т
-                  </span>
-                </div>
-              )}
               <div className="flex items-center gap-2">
                 <Checkbox
                   id={`price-recharge-${productType}`}
@@ -509,10 +504,8 @@ export const AdditionalProductSection = forwardRef<
           {/* Price grid */}
           <div className="grid gap-3 md:grid-cols-4">
             {/* Purchase price */}
-            {!isWarehouseSupplier &&
-            purchasePrices.length > 0 &&
-            !(basisServicePrice && productType === PRODUCT_TYPE.SERVICE) &&
-            !(basisPvkjPrice && productType === PRODUCT_TYPE.PVKJ) ? (
+            {(!isWarehouseSupplier || productType === PRODUCT_TYPE.SERVICE) &&
+            purchasePrices.length > 0 ? (
               <div className="space-y-2">
                 <label className="text-sm font-medium">Покупка</label>
                 <div className="flex gap-1">
@@ -560,20 +553,7 @@ export const AdditionalProductSection = forwardRef<
                   contractName={(getSelectedPriceContract(purchasePrices, selectedPurchasePriceId) as any)?.contractName}
                 />
               </div>
-            ) : (basisServicePrice &&
-                productType === PRODUCT_TYPE.SERVICE) ||
-              (basisPvkjPrice && productType === PRODUCT_TYPE.PVKJ) ? (
-              <CalculatedField
-                label="Покупка"
-                value={
-                  purchasePricePerTonne !== null
-                    ? formatPricePerTonne(purchasePricePerTonne)
-                    : "—"
-                }
-                suffix={purchasePricePerTonne !== null ? " ₽/т" : ""}
-                status="ok"
-              />
-            ) : !isWarehouseSupplier &&
+            ) : (!isWarehouseSupplier || productType === PRODUCT_TYPE.SERVICE) &&
               productType !== PRODUCT_TYPE.SERVICE ? (
               purchasePricePerTonne !== null ? (
                 <CalculatedField
