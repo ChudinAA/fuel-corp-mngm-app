@@ -2083,8 +2083,27 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     publicOpenApi.data.paths["/deals/status"].post.requestBody.content["application/json"].schema.required,
     ["operation_key", "id_web", "status", "version"],
   );
-  assert.equal(publicOpenApi.data.paths["/deals/opt"].get.deprecated, true);
-  assert.equal(publicOpenApi.data.paths["/deals/opt/{dealId}/status"].post.deprecated, true);
+  for (const legacyPath of [
+    "/deals/opt",
+    "/deals/refueling",
+    "/deals/lik_refueling",
+    "/deals/abroad",
+    "/deals/opt/{dealId}/status",
+    "/deals/refueling/{dealId}/status",
+    "/deals/lik_refueling/{dealId}/status",
+    "/deals/abroad/{dealId}/status",
+  ]) {
+    assert.equal(Object.hasOwn(publicOpenApi.data.paths, legacyPath), false, `${legacyPath} is not advertised`);
+  }
+  const removedOperationRoute = await fetchJson(`${apiRoot}/deals/opt`, { token: firstKey, cookie: null });
+  assert.equal(removedOperationRoute.response.status, 404, "operation-specific GET routes are removed");
+  const removedStatusRoute = await fetchJson(`${apiRoot}/deals/opt/${randomUUID()}/status`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { status: "posted", version: 0 },
+  });
+  assert.equal(removedStatusRoute.response.status, 404, "operation-specific status routes are removed");
   const documentedErrorStatuses = ["400", "401", "404", "405", "413", "500", "503"];
   let methodMismatch;
   for (const [path, operations] of Object.entries(publicOpenApi.data.paths)) {
@@ -3386,9 +3405,6 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(exportedDeal.purchase_price_without_vat, 100);
   assert.equal(exportedDeal.sale_price_without_vat, 150);
   assert.match(exportedDeal.deal_url, new RegExp(`deal_id=${oneCFixture.deal}$`));
-  const legacyDeals = await fetchJson(`${apiRoot}/deals/opt`, { token: firstKey, cookie: null });
-  assert.equal(legacyDeals.response.status, 200, "the original operation-specific GET remains available");
-
   const markedExported = await fetchJson(`${apiRoot}/deals/status`, {
     method: "POST",
     token: firstKey,
@@ -3429,11 +3445,16 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     },
   });
   assert.equal(markedExportedAgain.response.status, 200, JSON.stringify(markedExportedAgain.data));
-  const markedPosted = await fetchJson(`${apiRoot}/deals/opt/${oneCFixture.deal}/status`, {
+  const markedPosted = await fetchJson(`${apiRoot}/deals/status`, {
     method: "POST",
     token: firstKey,
     cookie: null,
-    body: { status: "posted", version: updatedExport.version },
+    body: {
+      operation_key: "opt",
+      id_web: oneCFixture.deal,
+      status: "posted",
+      version: updatedExport.version,
+    },
   });
   assert.equal(markedPosted.response.status, 200, JSON.stringify(markedPosted.data));
   const blockedEdit = await fetchJson(`/api/opt/${oneCFixture.deal}`, {

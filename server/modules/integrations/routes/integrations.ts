@@ -623,23 +623,15 @@ export function registerIntegrationRoutes(app: Express) {
     res.json({ integration: "1c", api_version: "v1", status: "ok" });
   });
 
-  const listDealsHandler = (fixedKind?: OneCDealKind) => async (req: Request, res: Response) => {
-    const requestedKind = fixedKind ?? req.query.operation_key;
+  const listDealsHandler = async (req: Request, res: Response) => {
+    const requestedKind = req.query.operation_key;
     if (typeof requestedKind !== "string" || !oneCDealKinds.includes(requestedKind as OneCDealKind)) {
-      return res.status(fixedKind ? 404 : 400).json({
-        code: fixedKind ? "unknown_deal_kind" : "invalid_operation_key",
-        message: fixedKind
-          ? "Неизвестный тип сделки"
-          : "Укажите operation_key: opt, refueling, lik_refueling или abroad",
+      return res.status(400).json({
+        code: "invalid_operation_key",
+        message: "Укажите operation_key: opt, refueling, lik_refueling или abroad",
       });
     }
     const kind = requestedKind as OneCDealKind;
-    if (fixedKind && req.query.operation_key !== undefined && req.query.operation_key !== fixedKind) {
-      return res.status(400).json({
-        code: "operation_key_mismatch",
-        message: "Ключ операции в запросе не совпадает с типом legacy-эндпоинта",
-      });
-    }
     const limit = Number(req.query.limit ?? 100);
     const offset = Number(req.query.offset ?? 0);
     if (!Number.isInteger(limit) || limit < 1 || limit > 500 ||
@@ -668,8 +660,8 @@ export function registerIntegrationRoutes(app: Express) {
   };
 
   const dealStatusBodySchema = z.object({
-    operation_key: z.enum(oneCDealKinds).optional(),
-    id_web: z.string().uuid().optional(),
+    operation_key: z.enum(oneCDealKinds),
+    id_web: z.string().uuid(),
     status: z.enum(["exported", "posted"]),
     version: z.number().int().nonnegative(),
     document_1c: z.object({
@@ -689,8 +681,7 @@ export function registerIntegrationRoutes(app: Express) {
     }
   });
 
-  const updateDealStatusHandler = (fixedKind?: OneCDealKind, fixedDealId?: string) =>
-    async (req: Request, res: Response) => {
+  const updateDealStatusHandler = async (req: Request, res: Response) => {
     const parsed = dealStatusBodySchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({
@@ -699,26 +690,7 @@ export function registerIntegrationRoutes(app: Express) {
         details: parsed.error.flatten(),
       });
     }
-    const kind = fixedKind ?? parsed.data.operation_key;
-    const dealId = fixedDealId ?? parsed.data.id_web;
-    if (!kind || !dealId) {
-      return res.status(400).json({
-        code: "missing_deal_identity",
-        message: "Для общего эндпоинта укажите operation_key и id_web",
-      });
-    }
-    if (
-      (fixedKind && parsed.data.operation_key && parsed.data.operation_key !== fixedKind) ||
-      (fixedDealId && parsed.data.id_web && parsed.data.id_web !== fixedDealId)
-    ) {
-      return res.status(400).json({
-        code: "deal_identity_mismatch",
-        message: "Тип или ID сделки в теле запроса не совпадает с адресом legacy-эндпоинта",
-      });
-    }
-    if (!oneCDealKinds.includes(kind)) {
-      return res.status(404).json({ code: "unknown_deal_kind", message: "Неизвестный тип сделки" });
-    }
+    const { operation_key: kind, id_web: dealId } = parsed.data;
     try {
       const deal = await applyOneCDealStatus({
         kind,
@@ -754,20 +726,8 @@ export function registerIntegrationRoutes(app: Express) {
     }
   };
 
-  app.get(`${apiPrefix}/deals`, authenticateIntegration, listDealsHandler());
-  app.post(`${apiPrefix}/deals/status`, authenticateIntegration, updateDealStatusHandler());
-
-  // Keep operation-specific routes available for existing 1C clients.
-  for (const kind of oneCDealKinds) {
-    app.get(`${apiPrefix}/deals/${kind}`, authenticateIntegration, listDealsHandler(kind));
-  }
-  app.post(`${apiPrefix}/deals/:kind/:dealId/status`, authenticateIntegration, (req, res) => {
-    const kind = req.params.kind as OneCDealKind;
-    if (!oneCDealKinds.includes(kind)) {
-      return res.status(404).json({ code: "unknown_deal_kind", message: "Неизвестный тип сделки" });
-    }
-    return updateDealStatusHandler(kind, req.params.dealId)(req, res);
-  });
+  app.get(`${apiPrefix}/deals`, authenticateIntegration, listDealsHandler);
+  app.post(`${apiPrefix}/deals/status`, authenticateIntegration, updateDealStatusHandler);
 
   app.get(`${apiPrefix}/counterparties`, authenticateIntegration, async (req, res) => {
     try {

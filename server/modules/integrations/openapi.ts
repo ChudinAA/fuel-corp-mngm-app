@@ -98,24 +98,19 @@ const pagedReadOperation = (summary: string, tag: string, description = "Пос�
     },
   },
 });
-const dealReadOperation = (operationType?: string) => ({
+const dealReadOperation = () => ({
   get: {
     tags: ["Сделки"],
-    summary: operationType
-      ? `Получить готовые сделки: ${operationType}`
-      : "Получить готовые сделки по ключу операции",
-    description: operationType
-      ? "Устаревший адрес для совместимости. Предпочтительный вариант — GET /deals с operation_key."
-      : "Источник данных — приложение. Возвращаются только сделки, готовые к загрузке и ещё не выгруженные. Элементы содержат operation_key и version, которые нужно передать в POST /deals/status.",
-    ...(operationType ? { deprecated: true } : {}),
+    summary: "Получить готовые сделки по ключу операции",
+    description: "Источник данных — приложение. Возвращаются только сделки, готовые к загрузке и ещё не выгруженные. Элементы содержат operation_key и version, которые нужно передать в POST /deals/status.",
     security: [{ bearerAuth: [] }],
     parameters: [
-      ...(!operationType ? [{
+      {
         name: "operation_key",
         in: "query",
         required: true,
         schema: { type: "string", enum: ["opt", "refueling", "lik_refueling", "abroad"] },
-      }] : []),
+      },
       { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 500, default: 100 } },
       { name: "offset", in: "query", required: false, schema: { type: "integer", minimum: 0, default: 0 } },
     ],
@@ -128,34 +123,22 @@ const dealReadOperation = (operationType?: string) => ({
     },
   },
 });
-const dealStatusOperation = (legacy = false) => ({
+const dealStatusOperation = {
   post: {
     tags: ["Сделки"],
-    summary: legacy
-      ? "Обновить статус сделки (устаревший адрес)"
-      : "Обновить статус сделки после обработки в 1С",
-    description: legacy
-      ? "Устаревший адрес сохранён для совместимости. Предпочтительный вариант — POST /deals/status с operation_key и id_web."
-      : "Передайте operation_key и id_web. После загрузки укажите status=exported и номер/дату документа 1С. После проведения передайте status=posted. Версия должна совпадать с версией, полученной при GET; проведённая сделка блокируется от редактирования.",
-    ...(legacy ? { deprecated: true } : {}),
+    summary: "Обновить статус сделки после обработки в 1С",
+    description: "Передайте operation_key и id_web. После загрузки укажите status=exported и номер/дату документа 1С. После проведения передайте status=posted. Версия должна совпадать с версией, полученной при GET; проведённая сделка блокируется от редактирования.",
     security: [{ bearerAuth: [] }],
-    ...(legacy ? {
-      parameters: [{ name: "dealId", in: "path", required: true, schema: uuid }],
-    } : {}),
     requestBody: {
       required: true,
       content: {
         "application/json": {
           schema: {
             type: "object",
-            required: legacy
-              ? ["status", "version"]
-              : ["operation_key", "id_web", "status", "version"],
+            required: ["operation_key", "id_web", "status", "version"],
             properties: {
-              ...(!legacy ? {
-                operation_key: { type: "string", enum: ["opt", "refueling", "lik_refueling", "abroad"] },
-                id_web: uuid,
-              } : {}),
+              operation_key: { type: "string", enum: ["opt", "refueling", "lik_refueling", "abroad"] },
+              id_web: uuid,
               status: { type: "string", enum: ["exported", "posted"] },
               version: { type: "integer", minimum: 0 },
               document_1c: {
@@ -180,7 +163,7 @@ const dealStatusOperation = (legacy = false) => ({
       "409": errorResponse("Версия устарела или статусный переход недопустим"),
     },
   },
-});
+};
 
 export const openApiSpec = {
   openapi: "3.0.3",
@@ -373,15 +356,7 @@ export const openApiSpec = {
       },
     },
     "/deals": dealReadOperation(),
-    "/deals/status": dealStatusOperation(),
-    "/deals/opt": dealReadOperation("ОПТ"),
-    "/deals/refueling": dealReadOperation("Заправка ВС"),
-    "/deals/lik_refueling": dealReadOperation("Заправка ВС ОП"),
-    "/deals/abroad": dealReadOperation("Заправка ВС Зарубеж"),
-    "/deals/opt/{dealId}/status": dealStatusOperation(true),
-    "/deals/refueling/{dealId}/status": dealStatusOperation(true),
-    "/deals/lik_refueling/{dealId}/status": dealStatusOperation(true),
-    "/deals/abroad/{dealId}/status": dealStatusOperation(true),
+    "/deals/status": dealStatusOperation,
     "/counterparties": readOperation("Получить контрагентов", "Контрагенты"),
     "/counterparties/sync": syncOperation("Синхронизировать контрагентов", "Контрагенты", "CounterpartySyncItem"),
     "/contracts": readOperation("Получить договоры контрагентов", "Договоры"),
