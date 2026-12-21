@@ -592,26 +592,82 @@ export class CatalogStorage {
     selections: Array<{ nomenclatureId: string; productType: string; isDefault: boolean }>,
     userId: string,
   ) {
-    const [supplierContracts, buyerContracts] = await Promise.all([
+    const noLocalCounterparty = and(
+      isNull(counterpartyContracts.supplierId),
+      isNull(counterpartyContracts.buyerId),
+      isNull(counterpartyContracts.carrierId),
+    );
+    const partyForeignCondition = (column: typeof suppliers.isForeign | typeof customers.isForeign) =>
+      isForeign ? eq(column, true) : or(eq(column, false), isNull(column));
+    const [supplierContracts, buyerContracts, carrierContracts, unlinkedContracts] = await Promise.all([
       db.select({ id: counterpartyContracts.id })
         .from(counterpartyContracts)
-        .innerJoin(suppliers, eq(suppliers.id, counterpartyContracts.supplierId))
+        .innerJoin(suppliers, or(
+          eq(suppliers.id, counterpartyContracts.supplierId),
+          and(
+            noLocalCounterparty,
+            eq(counterpartyContracts.counterpartyType, "supplier"),
+            sql`lower(${suppliers.external1cId}) = lower(${counterpartyContracts.counterparty1cId}::text)`,
+          ),
+        ))
         .where(and(
-          eq(suppliers.isForeign, isForeign),
+          partyForeignCondition(suppliers.isForeign),
           isNull(suppliers.deletedAt),
           isNull(counterpartyContracts.deletedAt),
         )),
       db.select({ id: counterpartyContracts.id })
         .from(counterpartyContracts)
-        .innerJoin(customers, eq(customers.id, counterpartyContracts.buyerId))
+        .innerJoin(customers, or(
+          eq(customers.id, counterpartyContracts.buyerId),
+          and(
+            noLocalCounterparty,
+            eq(counterpartyContracts.counterpartyType, "customer"),
+            sql`lower(${customers.external1cId}) = lower(${counterpartyContracts.counterparty1cId}::text)`,
+          ),
+        ))
         .where(and(
-          eq(customers.isForeign, isForeign),
+          partyForeignCondition(customers.isForeign),
           isNull(customers.deletedAt),
           isNull(counterpartyContracts.deletedAt),
         )),
+      isForeign
+        ? Promise.resolve([])
+        : db.select({ id: counterpartyContracts.id })
+          .from(counterpartyContracts)
+          .leftJoin(logisticsCarriers, eq(logisticsCarriers.id, counterpartyContracts.carrierId))
+          .where(and(
+            isNull(counterpartyContracts.deletedAt),
+            or(
+              and(
+                isNotNull(counterpartyContracts.carrierId),
+                isNull(logisticsCarriers.deletedAt),
+              ),
+              and(
+                noLocalCounterparty,
+                eq(counterpartyContracts.counterpartyType, "carrier"),
+              ),
+            ),
+          )),
+      db.select({
+        id: counterpartyContracts.id,
+        counterpartyType: counterpartyContracts.counterpartyType,
+      })
+        .from(counterpartyContracts)
+        .where(and(
+          noLocalCounterparty,
+          isNotNull(counterpartyContracts.counterparty1cId),
+          inArray(counterpartyContracts.counterpartyType, ["supplier", "customer"]),
+          isNull(counterpartyContracts.deletedAt),
+        )),
     ]);
-    const ids = [...new Set([...supplierContracts, ...buyerContracts].map((row) => row.id))];
-    if (!ids.length) return { updatedContracts: 0 };
+    const ids = [...new Set([
+      ...supplierContracts,
+      ...buyerContracts,
+      ...carrierContracts,
+    ].map((row) => row.id))];
+    const classifiedUnlinkedIds = new Set([...supplierContracts, ...buyerContracts].map((row) => row.id));
+    const unclassifiedContracts = unlinkedContracts.filter((row) => !classifiedUnlinkedIds.has(row.id)).length;
+    if (!ids.length) return { updatedContracts: 0, unclassifiedContracts };
     await db.transaction(async (tx) => {
       await tx.delete(contractNomenclature).where(inArray(contractNomenclature.contractId, ids));
       if (selections.length) {
@@ -624,7 +680,7 @@ export class CatalogStorage {
         await tx.insert(contractNomenclature).values(rows);
       }
     });
-    return { updatedContracts: ids.length };
+    return { updatedContracts: ids.length, unclassifiedContracts };
   }
 
   private getOwner(contract: { supplierId?: string | null; buyerId?: string | null; carrierId?: string | null }) {

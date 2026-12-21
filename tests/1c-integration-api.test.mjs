@@ -253,6 +253,214 @@ async function verifyOptionalContractDetailsMigration() {
   }
 }
 
+async function verifySingleContractDefaultsMigration() {
+  const migrationSql = await readFile(
+    new URL("../migrations/0138_backfill_single_contract_defaults.sql", import.meta.url),
+    "utf8",
+  );
+  const ids = {
+    supplier: randomUUID(),
+    customer: randomUUID(),
+    carrier: randomUUID(),
+    multipleSupplier: randomUUID(),
+    deletedSupplier: randomUUID(),
+    unlinkedCarrierContract: randomUUID(),
+  };
+  const contractIds = [];
+  try {
+    await pool.query(
+      `INSERT INTO suppliers (id, name, is_foreign)
+       VALUES ($1, $2, false), ($3, $4, false), ($5, $6, false)`,
+      [
+        ids.supplier, `Default migration supplier ${suffix}`,
+        ids.multipleSupplier, `Multiple migration supplier ${suffix}`,
+        ids.deletedSupplier, `Deleted migration supplier ${suffix}`,
+      ],
+    );
+    await pool.query(
+      "INSERT INTO customers (id, name, module, is_foreign) VALUES ($1, $2, 'both', false)",
+      [ids.customer, `Default migration customer ${suffix}`],
+    );
+    await pool.query(
+      "INSERT INTO logistics_carriers (id, name) VALUES ($1, $2)",
+      [ids.carrier, `Default migration carrier ${suffix}`],
+    );
+    const contracts = await pool.query(
+      `INSERT INTO counterparty_contracts
+         (contract_name, contract_number, contract_date, supplier_id, buyer_id, carrier_id,
+          counterparty_id_1c, counterparty_type, deleted_at)
+       VALUES
+         ($1, $2, '2026-01-01', $3, NULL, NULL, NULL, NULL, NULL),
+         ($4, $5, '2026-01-01', NULL, $6, NULL, NULL, NULL, NULL),
+         ($7, $8, '2026-01-01', NULL, NULL, $9, NULL, NULL, NULL),
+         ($10, $11, '2026-01-01', $12, NULL, NULL, NULL, NULL, NULL),
+         ($13, $14, '2026-01-01', $15, NULL, NULL, NULL, NULL, NULL),
+         ($16, $17, '2026-01-01', $18, NULL, NULL, NULL, NULL, now()),
+         ($19, $20, '2026-01-01', NULL, NULL, NULL, $21, 'carrier', NULL)
+       RETURNING id, contract_name`,
+      [
+        `Single supplier ${suffix}`, `SM-S-${suffix}`, ids.supplier,
+        `Single customer ${suffix}`, `SM-C-${suffix}`, ids.customer,
+        `Single carrier ${suffix}`, `SM-T-${suffix}`, ids.carrier,
+        `Multiple supplier A ${suffix}`, `SM-M1-${suffix}`, ids.multipleSupplier,
+        `Multiple supplier B ${suffix}`, `SM-M2-${suffix}`, ids.multipleSupplier,
+        `Deleted supplier contract ${suffix}`, `SM-DX-${suffix}`, ids.deletedSupplier,
+        `Unlinked carrier ${suffix}`, `SM-UT-${suffix}`, randomUUID(),
+      ],
+    );
+    contractIds.push(...contracts.rows.map((row) => row.id));
+    await pool.query(migrationSql);
+    await pool.query(migrationSql);
+    const flags = await pool.query(
+      `SELECT contract_name, is_default
+       FROM counterparty_contracts
+       WHERE id = ANY($1::uuid[])`,
+      [contractIds],
+    );
+    const defaultByName = new Map(flags.rows.map((row) => [row.contract_name, row.is_default]));
+    assert.equal(defaultByName.get(`Single supplier ${suffix}`), true);
+    assert.equal(defaultByName.get(`Single customer ${suffix}`), true);
+    assert.equal(defaultByName.get(`Single carrier ${suffix}`), true);
+    assert.equal(defaultByName.get(`Unlinked carrier ${suffix}`), true);
+    assert.equal(defaultByName.get(`Multiple supplier A ${suffix}`), false);
+    assert.equal(defaultByName.get(`Multiple supplier B ${suffix}`), false);
+    assert.equal(defaultByName.get(`Deleted supplier contract ${suffix}`), false);
+  } finally {
+    if (contractIds.length) await pool.query("DELETE FROM counterparty_contracts WHERE id = ANY($1::uuid[])", [contractIds]);
+    await pool.query("DELETE FROM suppliers WHERE id = ANY($1::uuid[])", [[ids.supplier, ids.multipleSupplier, ids.deletedSupplier]]);
+    await pool.query("DELETE FROM customers WHERE id = $1", [ids.customer]);
+    await pool.query("DELETE FROM logistics_carriers WHERE id = $1", [ids.carrier]);
+  }
+}
+
+async function verifyContractNomenclatureTemplates() {
+  const ids = {
+    nonforeignSupplier: randomUUID(),
+    foreignSupplier: randomUUID(),
+    mappedSupplier: randomUUID(),
+    nonforeignCustomer: randomUUID(),
+    foreignCustomer: randomUUID(),
+    carrier: randomUUID(),
+    nonforeignContract: randomUUID(),
+    foreignContract: randomUUID(),
+    mappedContract: randomUUID(),
+    nonforeignCustomerContract: randomUUID(),
+    foreignCustomerContract: randomUUID(),
+    carrierContract: randomUUID(),
+    unlinkedCarrierContract: randomUUID(),
+    unclassifiedSupplierContract: randomUUID(),
+    mappedSupplierExternalId: randomUUID(),
+    unlinkedCarrierExternalId: randomUUID(),
+    unclassifiedSupplierExternalId: randomUUID(),
+  };
+  const contractIds = [
+    ids.nonforeignContract,
+    ids.foreignContract,
+    ids.mappedContract,
+    ids.nonforeignCustomerContract,
+    ids.foreignCustomerContract,
+    ids.carrierContract,
+    ids.unlinkedCarrierContract,
+    ids.unclassifiedSupplierContract,
+  ];
+  try {
+    await pool.query(
+      `INSERT INTO suppliers (id, name, is_foreign, id_1c)
+       VALUES ($1, $2, false, NULL), ($3, $4, true, NULL), ($5, $6, false, $7)`,
+      [
+        ids.nonforeignSupplier, `Template supplier ${suffix}`,
+        ids.foreignSupplier, `Template foreign supplier ${suffix}`,
+        ids.mappedSupplier, `Template mapped supplier ${suffix}`, ids.mappedSupplierExternalId,
+      ],
+    );
+    await pool.query(
+      `INSERT INTO customers (id, name, module, is_foreign)
+       VALUES ($1, $2, 'both', NULL), ($3, $4, 'both', true)`,
+      [
+        ids.nonforeignCustomer, `Template customer ${suffix}`,
+        ids.foreignCustomer, `Template foreign customer ${suffix}`,
+      ],
+    );
+    await pool.query(
+      "INSERT INTO logistics_carriers (id, name) VALUES ($1, $2)",
+      [ids.carrier, `Template carrier ${suffix}`],
+    );
+    await pool.query(
+      `INSERT INTO counterparty_contracts
+         (id, contract_name, contract_number, contract_date, supplier_id, buyer_id, carrier_id,
+          counterparty_id_1c, counterparty_type)
+       VALUES
+         ($1, $2, $3, '2026-01-01', $4, NULL, NULL, NULL, NULL),
+         ($5, $6, $7, '2026-01-01', $8, NULL, NULL, NULL, NULL),
+         ($9, $10, $11, '2026-01-01', NULL, NULL, NULL, $12, 'supplier'),
+         ($13, $14, $15, '2026-01-01', NULL, $16, NULL, NULL, NULL),
+         ($17, $18, $19, '2026-01-01', NULL, $20, NULL, NULL, NULL),
+         ($21, $22, $23, '2026-01-01', NULL, NULL, $24, NULL, NULL),
+         ($25, $26, $27, '2026-01-01', NULL, NULL, NULL, $28, 'carrier'),
+         ($29, $30, $31, '2026-01-01', NULL, NULL, NULL, $32, 'supplier')`,
+      [
+        ids.nonforeignContract, `Template nonforeign supplier contract ${suffix}`, `TPL-NF-S-${suffix}`, ids.nonforeignSupplier,
+        ids.foreignContract, `Template foreign supplier contract ${suffix}`, `TPL-F-S-${suffix}`, ids.foreignSupplier,
+        ids.mappedContract, `Template mapped supplier contract ${suffix}`, `TPL-M-S-${suffix}`, ids.mappedSupplierExternalId,
+        ids.nonforeignCustomerContract, `Template nonforeign customer contract ${suffix}`, `TPL-NF-C-${suffix}`, ids.nonforeignCustomer,
+        ids.foreignCustomerContract, `Template foreign customer contract ${suffix}`, `TPL-F-C-${suffix}`, ids.foreignCustomer,
+        ids.carrierContract, `Template carrier contract ${suffix}`, `TPL-C-${suffix}`, ids.carrier,
+        ids.unlinkedCarrierContract, `Template unlinked carrier contract ${suffix}`, `TPL-UC-${suffix}`, ids.unlinkedCarrierExternalId,
+        ids.unclassifiedSupplierContract, `Template unclassified supplier contract ${suffix}`, `TPL-US-${suffix}`, ids.unclassifiedSupplierExternalId,
+      ],
+    );
+
+    const nonforeign = await fetchJson("/api/contracts/apply-nomenclature-template", {
+      method: "PUT",
+      body: {
+        isForeign: false,
+        nomenclatureSelections: [{ nomenclatureId: localNomenclatureId, productType: "service", isDefault: true }],
+      },
+    });
+    assert.equal(nonforeign.response.status, 200, JSON.stringify(nonforeign.data));
+    assert.ok(nonforeign.data.updatedContracts >= 5, "nonforeign templates include local and linked suppliers, buyers, and carriers");
+    assert.ok(nonforeign.data.unclassifiedContracts >= 1, "unmapped supplier contracts are reported instead of silently assigned");
+    const nonforeignAssignments = await pool.query(
+      "SELECT contract_id FROM contract_nomenclature WHERE contract_id = ANY($1::uuid[])",
+      [contractIds],
+    );
+    assert.deepEqual(
+      new Set(nonforeignAssignments.rows.map((row) => row.contract_id)),
+      new Set([
+        ids.nonforeignContract,
+        ids.mappedContract,
+        ids.nonforeignCustomerContract,
+        ids.carrierContract,
+        ids.unlinkedCarrierContract,
+      ]),
+      "the nonforeign template updates every classifiable active contract and excludes foreign parties",
+    );
+
+    const foreign = await fetchJson("/api/contracts/apply-nomenclature-template", {
+      method: "PUT",
+      body: {
+        isForeign: true,
+        nomenclatureSelections: [{ nomenclatureId: localNomenclatureId, productType: "service", isDefault: true }],
+      },
+    });
+    assert.equal(foreign.response.status, 200, JSON.stringify(foreign.data));
+    assert.ok(foreign.data.updatedContracts >= 2, "the foreign template includes foreign suppliers and buyers");
+    const foreignAssignments = await pool.query(
+      "SELECT contract_id FROM contract_nomenclature WHERE contract_id = ANY($1::uuid[])",
+      [contractIds],
+    );
+    assert.ok(foreignAssignments.rows.some((row) => row.contract_id === ids.foreignContract));
+    assert.ok(foreignAssignments.rows.some((row) => row.contract_id === ids.foreignCustomerContract));
+    assert.ok(!foreignAssignments.rows.some((row) => row.contract_id === ids.unclassifiedSupplierContract));
+  } finally {
+    await pool.query("DELETE FROM contract_nomenclature WHERE contract_id = ANY($1::uuid[])", [contractIds]);
+    await pool.query("DELETE FROM counterparty_contracts WHERE id = ANY($1::uuid[])", [contractIds]);
+    await pool.query("DELETE FROM suppliers WHERE id = ANY($1::uuid[])", [[ids.nonforeignSupplier, ids.foreignSupplier, ids.mappedSupplier]]);
+    await pool.query("DELETE FROM customers WHERE id = ANY($1::uuid[])", [[ids.nonforeignCustomer, ids.foreignCustomer]]);
+    await pool.query("DELETE FROM logistics_carriers WHERE id = $1", [ids.carrier]);
+  }
+}
+
 async function verifyOptionalNomenclatureUnitMigration() {
   const client = await pool.connect();
   const migrationSql = await readFile(
@@ -433,6 +641,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.ok(baseUrl, "E2E_BASE_URL is required");
   await verifyCatalogMigration();
   await verifyOptionalContractDetailsMigration();
+  await verifySingleContractDefaultsMigration();
   await verifyOptionalNomenclatureUnitMigration();
   await verifyInternationalUnitCodeMigration();
   await loginAdmin();
@@ -605,6 +814,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     [`Local contract ${suffix}`, `LOCAL-${suffix}`, matchedSupplierId],
   );
   localContractId = localContract.rows[0].id;
+  await verifyContractNomenclatureTemplates();
 
   const localCatalogExports = await Promise.all([
     fetchJson(`${apiRoot}/contracts`, { token: firstKey, cookie: null }),
@@ -964,6 +1174,11 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   });
   assert.equal(syncedContract.response.status, 200);
   assert.equal(syncedContract.data.results[0].outcome, "created");
+  const syncedContractDefault = await pool.query(
+    "SELECT is_default FROM counterparty_contracts WHERE id_1c = $1::uuid",
+    [ids.contract],
+  );
+  assert.equal(syncedContractDefault.rows[0]?.is_default, true, "the first 1C contract becomes the counterparty default");
   const updatedContractSync = await fetchJson(`${apiRoot}/contracts/sync`, {
     method: "POST",
     token: firstKey,

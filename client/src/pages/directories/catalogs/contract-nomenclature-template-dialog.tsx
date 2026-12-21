@@ -43,12 +43,20 @@ export function ContractNomenclatureTemplateDialog({ open, onOpenChange }: Contr
         nomenclatureSelections: selections,
       });
       if (!response.ok) throw new Error((await response.json()).message || "Не удалось применить шаблон");
-      return response.json() as Promise<{ updatedContracts: number }>;
+      return response.json() as Promise<{ updatedContracts: number; unclassifiedContracts: number }>;
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["/api/contracts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/contracts/page"] });
-      toast({ title: "Шаблон применён", description: `Обновлено договоров: ${result.updatedContracts}` });
+      toast({
+        title: "Шаблон применён",
+        description: [
+          `Обновлено договоров: ${result.updatedContracts}.`,
+          result.unclassifiedContracts
+            ? `Пропущено договоров без сопоставленного поставщика или покупателя: ${result.unclassifiedContracts}.`
+            : "",
+        ].filter(Boolean).join(" "),
+      });
       setSelections([]);
       onOpenChange(false);
     },
@@ -81,8 +89,9 @@ export function ContractNomenclatureTemplateDialog({ open, onOpenChange }: Contr
         <DialogHeader>
           <DialogTitle>Типовые номенклатуры договоров</DialogTitle>
           <DialogDescription>
-            Применение заменит текущие списки номенклатуры у активных договоров выбранной группы поставщиков и покупателей.
-            После этого пользователи смогут редактировать каждый договор отдельно.
+            Применение заменит текущие списки у активных договоров поставщиков и покупателей выбранной категории.
+            Перевозчики входят в «Не зарубеж». Договоры 1С без сопоставленного поставщика или покупателя будут пропущены.
+            После применения пользователи смогут редактировать договоры отдельно.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">

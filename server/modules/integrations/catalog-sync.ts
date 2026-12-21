@@ -246,6 +246,44 @@ export async function syncContract(item: SyncInput, requestId: string): Promise<
     buildFields: async (tx, incoming, current) => {
       const resolved = await resolveCounterparty(tx, incoming);
       if ("error" in resolved) return resolved;
+      const ownerColumn = incoming.counterparty_type === "supplier"
+        ? counterpartyContracts.supplierId
+        : incoming.counterparty_type === "customer"
+          ? counterpartyContracts.buyerId
+          : counterpartyContracts.carrierId;
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(
+        hashtext('contract-default'),
+        hashtext(${`${incoming.counterparty_type}:${resolved.party.id}`})
+      )`);
+      const activeContracts = await tx.select({
+        id: counterpartyContracts.id,
+        isDefault: counterpartyContracts.isDefault,
+      }).from(counterpartyContracts)
+        .where(and(eq(ownerColumn, resolved.party.id), isNull(counterpartyContracts.deletedAt)));
+      let isDefault: boolean | undefined;
+      if (!activeContracts.length) {
+        isDefault = true;
+      } else if (
+        current?.deletedAt
+        && current.isDefault
+        && activeContracts.some((contract: { id: string; isDefault: boolean }) => contract.isDefault)
+      ) {
+        isDefault = false;
+      } else if (
+        current
+        && !current.deletedAt
+        && activeContracts.length === 1
+        && activeContracts[0].id === current.id
+        && !current.isDefault
+      ) {
+        isDefault = true;
+      } else if (
+        current?.deletedAt
+        && current.isDefault
+        && !activeContracts.some((contract: { id: string; isDefault: boolean }) => contract.isDefault)
+      ) {
+        isDefault = true;
+      }
       let parentContractId = current?.parentContractId ?? null;
       if (incoming.parent_contract_id_1c !== undefined) {
         parentContractId = null;
@@ -273,6 +311,7 @@ export async function syncContract(item: SyncInput, requestId: string): Promise<
           ? incoming.parent_contract_id_1c
           : current?.parent1cId ?? null,
         parentContractId,
+        ...(isDefault === undefined ? {} : { isDefault }),
       } };
     },
   });
