@@ -16,6 +16,7 @@ import {
 import { ENTITY_TYPES, AUDIT_OPERATIONS } from "../../audit/entities/audit";
 import { AuditService } from "../../audit/services/audit-service";
 import { SSEService } from "../../../services/sse-service";
+import { OneCDealStatusError } from "../../integrations/deal-export";
 import { formatTonnes } from "@shared/units";
 import {
   RefuelingApiInputError,
@@ -404,6 +405,9 @@ export function registerRefuelingOperationsRoutes(app: Express) {
         SSEService.notifyEntityChanged("refueling", SSEService.extractClientId(req.headers["x-client-id"]));
         res.json(item);
       } catch (error) {
+        if (error instanceof OneCDealStatusError) {
+          return res.status(error.statusCode).json({ code: error.code, message: error.message });
+        }
         if (error instanceof RefuelingApiInputError) {
           return res.status(400).json({ message: error.message });
         }
@@ -567,6 +571,9 @@ export function registerRefuelingOperationsRoutes(app: Express) {
           return res.status(expectedFailure.status).json({ message: expectedFailure.message });
         }
 
+        if (error instanceof OneCDealStatusError) {
+          return res.status(error.statusCode).json({ code: error.code, message: error.message });
+        }
         console.error("Error updating refueling order:", error);
         return res.status(500).json({
           message: "Не удалось сохранить заказ заправки. Попробуйте снова.",
@@ -605,6 +612,9 @@ export function registerRefuelingOperationsRoutes(app: Express) {
         SSEService.notifyEntityChanged("refueling", SSEService.extractClientId(req.headers["x-client-id"]));
         res.json({ message: "Заказ заправки удалён", deletedDeals: oldDeals.length });
       } catch (error: any) {
+        if (error instanceof OneCDealStatusError) {
+          return res.status(error.statusCode).json({ code: error.code, message: error.message });
+        }
         console.error("Error deleting refueling order:", error?.message || error);
         res.status(500).json({ message: error?.message || "Ошибка удаления заказа заправки" });
       }
@@ -641,6 +651,9 @@ export function registerRefuelingOperationsRoutes(app: Express) {
         SSEService.notifyEntityChanged("refueling", SSEService.extractClientId(req.headers["x-client-id"]));
         res.json({ message: "Заказ заправки удалён", deletedDeals: oldDeals.length });
       } catch (error: any) {
+        if (error instanceof OneCDealStatusError) {
+          return res.status(error.statusCode).json({ code: error.code, message: error.message });
+        }
         console.error("Error deleting refueling:", error?.message || error);
         res.status(500).json({ message: error?.message || "Ошибка удаления заказа заправки" });
       }

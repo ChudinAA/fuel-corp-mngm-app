@@ -49,6 +49,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AuditPanel } from "@/components/audit-panel";
 import { ExportButton } from "@/components/export/export-button";
 import { ProductTypeBadge } from "@/components/product-type-badge";
+import { OneCDealStatusBadge } from "@/components/integration-1c/deal-status-badge";
 
 interface RefuelingAbroadTableProps {
   onEdit: (item: any) => void;
@@ -442,6 +443,12 @@ export function RefuelingAbroadTable({
                           незавершена
                         </Badge>
                       )}
+                      <OneCDealStatusBadge
+                        status={item.oneCExportStatus}
+                        missingEntities={item.oneCMissingEntities}
+                        validationIssues={item.oneCValidationIssues}
+                        document1c={item.document1c}
+                      />
                       {item.needsTopUp && !item.isDraft && (
                         <Badge
                           variant="secondary"
@@ -688,6 +695,8 @@ export function RefuelingAbroadTable({
                           icon: Pencil,
                           onClick: () => onEdit(item),
                           permission: { module: "abroad", action: "edit" },
+                          disabled: item.integration1cStatus === "posted",
+                          locked: item.integration1cStatus === "posted",
                         },
                         {
                           id: "delete",
@@ -696,6 +705,8 @@ export function RefuelingAbroadTable({
                           onClick: () => setDeleteId(item.id),
                           variant: "destructive",
                           permission: { module: "abroad", action: "delete" },
+                          disabled: item.integration1cStatus === "posted",
+                          locked: item.integration1cStatus === "posted",
                         },
                       ]}
                       audit={{

@@ -15,6 +15,12 @@ import {
 import { IOptStorage } from "./types";
 import { PRODUCT_TYPE, SOURCE_TYPE, TRANSACTION_TYPE } from "@shared/constants";
 import { WarehouseTransactionService } from "server/modules/warehouses/services/warehouse-transaction-service";
+import {
+  assertDealNotPosted,
+  getOneCDealReadiness,
+  markDealChangedForOneC,
+  withOneCDealReadiness,
+} from "server/modules/integrations/deal-export";
 
 function numericOrNull(value: unknown, label: string): number | null {
   if (value === null || value === undefined || value === "") return null;
@@ -182,7 +188,14 @@ export class OptStorage {
       )
       .where(filterCondition);
 
-    return { data, total: Number(countResult?.count || 0) };
+    const oneCReadiness = await getOneCDealReadiness("opt", data);
+    return {
+      data: data.map((deal) => {
+        const readiness = oneCReadiness.get(deal.id);
+        return readiness ? withOneCDealReadiness(deal, readiness) : deal;
+      }),
+      total: Number(countResult?.count || 0),
+    };
   }
 
   async createOpt(data: InsertOpt): Promise<Opt> {
@@ -259,6 +272,7 @@ export class OptStorage {
       if (!currentOpt) {
         throw new Error("Deal not found");
       }
+      await markDealChangedForOneC(tx, opt, id);
       const normalizedData = normalizeOptTonneFields(data);
       let createdTransactionId: string | undefined;
 
@@ -381,6 +395,7 @@ export class OptStorage {
 
   async deleteOpt(id: string, userId?: string): Promise<boolean> {
     await db.transaction(async (tx) => {
+      await assertDealNotPosted(tx, opt, id);
       const currentOpt = await tx.query.opt.findFirst({
         where: eq(opt.id, id),
       });

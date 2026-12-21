@@ -158,6 +158,7 @@ async function main({ createDatabase, run }) {
         "migrations/0128_activity_interval_retention_index.sql",
         "migrations/0129_dashboard_role_sharing.sql",
         "migrations/0130_unit_international_code.sql",
+        "migrations/0139_1c_deal_export_status.sql",
       ]) {
         await migrationPool.query(await readFile(resolve(projectRoot, migrationFile), "utf8"));
       }

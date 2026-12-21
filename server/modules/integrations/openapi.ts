@@ -98,6 +98,67 @@ const pagedReadOperation = (summary: string, tag: string, description = "Пос�
     },
   },
 });
+const dealReadOperation = (operationType: string) => ({
+  get: {
+    tags: ["Сделки"],
+    summary: `Получить готовые сделки: ${operationType}`,
+    description: "Источник данных — приложение. Возвращаются только сделки, готовые к загрузке и ещё не выгруженные. Элементы содержат версию, которую нужно передать в POST статуса.",
+    security: [{ bearerAuth: [] }],
+    parameters: [
+      { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 500, default: 100 } },
+      { name: "offset", in: "query", required: false, schema: { type: "integer", minimum: 0, default: 0 } },
+    ],
+    responses: {
+      "200": { description: "Страница сделок получена; элементы содержат ссылки на справочники 1С, цены без НДС и количество в единице номенклатуры." },
+      "400": errorResponse("Параметры страницы не прошли проверку."),
+      "401": errorResponse("Неверный API-ключ"),
+      "404": errorResponse("Неизвестный тип сделки"),
+      "405": errorResponse("Метод не поддерживается для этого эндпоинта"),
+    },
+  },
+});
+const dealStatusOperation = {
+  post: {
+    tags: ["Сделки"],
+    summary: "Обновить статус сделки после обработки в 1С",
+    description: "После загрузки передайте status=exported и номер/дату документа 1С. После проведения передайте status=posted. Версия должна совпадать с версией, полученной при GET; проведённая сделка блокируется от редактирования.",
+    security: [{ bearerAuth: [] }],
+    parameters: [
+      { name: "dealId", in: "path", required: true, schema: uuid },
+    ],
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: {
+            type: "object",
+            required: ["status", "version"],
+            properties: {
+              status: { type: "string", enum: ["exported", "posted"] },
+              version: { type: "integer", minimum: 0 },
+              document_1c: {
+                type: "object",
+                required: ["number", "date"],
+                properties: {
+                  number: { type: "string", minLength: 1, maxLength: 120 },
+                  date: { type: "string", format: "date" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      "200": { description: "Статус сделки обновлён" },
+      "400": errorResponse("Некорректные данные статуса или документа 1С"),
+      "401": errorResponse("Неверный API-ключ"),
+      "404": errorResponse("Сделка или тип сделки не найдены"),
+      "405": errorResponse("Метод не поддерживается для этого эндпоинта"),
+      "409": errorResponse("Версия устарела или статусный переход недопустим"),
+    },
+  },
+};
 
 export const openApiSpec = {
   openapi: "3.0.3",
@@ -120,6 +181,7 @@ export const openApiSpec = {
     { name: "Валюты и курсы" },
     { name: "Базисы и Цены" },
     { name: "Склады и СЗ" },
+    { name: "Сделки" },
   ],
   components: {
     securitySchemes: {
@@ -288,6 +350,14 @@ export const openApiSpec = {
         },
       },
     },
+    "/deals/opt": dealReadOperation("ОПТ"),
+    "/deals/refueling": dealReadOperation("Заправка ВС"),
+    "/deals/lik_refueling": dealReadOperation("Заправка ВС ОП"),
+    "/deals/abroad": dealReadOperation("Заправка ВС Зарубеж"),
+    "/deals/opt/{dealId}/status": dealStatusOperation,
+    "/deals/refueling/{dealId}/status": dealStatusOperation,
+    "/deals/lik_refueling/{dealId}/status": dealStatusOperation,
+    "/deals/abroad/{dealId}/status": dealStatusOperation,
     "/counterparties": readOperation("Получить контрагентов", "Контрагенты"),
     "/counterparties/sync": syncOperation("Синхронизировать контрагентов", "Контрагенты", "CounterpartySyncItem"),
     "/contracts": readOperation("Получить договоры контрагентов", "Договоры"),

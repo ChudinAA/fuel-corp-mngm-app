@@ -23,6 +23,12 @@ import { customers } from "../../customers/entities/customers";
 import { storageCards, storageCardTransactions, bases } from "@shared/schema";
 import { SOURCE_TYPE, STORAGE_CARD_TRANSACTION_TYPE } from "@shared/constants";
 import { normalizeRefuelingAbroadInput } from "../refueling-abroad-input-validation";
+import {
+  assertDealNotPosted,
+  getOneCDealReadiness,
+  markDealChangedForOneC,
+  withOneCDealReadiness,
+} from "../../integrations/deal-export";
 
 export interface IRefuelingAbroadStorage {
   getAll(
@@ -219,8 +225,12 @@ export class RefuelingAbroadStorage {
       }),
     );
 
+    const oneCReadiness = await getOneCDealReadiness("abroad", mappedData as any[]);
     return {
-      data: mappedData as any,
+      data: mappedData.map((deal) => {
+        const readiness = oneCReadiness.get(deal.id);
+        return readiness ? withOneCDealReadiness(deal, readiness) : deal;
+      }) as any,
       total: Number(totalResult?.count || 0),
     };
   }
@@ -466,6 +476,7 @@ export class RefuelingAbroadStorage {
       if (!currentRefueling) {
         throw new Error("Deal not found");
       }
+      await markDealChangedForOneC(tx, refuelingAbroad, id);
 
       data = normalizeRefuelingAbroadInput(
         data as unknown as Record<string, unknown>,
@@ -702,6 +713,7 @@ export class RefuelingAbroadStorage {
 
   async softDelete(id: string, userId?: string): Promise<boolean> {
     return await db.transaction(async (tx) => {
+      await assertDealNotPosted(tx, refuelingAbroad, id);
       const currentRefueling = await tx.query.refuelingAbroad.findFirst({
         where: eq(refuelingAbroad.id, id),
       });

@@ -110,6 +110,7 @@ let ambiguousCarrierCandidateIds = [];
 let ambiguousSupplierContractId;
 let sharedAppendixId;
 let sharedGroupPriceId;
+let oneCFixture;
 const testEditorEmail = `1c-editor-${suffix}@example.test`;
 
 async function fetchJson(path, { method = "GET", body, token, cookie = adminCookie } = {}) {
@@ -517,6 +518,17 @@ async function verifyInternationalUnitCodeMigration() {
 
 after(async () => {
   try {
+    if (oneCFixture) {
+      await pool.query("DELETE FROM opt WHERE id = $1", [oneCFixture.deal]);
+      await pool.query("DELETE FROM prices WHERE id = ANY($1::uuid[])", [[oneCFixture.purchasePrice, oneCFixture.salePrice]]);
+      await pool.query("DELETE FROM counterparty_contracts WHERE id = ANY($1::uuid[])", [[oneCFixture.supplierContract, oneCFixture.buyerContract]]);
+      await pool.query("DELETE FROM nomenclature WHERE id = $1", [oneCFixture.nomenclature]);
+      await pool.query("DELETE FROM nomenclature_types WHERE id = $1", [oneCFixture.nomenclatureType]);
+      await pool.query("DELETE FROM vat_rates WHERE id = ANY($1::uuid[])", [[oneCFixture.purchaseVat, oneCFixture.saleVat]]);
+      await pool.query("DELETE FROM currencies WHERE id = $1", [oneCFixture.currency]);
+      await pool.query("DELETE FROM suppliers WHERE id = $1", [oneCFixture.supplier]);
+      await pool.query("DELETE FROM customers WHERE id = $1", [oneCFixture.buyer]);
+    }
     const manualIdsByTable = {
       suppliers: [manualEntityIds.supplier, manualEntityIds.supplierMismatch],
       customers: [manualEntityIds.customer],
@@ -3243,6 +3255,172 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.match(longInnResponse.data.results[0].description, /Запись создана/);
   const persistedLongInn = await pool.query("SELECT inn FROM suppliers WHERE id_1c = $1", [ids.longInnSupplier]);
   assert.equal(persistedLongInn.rows[0].inn, longInn);
+
+  oneCFixture = {
+    deal: randomUUID(),
+    supplier: randomUUID(),
+    buyer: randomUUID(),
+    supplierContract: randomUUID(),
+    buyerContract: randomUUID(),
+    nomenclatureType: randomUUID(),
+    nomenclatureTypeId1c: randomUUID(),
+    nomenclature: randomUUID(),
+    nomenclatureId1c: randomUUID(),
+    purchasePrice: randomUUID(),
+    salePrice: randomUUID(),
+    currency: randomUUID(),
+    currencyId1c: randomUUID(),
+    purchaseVat: randomUUID(),
+    purchaseVatId1c: randomUUID(),
+    saleVat: randomUUID(),
+    saleVatId1c: randomUUID(),
+  };
+  await pool.query(
+    "INSERT INTO suppliers (id, id_1c, name, is_foreign) VALUES ($1, $2, $3, false)",
+    [oneCFixture.supplier, randomUUID(), `1C export supplier ${suffix}`],
+  );
+  await pool.query(
+    "INSERT INTO customers (id, id_1c, name, module, is_foreign) VALUES ($1, $2, $3, 'both', false)",
+    [oneCFixture.buyer, randomUUID(), `1C export buyer ${suffix}`],
+  );
+  await pool.query(
+    `INSERT INTO counterparty_contracts
+       (id, id_1c, contract_name, contract_number, contract_date, supplier_id, buyer_id)
+     VALUES ($1, $2, $3, $4, CURRENT_DATE, $5, NULL),
+            ($6, $7, $8, $9, CURRENT_DATE, NULL, $10)`,
+    [
+      oneCFixture.supplierContract, randomUUID(), `1C export supplier ${suffix}`,
+      `1C-ES-${suffix}`, oneCFixture.supplier,
+      oneCFixture.buyerContract, randomUUID(), `1C export buyer ${suffix}`,
+      `1C-EB-${suffix}`, oneCFixture.buyer,
+    ],
+  );
+  await pool.query(
+    "INSERT INTO nomenclature_types (id, id_1c, code, name) VALUES ($1, $2, $3, $4)",
+    [oneCFixture.nomenclatureType, oneCFixture.nomenclatureTypeId1c, `ONECEXPORT-${suffix}`, `1C export type ${suffix}`],
+  );
+  await pool.query(
+    `INSERT INTO nomenclature (id, id_1c, nomenclature_type_id, product_type, name, unit_id)
+     VALUES ($1, $2, $3, 'kerosene', $4, $5)`,
+    [oneCFixture.nomenclature, oneCFixture.nomenclatureId1c, oneCFixture.nomenclatureType, `1C export item ${suffix}`, localUnitId],
+  );
+  await pool.query(
+    "INSERT INTO currencies (id, id_1c, code, name) VALUES ($1, $2, $3, $4)",
+    [oneCFixture.currency, oneCFixture.currencyId1c, `X${suffix.slice(0, 8)}`, `1C export currency ${suffix}`],
+  );
+  await pool.query(
+    `INSERT INTO vat_rates (id, id_1c, name, rate)
+     VALUES ($1, $2, $3, 20), ($4, $5, $6, 20)`,
+    [
+      oneCFixture.purchaseVat, oneCFixture.purchaseVatId1c, `1C export purchase VAT ${suffix}`,
+      oneCFixture.saleVat, oneCFixture.saleVatId1c, `1C export sale VAT ${suffix}`,
+    ],
+  );
+  await pool.query(
+    `INSERT INTO prices
+       (id, product_type, counterparty_id, counterparty_type, counterparty_role,
+        basis, date_from, date_to, contract_id, price_values, currency, currency_id,
+        price_unit, vat_rate_id, nomenclature_id)
+     VALUES
+       ($1, 'kerosene', $2, 'wholesale', 'supplier', '1C export', '2020-01-01', '2035-01-01',
+        $3, ARRAY['100']::text[], $4, $5, 'tonne', $6, $7),
+       ($8, 'kerosene', $9, 'wholesale', 'buyer', '1C export', '2020-01-01', '2035-01-01',
+        $10, ARRAY['150']::text[], $11, $12, 'tonne', $13, $14)`,
+    [
+      oneCFixture.purchasePrice, oneCFixture.supplier, oneCFixture.supplierContract,
+      `X${suffix.slice(0, 8)}`, oneCFixture.currency, oneCFixture.purchaseVat, oneCFixture.nomenclature,
+      oneCFixture.salePrice, oneCFixture.buyer, oneCFixture.buyerContract,
+      `X${suffix.slice(0, 8)}`, oneCFixture.currency, oneCFixture.saleVat, oneCFixture.nomenclature,
+    ],
+  );
+  await pool.query(
+    `INSERT INTO opt
+       (id, supplier_id, buyer_id, deal_date, product_type, nomenclature_id,
+        nomenclature_unit_code, nomenclature_quantity, quantity_tonnes,
+        purchase_price_id, purchase_vat_rate_id, purchase_vat_rate, purchase_vat_amount, purchase_amount,
+        sale_price_id, sale_vat_rate_id, sale_vat_rate, sale_vat_amount, sale_amount,
+        is_draft, is_approx_volume, is_planned_deal)
+     VALUES ($1, $2, $3, CURRENT_TIMESTAMP, 'kerosene', $4, 'TNE', 2, 2,
+        $5, $6, 20, 40, 240, $7, $8, 20, 60, 360, false, false, false)`,
+    [
+      oneCFixture.deal, oneCFixture.supplier, oneCFixture.buyer, oneCFixture.nomenclature,
+      oneCFixture.purchasePrice, oneCFixture.purchaseVat, oneCFixture.salePrice, oneCFixture.saleVat,
+    ],
+  );
+
+  const readyDeals = await fetchJson(`${apiRoot}/deals/opt?limit=500`, { token: firstKey, cookie: null });
+  assert.equal(readyDeals.response.status, 200, JSON.stringify(readyDeals.data));
+  const exportedDeal = readyDeals.data.items.find((item) => item.id_web === oneCFixture.deal);
+  assert.ok(exportedDeal, "a complete web deal with linked 1C references is exportable");
+  assert.equal(exportedDeal.operation_type, "ОПТ");
+  assert.equal(exportedDeal.operation_key, "opt");
+  assert.equal(exportedDeal.nomenclature_id_1c, oneCFixture.nomenclatureId1c);
+  assert.equal(exportedDeal.supplier_contract_id_1c, (await pool.query(
+    "SELECT id_1c FROM counterparty_contracts WHERE id = $1", [oneCFixture.supplierContract],
+  )).rows[0].id_1c);
+  assert.equal(Number(exportedDeal.quantity), 2);
+  assert.equal(exportedDeal.purchase_price_without_vat, 100);
+  assert.equal(exportedDeal.sale_price_without_vat, 150);
+  assert.match(exportedDeal.deal_url, new RegExp(`deal_id=${oneCFixture.deal}$`));
+
+  const markedExported = await fetchJson(`${apiRoot}/deals/opt/${oneCFixture.deal}/status`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: {
+      status: "exported",
+      version: exportedDeal.version,
+      document_1c: { number: `1C-DOC-${suffix}`, date: "2026-12-21" },
+    },
+  });
+  assert.equal(markedExported.response.status, 200, JSON.stringify(markedExported.data));
+  const hiddenExportedDeal = await fetchJson(`${apiRoot}/deals/opt`, { token: firstKey, cookie: null });
+  assert.ok(!hiddenExportedDeal.data.items.some((item) => item.id_web === oneCFixture.deal));
+
+  const editedDeal = await fetchJson(`/api/opt/${oneCFixture.deal}`, {
+    method: "PATCH",
+    body: { notes: "1C export integration test edit" },
+  });
+  assert.equal(editedDeal.response.status, 200, JSON.stringify(editedDeal.data));
+  const readyAgain = await fetchJson(`${apiRoot}/deals/opt`, { token: firstKey, cookie: null });
+  const updatedExport = readyAgain.data.items.find((item) => item.id_web === oneCFixture.deal);
+  assert.ok(updatedExport, "editing an exported deal makes it available for re-export");
+  assert.equal(updatedExport.document_1c.number, `1C-DOC-${suffix}`, "the previous 1C document stays available for matching");
+  assert.equal(updatedExport.version, exportedDeal.version + 1);
+
+  const markedExportedAgain = await fetchJson(`${apiRoot}/deals/opt/${oneCFixture.deal}/status`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: {
+      status: "exported",
+      version: updatedExport.version,
+      document_1c: { number: `1C-DOC-${suffix}`, date: "2026-12-21" },
+    },
+  });
+  assert.equal(markedExportedAgain.response.status, 200, JSON.stringify(markedExportedAgain.data));
+  const markedPosted = await fetchJson(`${apiRoot}/deals/opt/${oneCFixture.deal}/status`, {
+    method: "POST",
+    token: firstKey,
+    cookie: null,
+    body: { status: "posted", version: updatedExport.version },
+  });
+  assert.equal(markedPosted.response.status, 200, JSON.stringify(markedPosted.data));
+  const blockedEdit = await fetchJson(`/api/opt/${oneCFixture.deal}`, {
+    method: "PATCH",
+    body: { notes: "should be rejected" },
+  });
+  assert.equal(blockedEdit.response.status, 409, JSON.stringify(blockedEdit.data));
+  const blockedDelete = await fetchJson(`/api/opt/${oneCFixture.deal}`, { method: "DELETE" });
+  assert.equal(blockedDelete.response.status, 409, JSON.stringify(blockedDelete.data));
+
+  await pool.query("DELETE FROM opt WHERE id = $1", [oneCFixture.deal]);
+  await pool.query("DELETE FROM prices WHERE id = ANY($1::uuid[])", [[oneCFixture.purchasePrice, oneCFixture.salePrice]]);
+  await pool.query("DELETE FROM counterparty_contracts WHERE id = ANY($1::uuid[])", [[oneCFixture.supplierContract, oneCFixture.buyerContract]]);
+  await pool.query("DELETE FROM nomenclature WHERE id = $1", [oneCFixture.nomenclature]);
+  await pool.query("DELETE FROM nomenclature_types WHERE id = $1", [oneCFixture.nomenclatureType]);
+  await pool.query("DELETE FROM vat_rates WHERE id = ANY($1::uuid[])", [[oneCFixture.purchaseVat, oneCFixture.saleVat]]);
+  await pool.query("DELETE FROM currencies WHERE id = $1", [oneCFixture.currency]);
 
   const rotated = await fetchJson("/api/admin/integrations/1c/api-key", { method: "POST", body: {} });
   assert.equal(rotated.response.status, 201);

@@ -64,6 +64,7 @@ import {
   formatPricePerTonne,
   formatTonnes,
 } from "@shared/units";
+import { OneCDealStatusBadge } from "@/components/integration-1c/deal-status-badge";
 
 interface OptTableProps {
   onEdit: (opt: any) => void;
@@ -138,6 +139,8 @@ function OptDealActions({
       icon: Pencil,
       onClick: onEdit,
       permission: { module: "opt", action: "edit" },
+      disabled: deal.integration1cStatus === "posted",
+      locked: deal.integration1cStatus === "posted",
     },
     {
       id: "delete",
@@ -146,6 +149,8 @@ function OptDealActions({
       onClick: onDelete,
       variant: "destructive" as const,
       permission: { module: "opt", action: "delete" },
+      disabled: deal.integration1cStatus === "posted",
+      locked: deal.integration1cStatus === "posted",
       separatorAfter: true,
     },
   ];
@@ -603,6 +608,12 @@ export function OptTable({ onEdit, onCopy, onDelete, onAdd }: OptTableProps) {
                           Черновик
                         </Badge>
                       )}
+                      <OneCDealStatusBadge
+                        status={deal.oneCExportStatus}
+                        missingEntities={deal.oneCMissingEntities}
+                        validationIssues={deal.oneCValidationIssues}
+                        document1c={deal.document1c}
+                      />
                       {!deal.isDraft && deal.isPlannedDeal && (
                         <Badge
                           variant="secondary"

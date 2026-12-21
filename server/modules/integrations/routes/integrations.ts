@@ -51,6 +51,20 @@ import {
 import { SSEService } from "../../../services/sse-service";
 import { registerCounterpartyLinkAdminRoutes } from "../counterparty-link-admin";
 import { registerWarehouseConflictAdminRoutes } from "../warehouse-conflict-admin";
+import {
+  applyOneCDealStatus,
+  listOneCExportDeals,
+  OneCDealStatusError,
+  type OneCDealKind,
+} from "../deal-export";
+
+const oneCDealKinds = ["opt", "refueling", "lik_refueling", "abroad"] as const;
+const oneCDealKindLabels: Record<OneCDealKind, string> = {
+  opt: "ОПТ",
+  refueling: "Заправка ВС",
+  lik_refueling: "Заправка ВС ОП",
+  abroad: "Заправка ВС Зарубеж",
+};
 
 const allowedEntities = allowedCounterpartyTypes;
 const reviewableEntityTypes = [
@@ -607,6 +621,103 @@ export function registerIntegrationRoutes(app: Express) {
   const apiPrefix = "/api/integrations/1c/v1";
   app.get(`${apiPrefix}/health`, authenticateIntegration, (_req, res) => {
     res.json({ integration: "1c", api_version: "v1", status: "ok" });
+  });
+
+  app.get(`${apiPrefix}/deals/:kind`, authenticateIntegration, async (req, res) => {
+    const kind = req.params.kind as OneCDealKind;
+    if (!oneCDealKinds.includes(kind)) {
+      return res.status(404).json({ code: "unknown_deal_kind", message: "Неизвестный тип сделки" });
+    }
+    const limit = Number(req.query.limit ?? 100);
+    const offset = Number(req.query.offset ?? 0);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500 ||
+        !Number.isInteger(offset) || offset < 0) {
+      return res.status(400).json({
+        code: "invalid_pagination",
+        message: "Параметры limit (1–500) и offset (от 0) имеют неверный формат",
+      });
+    }
+    try {
+      const result = await listOneCExportDeals(kind, limit, offset);
+      req.integrationItemCount = result.count;
+      res.json({
+        operation_type: oneCDealKindLabels[kind],
+        ...result,
+      });
+    } catch (error) {
+      console.error("[1C integration] Deal export failed:", (error as Error)?.message);
+      res.status(500).json({
+        code: "deal_export_failed",
+        message: "Не удалось выгрузить сделки",
+        description: describeIntegrationError("export_failed"),
+      });
+    }
+  });
+
+  app.post(`${apiPrefix}/deals/:kind/:dealId/status`, authenticateIntegration, async (req, res) => {
+    const kind = req.params.kind as OneCDealKind;
+    if (!oneCDealKinds.includes(kind)) {
+      return res.status(404).json({ code: "unknown_deal_kind", message: "Неизвестный тип сделки" });
+    }
+    const bodySchema = z.object({
+      status: z.enum(["exported", "posted"]),
+      version: z.number().int().nonnegative(),
+      document_1c: z.object({
+        number: z.string().trim().min(1).max(120),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+          const parsed = new Date(`${value}T00:00:00.000Z`);
+          return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+        }, "Дата документа должна быть календарной датой в формате YYYY-MM-DD"),
+      }).optional(),
+    }).strict().superRefine((value, context) => {
+      if (value.status === "exported" && !value.document_1c) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["document_1c"],
+          message: "Для выгруженной сделки нужен номер и дата документа 1С",
+        });
+      }
+    });
+    const parsed = bodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        code: "invalid_deal_status",
+        message: "Переданы некорректные данные статуса сделки",
+        details: parsed.error.flatten(),
+      });
+    }
+    try {
+      const deal = await applyOneCDealStatus({
+        kind,
+        dealId: req.params.dealId,
+        status: parsed.data.status,
+        version: parsed.data.version,
+        documentNumber: parsed.data.document_1c?.number,
+        documentDate: parsed.data.document_1c?.date,
+      });
+      req.integrationItemCount = 1;
+      const entityType = kind === "opt" ? "opt"
+        : kind === "abroad" ? "refueling-abroad"
+          : "refueling";
+      SSEService.notifyEntityChanged(
+        entityType,
+        SSEService.extractClientId(req.headers["x-client-id"]),
+      );
+      res.json({
+        id_web: deal.id,
+        status: deal.integration1cStatus,
+        version: deal.integration1cVersion,
+        document_1c: deal.document1cNumber
+          ? { number: deal.document1cNumber, date: deal.document1cDate }
+          : null,
+      });
+    } catch (error) {
+      if (error instanceof OneCDealStatusError) {
+        return res.status(error.statusCode).json({ code: error.code, message: error.message });
+      }
+      console.error("[1C integration] Deal status update failed:", (error as Error)?.message);
+      res.status(500).json({ code: "deal_status_update_failed", message: "Не удалось изменить статус сделки" });
+    }
   });
 
   app.get(`${apiPrefix}/counterparties`, authenticateIntegration, async (req, res) => {
@@ -1493,7 +1604,15 @@ export function registerIntegrationRoutes(app: Express) {
   // verb get 405, while unknown paths get a JSON 404 in both dev and production.
   app.use(apiPrefix, (req, res) => {
     const rawPath = req.originalUrl.split("?", 1)[0].slice(apiPrefix.length) || "/";
-    const endpointPath = rawPath.length > 1 ? rawPath.replace(/\/+$/, "") : rawPath;
+    let decodedPath = rawPath;
+    try {
+      decodedPath = decodeURIComponent(rawPath);
+    } catch {
+      // Keep the raw path so malformed escapes still receive a structured 404.
+    }
+    const endpointPath = decodedPath.length > 1
+      ? decodedPath.replace(/\/+$/, "")
+      : decodedPath;
     const operation = openApiSpec.paths[endpointPath as keyof typeof openApiSpec.paths] as
       | Record<string, unknown>
       | undefined;

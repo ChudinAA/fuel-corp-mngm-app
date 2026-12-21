@@ -3,6 +3,7 @@ import {
   pgTable,
   text,
   decimal,
+  date,
   boolean,
   timestamp,
   uuid,
@@ -143,6 +144,10 @@ export const refuelingAbroad = pgTable(
     rtNumber: text("rt_number"),
     currentCurrencyCode: text("current_currency_code"),
     currentCurrencyId: uuid("current_currency_id"),
+    integration1cStatus: text("integration_1c_status"),
+    integration1cVersion: integer("integration_1c_version").notNull().default(0),
+    document1cNumber: text("document_1c_number"),
+    document1cDate: date("document_1c_date"),
   },
   (table) => ({
     refuelingDateIdx: index("refueling_abroad_date_idx").on(
@@ -242,6 +247,10 @@ export const insertRefuelingAbroadSchema = createInsertSchema(refuelingAbroad)
   .omit({
     id: true,
     createdAt: true,
+    integration1cStatus: true,
+    integration1cVersion: true,
+    document1cNumber: true,
+    document1cDate: true,
   })
   .extend({
     refuelingDate: z.string().nullable().optional(),

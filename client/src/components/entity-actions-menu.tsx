@@ -8,7 +8,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MoreVertical, History } from "lucide-react";
+import { MoreVertical, History, LockKeyhole } from "lucide-react";
 import { AuditPanel } from "@/components/audit-panel";
 import { useAuth } from "@/hooks/use-auth";
 
@@ -23,6 +23,8 @@ export interface EntityAction {
     action: string;
   };
   condition?: boolean; // дополнительное условие показа пункта
+  disabled?: boolean;
+  locked?: boolean;
   separatorAfter?: boolean;
 }
 
@@ -89,11 +91,13 @@ export function EntityActionsMenu({
             return (
               <div key={action.id}>
                 <DropdownMenuItem
+                  disabled={action.disabled}
                   onClick={action.onClick}
                   className={isDestructive ? "text-destructive focus:text-destructive" : ""}
                 >
                   <Icon className="h-4 w-4 mr-2" />
                   {action.label}
+                  {action.locked && <LockKeyhole className="h-3.5 w-3.5 ml-auto" aria-label="Заблокировано" />}
                 </DropdownMenuItem>
                 {showSeparator && <DropdownMenuSeparator />}
               </div>

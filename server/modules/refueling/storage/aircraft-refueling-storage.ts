@@ -22,6 +22,12 @@ import {
 } from "@shared/constants";
 import { WarehouseTransactionService } from "server/modules/warehouses/services/warehouse-transaction-service";
 import { EquipmentTransactionService } from "server/modules/warehouses-equipment/services/equipment-transaction-service";
+import {
+  assertDealNotPosted,
+  getOneCDealReadiness,
+  markDealChangedForOneC,
+  withOneCDealReadiness,
+} from "server/modules/integrations/deal-export";
 
 function refuelingMassTonnes(mass: { quantityTonnes?: unknown }): number {
   if (
@@ -236,7 +242,14 @@ export class AircraftRefuelingStorage {
       .leftJoin(customers, eq(aircraftRefueling.buyerId, customers.id))
       .where(whereCondition);
 
-    return { data, total: Number(countResult?.count || 0) };
+    const oneCReadiness = await getOneCDealReadiness("refueling", data);
+    return {
+      data: data.map((deal) => {
+        const readiness = oneCReadiness.get(deal.id);
+        return readiness ? withOneCDealReadiness(deal, readiness) : deal;
+      }),
+      total: Number(countResult?.count || 0),
+    };
   }
 
   async createRefueling(
@@ -530,6 +543,9 @@ export class AircraftRefuelingStorage {
       if (!oldDeals.some((deal) => deal.id === anchorId)) {
         throw new Error("Заказ изменён другим пользователем. Обновите список и попробуйте снова");
       }
+      for (const deal of oldDeals) {
+        await assertDealNotPosted(tx, aircraftRefueling, deal.id);
+      }
       const refuelingOrderId = anchor.refuelingOrderId || randomUUID();
       const existingByType = new Map(
         oldDeals.filter((deal) => deal.productType !== PRODUCT_TYPE.SERVICE)
@@ -556,6 +572,7 @@ export class AircraftRefuelingStorage {
         let deal: AircraftRefueling;
         if (current) {
           usedOldIds.add(current.id);
+          await markDealChangedForOneC(tx, aircraftRefueling, current.id);
           const [updated] = await tx
             .update(aircraftRefueling)
             .set({
@@ -622,6 +639,9 @@ export class AircraftRefuelingStorage {
         .for("update");
       if (!deals.some((deal) => deal.id === anchorId)) return [];
       for (const deal of deals) {
+        await assertDealNotPosted(tx, aircraftRefueling, deal.id);
+      }
+      for (const deal of deals) {
         await this.reverseOrderDealStock(tx, deal, userId);
       }
       for (const deal of deals) {
@@ -646,6 +666,7 @@ export class AircraftRefuelingStorage {
       if (!currentRefueling) {
         throw new Error("Deal not found");
       }
+      await markDealChangedForOneC(tx, aircraftRefueling, id);
 
       // Логика перехода из черновика в готовую заправку
       const transitioningFromDraft =
@@ -815,6 +836,7 @@ export class AircraftRefuelingStorage {
 
   async deleteRefueling(id: string, userId?: string): Promise<boolean> {
     await db.transaction(async (tx) => {
+      await assertDealNotPosted(tx, aircraftRefueling, id);
       const currentRefueling = await tx.query.aircraftRefueling.findFirst({
         where: eq(aircraftRefueling.id, id),
         with: {

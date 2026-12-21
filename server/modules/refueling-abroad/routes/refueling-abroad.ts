@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import { SSEService } from "../../../services/sse-service";
+import { OneCDealStatusError } from "../../integrations/deal-export";
 import { storage } from "../../../storage/index";
 import {
   getOperationNomenclatureError,
@@ -319,6 +320,9 @@ export function registerRefuelingAbroadRoutes(app: Express) {
         SSEService.notifyEntityChanged("refueling-abroad", SSEService.extractClientId(req.headers["x-client-id"]));
         res.json(item);
       } catch (error: any) {
+        if (error instanceof OneCDealStatusError) {
+          return res.status(error.statusCode).json({ code: error.code, message: error.message });
+        }
         if (error instanceof RefuelingAbroadApiInputError) {
           return res.status(400).json({ message: error.message });
         }
@@ -357,6 +361,9 @@ export function registerRefuelingAbroadRoutes(app: Express) {
         SSEService.notifyEntityChanged("refueling-abroad", SSEService.extractClientId(req.headers["x-client-id"]));
         res.json({ success: true });
       } catch (error: any) {
+        if (error instanceof OneCDealStatusError) {
+          return res.status(error.statusCode).json({ code: error.code, message: error.message });
+        }
         console.error("Error deleting refueling abroad record:", error);
         res.status(500).json({ message: "Ошибка удаления записи" });
       }

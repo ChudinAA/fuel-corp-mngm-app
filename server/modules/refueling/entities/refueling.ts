@@ -114,6 +114,10 @@ export const aircraftRefueling = pgTable(
     deletedAt: timestamp("deleted_at", { mode: "string" }),
     deletedById: uuid("deleted_by_id").references(() => users.id),
     isDraft: boolean("is_draft").default(false).notNull(),
+    integration1cStatus: text("integration_1c_status"),
+    integration1cVersion: integer("integration_1c_version").notNull().default(0),
+    document1cNumber: text("document_1c_number"),
+    document1cDate: date("document_1c_date"),
   },
   (table) => ({
     refuelingDateIdx: index("aircraft_refueling_date_idx").on(
@@ -219,6 +223,10 @@ export const insertAircraftRefuelingSchema = createInsertSchema(
   .omit({
     id: true,
     createdAt: true,
+    integration1cStatus: true,
+    integration1cVersion: true,
+    document1cNumber: true,
+    document1cDate: true,
   })
   .extend({
     refuelingDate: z.string().nullable().optional(),

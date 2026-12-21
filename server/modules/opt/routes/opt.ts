@@ -12,6 +12,7 @@ import { requireAuth, requirePermission } from "../../../middleware/middleware";
 import { auditLog, auditView } from "../../audit/middleware/audit-middleware";
 import { ENTITY_TYPES, AUDIT_OPERATIONS } from "../../audit/entities/audit";
 import { SSEService } from "../../../services/sse-service";
+import { OneCDealStatusError } from "../../integrations/deal-export";
 
 class OptApiInputError extends Error {}
 
@@ -263,6 +264,9 @@ export function registerOptRoutes(app: Express) {
         SSEService.notifyEntityChanged("opt", SSEService.extractClientId(req.headers["x-client-id"]));
         res.json(item);
       } catch (error) {
+        if (error instanceof OneCDealStatusError) {
+          return res.status(error.statusCode).json({ code: error.code, message: error.message });
+        }
         if (error instanceof OptApiInputError) {
           return res.status(400).json({ message: error.message });
         }
@@ -293,6 +297,9 @@ export function registerOptRoutes(app: Express) {
         SSEService.notifyEntityChanged("opt", SSEService.extractClientId(req.headers["x-client-id"]));
         res.json({ message: "Сделка удалена" });
       } catch (error) {
+        if (error instanceof OneCDealStatusError) {
+          return res.status(error.statusCode).json({ code: error.code, message: error.message });
+        }
         res.status(500).json({ message: "Ошибка удаления сделки" });
       }
     }

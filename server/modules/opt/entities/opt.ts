@@ -104,6 +104,10 @@ export const opt = pgTable(
     deletedById: uuid("deleted_by_id").references(() => users.id),
     isDraft: boolean("is_draft").default(false).notNull(),
     isNoDeliveryRequired: boolean("is_no_delivery_required").default(false).notNull(),
+    integration1cStatus: text("integration_1c_status"),
+    integration1cVersion: integer("integration_1c_version").notNull().default(0),
+    document1cNumber: text("document_1c_number"),
+    document1cDate: date("document_1c_date"),
   },
   (table) => ({
     dealDateIdx: index("opt_deal_date_idx").on(table.dealDate),

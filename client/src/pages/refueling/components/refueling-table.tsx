@@ -63,6 +63,7 @@ import { TableColumnFilter } from "@/components/ui/table-column-filter";
 import { ProductTypeBadge } from "@/components/product-type-badge";
 import { StatCell } from "@/components/ui/stat-cell";
 import { useFilterReferenceData } from "@/hooks/use-filter-reference-data";
+import { OneCDealStatusBadge } from "@/components/integration-1c/deal-status-badge";
 
 function getDealPricePerTonne(
   deal: any,
@@ -135,6 +136,8 @@ function RefuelingDealActions({
       icon: Pencil,
       onClick: onEdit,
       permission: { module: permModule, action: "edit" },
+      disabled: deal.integration1cStatus === "posted",
+      locked: deal.integration1cStatus === "posted",
     },
     {
       id: "delete",
@@ -143,6 +146,8 @@ function RefuelingDealActions({
       onClick: onDelete,
       variant: "destructive" as const,
       permission: { module: permModule, action: "delete" },
+      disabled: deal.integration1cStatus === "posted",
+      locked: deal.integration1cStatus === "posted",
       separatorAfter: true,
     },
   ];
@@ -721,6 +726,12 @@ export function RefuelingTable({
                           Черновик
                         </Badge>
                       )}
+                      <OneCDealStatusBadge
+                        status={deal.oneCExportStatus}
+                        missingEntities={deal.oneCMissingEntities}
+                        validationIssues={deal.oneCValidationIssues}
+                        document1c={deal.document1c}
+                      />
                       {!deal.isDraft && deal.isPlannedDeal && (
                         <Badge
                           variant="secondary"
