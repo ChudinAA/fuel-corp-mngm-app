@@ -1,4 +1,3 @@
-import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -40,9 +39,12 @@ import {
   formatTonnes,
 } from "@shared/units";
 import type { WarehouseWithTonnes } from "../types";
+import { getWarehouseDisplayName } from "../utils";
+import { getNomenclatureOptions } from "@/pages/shared/utils/nomenclature-selection";
 
 const inventorySchema = z.object({
   productType: z.string().min(1, "Выберите тип продукта"),
+  nomenclatureId: z.union([z.string().uuid(), z.literal("")]).default(""),
   targetDate: z.string().min(1, "Укажите дату"),
   targetBalanceTonnes: z
     .string()
@@ -73,6 +75,7 @@ export function InventoryDialog({ warehouse, open, onOpenChange }: InventoryDial
     resolver: zodResolver(inventorySchema),
     defaultValues: {
       productType: PRODUCT_TYPE.KEROSENE,
+      nomenclatureId: "",
       targetDate: new Date().toISOString().slice(0, 10),
       targetBalanceTonnes: "",
       targetAverageCostPerTonne: "",
@@ -81,6 +84,16 @@ export function InventoryDialog({ warehouse, open, onOpenChange }: InventoryDial
 
   const watchDate = form.watch("targetDate");
   const watchProductType = form.watch("productType");
+  const watchNomenclatureId = form.watch("nomenclatureId");
+  const { data: nomenclatureItems = [], isSuccess: nomenclatureLoaded } = useQuery<any[]>({
+    queryKey: [`/api/warehouses/inventory-nomenclature?productType=${encodeURIComponent(watchProductType)}`],
+    enabled: open,
+  });
+  const nomenclatureOptions = getNomenclatureOptions(
+    nomenclatureItems,
+    watchProductType,
+    watchNomenclatureId,
+  );
 
   const { data: balanceAtDate, isFetching: isLoadingBalance } = useQuery<{
     balanceTonnes: string;
@@ -116,6 +129,7 @@ export function InventoryDialog({ warehouse, open, onOpenChange }: InventoryDial
     mutationFn: async (data: InventoryFormValues) => {
       const payload = {
         ...data,
+        nomenclatureId: data.nomenclatureId || null,
         targetBalanceTonnes: Number(data.targetBalanceTonnes).toFixed(5),
         targetAverageCostPerTonne: String(
           Number(data.targetAverageCostPerTonne),
@@ -139,6 +153,7 @@ export function InventoryDialog({ warehouse, open, onOpenChange }: InventoryDial
       });
       form.reset({
         productType: PRODUCT_TYPE.KEROSENE,
+        nomenclatureId: "",
         targetDate: new Date().toISOString().slice(0, 10),
         targetBalanceTonnes: "",
         targetAverageCostPerTonne: "",
@@ -151,7 +166,7 @@ export function InventoryDialog({ warehouse, open, onOpenChange }: InventoryDial
   });
 
   const { isMinimized, MinimizeButton, MinimizedBar } = useMinimizableDialog({
-    title: `Инвентаризация — ${warehouse.name}`,
+    title: `Инвентаризация — ${getWarehouseDisplayName(warehouse)}`,
     onClose: () => onOpenChange(false),
   });
 
@@ -164,7 +179,7 @@ export function InventoryDialog({ warehouse, open, onOpenChange }: InventoryDial
             <div className="flex items-start justify-between gap-2">
               <DialogTitle className="flex items-center gap-2">
                 <ClipboardList className="h-5 w-5" />
-                Инвентаризация — {warehouse.name}
+                Инвентаризация — {getWarehouseDisplayName(warehouse)}
               </DialogTitle>
               <div className="shrink-0 mt-[-4px]">{MinimizeButton}</div>
             </div>
@@ -217,6 +232,36 @@ export function InventoryDialog({ warehouse, open, onOpenChange }: InventoryDial
                   )}
                 />
               </div>
+
+              <FormField
+                control={form.control}
+                name="nomenclatureId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Номенклатура</FormLabel>
+                    <Select
+                      value={field.value || "none"}
+                      onValueChange={(value) => field.onChange(value === "none" ? "" : value)}
+                      disabled={!nomenclatureLoaded}
+                    >
+                      <FormControl>
+                        <SelectTrigger data-testid="select-inventory-nomenclature">
+                          <SelectValue placeholder="Выберите номенклатуру" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="none">Не указана</SelectItem>
+                        {nomenclatureOptions.map((item) => (
+                          <SelectItem key={item.id} value={item.id}>
+                            {item.name}{item.unitShortName ? ` · ${item.unitShortName}` : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
               {/* Current state at date */}
               {watchDate && (

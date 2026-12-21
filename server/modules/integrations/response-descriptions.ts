@@ -15,6 +15,8 @@ const syncCodeDescriptions: Record<string, string> = {
   invalid_parent_contract: "Приложение должно быть связано с основным договором того же контрагента.",
   warehouse_id_used_by_other_type: "Этот Id_1c уже связан с записью другого типа.",
   warehouse_name_requires_manual_link: "Запись с таким названием уже есть. Привяжите её к Id_1c вручную.",
+  mobile_tank_requires_manual_base_link: "Свяжите Id_1c мобильного бака с базовым складом (ОП), прежде чем синхронизировать.",
+  mobile_tank_requires_base_warehouse: "Для mobile_tank выберите склад с признаком «Базовый склад (ОП)».",
   warehouse_counterparty_mismatch: "Склад уже связан с другим поставщиком. Текущая связь сохранена; проверьте контрагента из 1С.",
   warehouse_counterparty_ambiguous: "Контрагент из 1С связан с несколькими поставщиками. Проверьте связь вручную.",
   warehouse_counterparty_deleted: "Связанный поставщик помечен удалённым. Проверьте его в приложении.",

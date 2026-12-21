@@ -69,6 +69,14 @@ function linkedRecordGuard(kind: "warehouse" | "equipment") {
       const recordId = req.params.id;
       if (recordId) {
         const [record] = await db.select().from(table).where(eq(table.id, recordId)).limit(1);
+        if (
+          kind === "warehouse" &&
+          record?.id1c &&
+          Object.prototype.hasOwnProperty.call(body, "name") &&
+          normalizeField("name", body.name) !== normalizeField("name", record.name)
+        ) {
+          return res.status(403).json({ message: "Название 1С синхронизированной записи меняется только через 1С" });
+        }
         if (record?.id1c && !admin) {
           if (req.method === "DELETE") {
             return res.status(403).json({ message: "Удалить синхронизированную с 1С запись может только администратор" });

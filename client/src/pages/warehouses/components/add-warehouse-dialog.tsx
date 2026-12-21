@@ -84,6 +84,7 @@ export function AddWarehouseDialog({
     resolver: zodResolver(newWarehouseFormSchema),
     defaultValues: {
       name: "",
+      webName: "",
       id1c: "",
       warehouseType: "",
       responsiblePersonName: "",
@@ -126,6 +127,7 @@ export function AddWarehouseDialog({
       const existingSupplierId = warehouseToEdit.supplierId;
       form.reset({
         name: warehouseToEdit.name,
+        webName: warehouseToEdit.webName || warehouseToEdit.name,
         id1c: warehouseToEdit.id1c || "",
         warehouseType: warehouseToEdit.warehouseType || "",
         responsiblePersonName: warehouseToEdit.responsiblePersonName || "",
@@ -148,6 +150,7 @@ export function AddWarehouseDialog({
     } else {
       form.reset({
         name: "",
+        webName: "",
         id1c: "",
         warehouseType: "",
         responsiblePersonName: "",
@@ -167,7 +170,7 @@ export function AddWarehouseDialog({
   }, [warehouseToEdit, form]);
 
   // When warehouse name changes, update default new supplier name
-  const watchedName = form.watch("name");
+  const watchedName = form.watch("webName");
   React.useEffect(() => {
     if (!warehouseToEdit) {
       form.setValue("newSupplierName", watchedName);
@@ -209,7 +212,8 @@ export function AddWarehouseDialog({
       }
 
       const payload = {
-        name: data.name,
+        name: isEditing ? warehouseToEdit?.name : data.webName,
+        webName: data.webName.trim(),
         warehouseType: data.warehouseType || null,
         responsiblePersonName: data.warehouseType === WAREHOUSE_1C_TYPE.STATIONARY
           ? data.responsiblePersonName?.trim() || null
@@ -275,18 +279,35 @@ export function AddWarehouseDialog({
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit((data) => mutation.mutate(data))} className="space-y-4">
-            <FormField
+            {isEditing && <FormField
               control={form.control}
               name="name"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Название</FormLabel>
+                  <FormLabel>Название 1С</FormLabel>
                   <FormControl>
                     <Input 
-                      placeholder="Название склада" 
-                      data-testid="input-warehouse-name" 
-                      disabled={!!warehouseToEdit?.id1c && !isAdmin}
+                      placeholder="Название, полученное из 1С"
+                      data-testid="input-warehouse-name-1c"
+                      readOnly
                       {...field} 
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />}
+            <FormField
+              control={form.control}
+              name="webName"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Название Веб</FormLabel>
+                  <FormControl>
+                    <Input
+                      placeholder="Название склада в приложении"
+                      data-testid="input-warehouse-web-name"
+                      {...field}
                     />
                   </FormControl>
                   <FormMessage />
@@ -319,9 +340,14 @@ export function AddWarehouseDialog({
                     <SelectContent>
                       <SelectItem value="none">Не указан</SelectItem>
                       {Object.entries(WAREHOUSE_1C_TYPE_LABEL)
-                        .filter(([value]) => value !== WAREHOUSE_1C_TYPE.MOBILE_TANK)
                         .map(([value, label]) => (
-                          <SelectItem key={value} value={value}>{label}</SelectItem>
+                          <SelectItem
+                            key={value}
+                            value={value}
+                            disabled={value === WAREHOUSE_1C_TYPE.MOBILE_TANK}
+                          >
+                            {label}
+                          </SelectItem>
                         ))}
                     </SelectContent>
                   </Select>

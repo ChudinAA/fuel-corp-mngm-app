@@ -19,6 +19,8 @@ export interface WarehouseTransaction {
   id: string;
   warehouseId: string;
   transactionType: string;
+  nomenclatureId?: string | null;
+  nomenclatureName?: string | null;
   sourceType?: string;
   productType?: string;
   quantityTonnes: string;
@@ -40,6 +42,7 @@ export interface WarehouseServiceEntry {
 
 export interface NewWarehouseFormValues {
   name: string;
+  webName: string;
   id1c?: string;
   warehouseType?: string;
   responsiblePersonName?: string;

@@ -38,6 +38,7 @@ import { format, addMonths, startOfMonth } from "date-fns";
 import { ru } from "date-fns/locale";
 import { formatTonnesForInput } from "@shared/units";
 import type { WarehouseWithTonnes } from "../types";
+import { getWarehouseDisplayName } from "../utils";
 
 const limitSchema = z.object({
   limitVolumeTonnes: z
@@ -128,7 +129,7 @@ export function SetLimitDialog({ warehouse, open, onOpenChange }: SetLimitDialog
   });
 
   const { isMinimized, MinimizeButton, MinimizedBar } = useMinimizableDialog({
-    title: `Лимит склада — ${warehouse.name}`,
+    title: `Лимит склада — ${getWarehouseDisplayName(warehouse)}`,
     onClose: () => onOpenChange(false),
   });
 
@@ -141,7 +142,7 @@ export function SetLimitDialog({ warehouse, open, onOpenChange }: SetLimitDialog
             <div className="flex items-start justify-between gap-2">
               <DialogTitle className="flex items-center gap-2">
                 <Gauge className="h-5 w-5" />
-                Лимит склада — {warehouse.name}
+                Лимит склада — {getWarehouseDisplayName(warehouse)}
               </DialogTitle>
               <div className="shrink-0 mt-[-4px]">{MinimizeButton}</div>
             </div>

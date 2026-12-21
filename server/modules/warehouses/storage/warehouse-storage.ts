@@ -1,4 +1,4 @@
-import { eq, desc, sql, isNull, and, inArray } from "drizzle-orm";
+import { eq, desc, sql, isNull, and, inArray, or } from "drizzle-orm";
 import { db } from "server/db";
 import { format } from "date-fns";
 import {
@@ -20,7 +20,10 @@ export class WarehouseStorage {
   async getAllWarehouses(): Promise<Warehouse[]> {
     const warehousesList = await db.query.warehouses.findMany({
       where: isNull(warehouses.deletedAt),
-      orderBy: (warehouses, { asc, desc }) => [desc(warehouses.isPinned), asc(warehouses.name)],
+      orderBy: (warehouses, { asc, desc }) => [
+        desc(warehouses.isPinned),
+        asc(sql`COALESCE(${warehouses.webName}, ${warehouses.name})`),
+      ],
       with: {
         supplier: {
           columns: {
@@ -94,6 +97,7 @@ export class WarehouseStorage {
     const { baseIds, services, ...warehouseData } = data;
     const normalizedWarehouseData = {
       ...warehouseData,
+      webName: warehouseData.webName?.trim() || warehouseData.name,
       currentBalanceTonnes: warehouseData.currentBalanceTonnes ?? "0",
       averageCostPerTonne: warehouseData.averageCostPerTonne ?? "0",
       pvkjBalanceTonnes: warehouseData.pvkjBalanceTonnes ?? "0",
@@ -104,7 +108,10 @@ export class WarehouseStorage {
     // Check for duplicates
     const existing = await db.query.warehouses.findFirst({
       where: and(
-        eq(warehouses.name, warehouseData.name),
+        or(
+          eq(warehouses.name, warehouseData.name),
+          eq(warehouses.webName, normalizedWarehouseData.webName),
+        ),
         isNull(warehouses.deletedAt),
       ),
     });
@@ -269,6 +276,12 @@ export class WarehouseStorage {
       limit: limit ? limit + 1 : undefined,
       offset: offset,
       with: {
+        nomenclature: {
+          columns: {
+            id: true,
+            name: true,
+          },
+        },
         warehouse: {
           columns: {
             id: true,
@@ -293,6 +306,8 @@ export class WarehouseStorage {
         id: tx.id,
         warehouseId: tx.warehouseId,
         transactionType: tx.transactionType,
+        nomenclatureId: tx.nomenclatureId,
+        nomenclatureName: tx.nomenclature?.name ?? null,
         sourceType: tx.sourceType,
         sourceId: tx.sourceId,
         productType: tx.productType || PRODUCT_TYPE.KEROSENE,
@@ -414,6 +429,7 @@ export class WarehouseStorage {
   async createInventoryTransaction(params: {
     warehouseId: string;
     productType: string;
+    nomenclatureId?: string | null;
     targetDate: string;
     targetBalanceTonnes: number;
     targetAverageCostPerTonne: number;
@@ -422,6 +438,7 @@ export class WarehouseStorage {
     const {
       warehouseId,
       productType,
+      nomenclatureId,
       targetDate,
       targetBalanceTonnes,
       targetAverageCostPerTonne,
@@ -467,6 +484,7 @@ export class WarehouseStorage {
           warehouseId,
           transactionType: TT.INVENTORY,
           productType,
+          nomenclatureId: nomenclatureId ?? null,
           sourceType: "inventory",
           sourceId: warehouseId,
           quantityTonnes: transactionQuantityTonnes.toFixed(5),
@@ -521,7 +539,7 @@ export class WarehouseStorage {
         );
       }
       return {
-        name: wh.name,
+        name: wh.webName || wh.name,
         currentTonnes: Number.parseFloat(wh.currentBalanceTonnes),
       };
     });
@@ -551,7 +569,10 @@ export class WarehouseStorage {
 
     const warehousesList = await db.query.warehouses.findMany({
       where: and(...conditions),
-      orderBy: (warehouses, { asc, desc }) => [desc(warehouses.isPinned), asc(warehouses.name)],
+      orderBy: (warehouses, { asc, desc }) => [
+        desc(warehouses.isPinned),
+        asc(sql`COALESCE(${warehouses.webName}, ${warehouses.name})`),
+      ],
       with: {
         supplier: { columns: { id: true, name: true } },
         warehouseBases: { with: { base: true } },

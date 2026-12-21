@@ -18,7 +18,8 @@ export function registerWarehouseConflictAdminRoutes(app: Express) {
       const conflicts = await db.select({
         id: warehouses.id,
         id1c: warehouses.id1c,
-        name: warehouses.name,
+        name: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`,
+        name1c: warehouses.name,
         warehouseType: warehouses.warehouseType,
         supplierId: warehouses.supplierId,
         supplierName: suppliers.name,
@@ -27,7 +28,7 @@ export function registerWarehouseConflictAdminRoutes(app: Express) {
       }).from(warehouses)
         .leftJoin(suppliers, eq(warehouses.supplierId, suppliers.id))
         .where(isNotNull(warehouses.supplier1cConflictId))
-        .orderBy(warehouses.name, warehouses.id);
+        .orderBy(sql`COALESCE(${warehouses.webName}, ${warehouses.name})`, warehouses.id);
 
       res.json({ conflicts });
     } catch (error) {

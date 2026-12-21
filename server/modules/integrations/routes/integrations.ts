@@ -934,9 +934,6 @@ export function registerIntegrationRoutes(app: Express) {
         SSEService.notifyEntityChanged("warehouses-crud");
         SSEService.notifyEntityChanged("directories");
       }
-      if (response.results.some((item) => item.type === "equipment")) {
-        SSEService.notifyEntityChanged("warehouses-equipment-crud");
-      }
     }
     res.json({
       ...response,

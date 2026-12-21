@@ -20,6 +20,7 @@ import {
 } from "./warehouses/components/recalculation-issues-alert";
 import { useAuth } from "@/hooks/use-auth";
 import { EQUIPMENT_TYPE } from "@shared/constants";
+import { getWarehouseDisplayName } from "./warehouses/utils";
 
 export default function WarehousesPage() {
   const [search, setSearch] = useState("");
@@ -106,6 +107,7 @@ export default function WarehousesPage() {
   const filteredWarehouses =
     warehouses?.filter((w) => {
       const matchesSearch =
+        getWarehouseDisplayName(w).toLowerCase().includes(search.toLowerCase()) ||
         w.name.toLowerCase().includes(search.toLowerCase());
       return matchesSearch;
     }) || [];

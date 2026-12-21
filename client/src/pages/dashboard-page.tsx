@@ -12,6 +12,7 @@ import {
   CheckCircle2
 } from "lucide-react";
 import { formatTonnes } from "@shared/units";
+import { getWarehouseDisplayName } from "@/pages/warehouses/utils";
 
 interface DashboardStats {
   optDealsToday: number;
@@ -282,7 +283,7 @@ export default function DashboardPage() {
                   return (
                     <div key={warehouse.name} className="space-y-1">
                       <div className="flex justify-between text-sm">
-                        <span className="font-medium">{warehouse.name}</span>
+                        <span className="font-medium">{getWarehouseDisplayName(warehouse)}</span>
                         <span className="text-muted-foreground">
                           {formatTonnes(warehouse.currentTonnes)} т
                         </span>

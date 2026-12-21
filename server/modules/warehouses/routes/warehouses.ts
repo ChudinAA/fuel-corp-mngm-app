@@ -18,6 +18,7 @@ import { RecalculationQueueService } from "../services/recalculation-queue-servi
 import { format } from "date-fns";
 import { insertWarehouseSchema } from "../entities/warehouses";
 import { protectWarehouseIntegrationFields } from "../../integrations/linked-record-guards";
+import { isInventoryNomenclatureCompatible } from "../inventory-nomenclature";
 
 export function registerWarehousesOperationsRoutes(app: Express) {
   app.get(
@@ -58,6 +59,21 @@ export function registerWarehousesOperationsRoutes(app: Express) {
         console.error("Failed to load warehouse recalculation issues:", error);
         res.status(500).json({ message: "Не удалось получить статус пересчёта складов" });
       }
+    },
+  );
+
+  app.get(
+    "/api/warehouses/inventory-nomenclature",
+    requireAuth,
+    requirePermission("warehouses", "edit"),
+    async (req, res) => {
+      const productType = z.enum([PRODUCT_TYPE.KEROSENE, PRODUCT_TYPE.PVKJ]).safeParse(
+        req.query.productType,
+      );
+      if (!productType.success) {
+        return res.status(400).json({ message: "Выберите керосин или ПВКЖ" });
+      }
+      res.json(await storage.catalogs.getNomenclature(productType.data));
     },
   );
 
@@ -127,6 +143,9 @@ export function registerWarehousesOperationsRoutes(app: Express) {
         } = req.body;
         const parsedWarehouse = insertWarehouseSchema.safeParse({
           ...warehouseData,
+          webName: typeof warehouseData.webName === "string" && warehouseData.webName.trim()
+            ? warehouseData.webName.trim()
+            : warehouseData.name,
           createdById: req.session.userId,
         });
         if (!parsedWarehouse.success) {
@@ -537,25 +556,49 @@ export function registerWarehousesOperationsRoutes(app: Express) {
           targetDate,
           targetBalanceTonnes,
           targetAverageCostPerTonne,
+          nomenclatureId,
         } = req.body;
         const userId = req.session.userId ? String(req.session.userId) : undefined;
 
+        const inventoryInput = z.object({
+          productType: z.enum([PRODUCT_TYPE.KEROSENE, PRODUCT_TYPE.PVKJ]),
+          targetDate: z.string().date(),
+          targetBalanceTonnes: z.union([z.string(), z.number()]),
+          targetAverageCostPerTonne: z.union([z.string(), z.number()]),
+          nomenclatureId: z.string().uuid().nullable().optional(),
+        }).safeParse({
+          productType,
+          targetDate,
+          targetBalanceTonnes,
+          targetAverageCostPerTonne,
+          nomenclatureId,
+        });
+        if (!inventoryInput.success) {
+          return res.status(400).json({ message: "Проверьте тип продукта, дату, количество и номенклатуру" });
+        }
+        if (inventoryInput.data.nomenclatureId) {
+          const item = await storage.catalogs.getNomenclatureItem(inventoryInput.data.nomenclatureId);
+          if (!isInventoryNomenclatureCompatible(item, inventoryInput.data.productType)) {
+            return res.status(400).json({
+              message: "Выбранная номенклатура должна относиться к типу продукта и иметь единицу измерения",
+            });
+          }
+        }
+
         const balanceTonnes =
-          targetBalanceTonnes === undefined ||
-          targetBalanceTonnes === null ||
-          String(targetBalanceTonnes).trim() === ""
+          inventoryInput.data.targetBalanceTonnes === undefined ||
+          inventoryInput.data.targetBalanceTonnes === null ||
+          String(inventoryInput.data.targetBalanceTonnes).trim() === ""
             ? Number.NaN
-            : Number(targetBalanceTonnes);
+            : Number(inventoryInput.data.targetBalanceTonnes);
         const averageCostPerTonne =
-          targetAverageCostPerTonne === undefined ||
-          targetAverageCostPerTonne === null ||
-          String(targetAverageCostPerTonne).trim() === ""
+          inventoryInput.data.targetAverageCostPerTonne === undefined ||
+          inventoryInput.data.targetAverageCostPerTonne === null ||
+          String(inventoryInput.data.targetAverageCostPerTonne).trim() === ""
             ? Number.NaN
-            : Number(targetAverageCostPerTonne);
+            : Number(inventoryInput.data.targetAverageCostPerTonne);
 
         if (
-          !productType ||
-          !targetDate ||
           !Number.isFinite(balanceTonnes) ||
           !Number.isFinite(averageCostPerTonne) ||
           balanceTonnes < 0 ||
@@ -566,21 +609,22 @@ export function registerWarehousesOperationsRoutes(app: Express) {
 
         const result = await storage.warehouses.createInventoryTransaction({
           warehouseId,
-          productType,
-          targetDate,
+          productType: inventoryInput.data.productType,
+          targetDate: inventoryInput.data.targetDate,
+          nomenclatureId: inventoryInput.data.nomenclatureId ?? null,
           targetBalanceTonnes: balanceTonnes,
           targetAverageCostPerTonne: averageCostPerTonne,
           userId,
         });
 
         const txDate = format(
-          new Date(new Date(targetDate).setHours(23, 59, 0, 0)),
+          new Date(new Date(inventoryInput.data.targetDate).setHours(23, 59, 0, 0)),
           "yyyy-MM-dd'T'HH:mm:ss",
         );
 
         await RecalculationQueueService.addToQueue(
           warehouseId,
-          productType,
+          inventoryInput.data.productType,
           txDate,
           userId,
           1,

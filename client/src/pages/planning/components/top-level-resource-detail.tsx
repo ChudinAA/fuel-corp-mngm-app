@@ -44,6 +44,7 @@ import { fmtTonnes, formatPlanningPeriod } from "../utils/planning-utils";
 import { FieldCommentPopover } from "./field-comment-popover";
 import type { PlanningPeriod } from "../planning-page";
 import { cn } from "@/lib/utils";
+import { getWarehouseDisplayName } from "@/pages/warehouses/utils";
 
 interface TopLevelVolume {
   id: string;
@@ -406,7 +407,7 @@ export function TopLevelResourceDetail({
                 <SelectContent>
                   {warehouses.map((w) => (
                     <SelectItem key={w.id} value={w.id}>
-                      {w.name}
+                      {getWarehouseDisplayName(w)}
                     </SelectItem>
                   ))}
                 </SelectContent>

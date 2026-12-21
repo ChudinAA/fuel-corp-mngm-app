@@ -23,6 +23,7 @@ test("every integration sync outcome receives a Russian description", () => {
     "duplicate_id_1c", "duplicate_id_1c_or_unique_field", "duplicate_item_in_batch",
     "unsupported_status", "delete_for_unknown_entity", "record_linked_to_other_id_1c",
     "warehouse_id_used_by_other_type", "warehouse_name_requires_manual_link",
+    "mobile_tank_requires_manual_base_link", "mobile_tank_requires_base_warehouse",
     "warehouse_counterparty_mismatch", "warehouse_counterparty_ambiguous",
     "warehouse_counterparty_deleted", "warehouse_counterparty_in_use",
     "catalog_record_in_use", "unsupported_counterparty_type", "counterparty_not_linked",

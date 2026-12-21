@@ -142,7 +142,10 @@ export function registerExportRoutes(app: Express) {
             data = await storage.warehouses.getAllWarehouses();
             if (search) {
               const s = search.toLowerCase();
-              data = data.filter((w: any) => w.name?.toLowerCase().includes(s));
+              data = data.filter((w: any) =>
+                (w.webName || w.name)?.toLowerCase().includes(s) ||
+                w.name?.toLowerCase().includes(s),
+              );
             }
             break;
           }

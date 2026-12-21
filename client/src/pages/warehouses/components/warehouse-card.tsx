@@ -50,7 +50,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useErrorModal } from "@/hooks/use-error-modal";
 import type { Base } from "@shared/schema";
 import type { WarehouseTransaction, WarehouseWithTonnes } from "../types";
-import { formatNumber, formatCurrency } from "../utils";
+import { formatNumber, formatCurrency, getWarehouseDisplayName } from "../utils";
 import {
   formatPricePerTonne,
   formatTonnes,
@@ -116,6 +116,7 @@ export function WarehouseCard({
   const pvkjCostPerTonne = Number(warehouse.pvkjAverageCostPerTonne ?? 0);
   const isInactive = !warehouse.isActive;
   const { hasPermission, isAdmin } = useAuth();
+  const displayName = getWarehouseDisplayName(warehouse);
 
   const storageCostValue = warehouse.storageCost
     ? parseFloat(warehouse.storageCost)
@@ -221,7 +222,7 @@ export function WarehouseCard({
               <CardTitle className="text-lg flex items-center gap-2 flex-wrap">
                 <WarehouseIcon className="h-4 w-4 text-sky-400 shrink-0" />
                 {isBase && <Plane className="h-4 w-4 text-green-400 shrink-0" />}
-                <span className="truncate">{warehouse.name}</span>
+                <span className="truncate">{displayName}</span>
                 {warehouse.warehouseType && (
                   <Badge variant="secondary" className="text-[10px]">
                     {WAREHOUSE_1C_TYPE_LABEL[warehouse.warehouseType] ?? warehouse.warehouseType}
@@ -429,7 +430,7 @@ export function WarehouseCard({
                   audit={{
                     entityType: "warehouses",
                     entityId: warehouse.id,
-                    entityName: warehouse.name,
+                    entityName: displayName,
                   }}
                 />
               </div>
@@ -545,7 +546,7 @@ export function WarehouseCard({
           }}
           title="Удалить склад?"
           description={confirmMessage}
-          itemName={warehouse.name}
+          itemName={displayName}
         />
         <ErrorModalComponent />
       </Card>
@@ -559,8 +560,8 @@ export function WarehouseCard({
             </AlertDialogTitle>
             <AlertDialogDescription>
               {warehouse.isPinned
-                ? `Склад «${warehouse.name}» будет убран из закреплённых и перемещён в обычный список.`
-                : `Склад «${warehouse.name}» будет закреплён и будет всегда отображаться в верхней части страницы.`}
+                ? `Склад «${displayName}» будет убран из закреплённых и перемещён в обычный список.`
+                : `Склад «${displayName}» будет закреплён и будет всегда отображаться в верхней части страницы.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db } from "../../db";
 import {
@@ -10,6 +10,11 @@ import {
 } from "@shared/schema";
 import { getCatalogStatusKind } from "./catalog-sync-contract";
 import { WAREHOUSE_1C_TYPE } from "@shared/constants";
+import {
+  canSyncMobileTankOverLegacyEquipmentLink,
+  getMobileTankLinkConflict,
+  getWarehouseSyncTarget,
+} from "./warehouse-sync-policy";
 
 const EMPTY_1C_UUID = "00000000-0000-0000-0000-000000000000";
 
@@ -25,7 +30,7 @@ type WarehouseSyncItem = {
 
 type SyncResult = {
   id_1c: string;
-  type: "warehouses" | "equipment";
+  type: "warehouses";
   outcome: string;
   code?: string;
   entity_id?: string | null;
@@ -37,7 +42,7 @@ type RelatedSupplierResult =
 
 async function recordChange(tx: any, data: {
   requestId: string;
-  type: "warehouses" | "equipment";
+  type: "warehouses";
   entityId?: string | null;
   externalId: string;
   operation: string;
@@ -170,15 +175,15 @@ async function resolveWarehouseSupplier(
   return { kind: "linked", supplierId: supplier.id, supplierCreated };
 }
 
-function getRecordType(item: WarehouseSyncItem): "warehouses" | "equipment" {
-  return item.warehouse_type === WAREHOUSE_1C_TYPE.MOBILE_TANK ? "equipment" : "warehouses";
+function getRecordType(item: WarehouseSyncItem): "warehouses" {
+  return getWarehouseSyncTarget(item.warehouse_type);
 }
 
 async function syncOne(item: WarehouseSyncItem, requestId: string): Promise<SyncResult> {
   const type = getRecordType(item);
   const statusKind = getCatalogStatusKind(item.status);
-  const table: any = type === "equipment" ? equipments : warehouses;
-  const otherTable: any = type === "equipment" ? warehouses : equipments;
+  const table: any = warehouses;
+  const otherTable: any = equipments;
 
   try {
     const result = await db.transaction(async (tx) => {
@@ -195,7 +200,25 @@ async function syncOne(item: WarehouseSyncItem, requestId: string): Promise<Sync
         });
         return { outcome: "error", code: "unsupported_status", entityId: current?.id ?? null };
       }
-      if (sameIdOtherType) {
+      const mobileTankConflict = getMobileTankLinkConflict(item.warehouse_type, current);
+      if (mobileTankConflict) {
+        await recordChange(tx, {
+          requestId,
+          type,
+          entityId: current?.id,
+          externalId: item.id_1c,
+          operation: "match",
+          outcome: "conflict",
+          incoming: item,
+          code: mobileTankConflict.code,
+          message: mobileTankConflict.message,
+        });
+        return { outcome: "conflict", code: mobileTankConflict.code, entityId: current?.id ?? null };
+      }
+      if (
+        sameIdOtherType &&
+        !canSyncMobileTankOverLegacyEquipmentLink(item.warehouse_type, current)
+      ) {
         await recordChange(tx, {
           requestId, type, entityId: current?.id, externalId: item.id_1c,
           operation: "match", outcome: "conflict", incoming: item,
@@ -212,7 +235,6 @@ async function syncOne(item: WarehouseSyncItem, requestId: string): Promise<Sync
         });
         return { outcome: "skipped", code: "delete_for_unknown_entity", entityId: null };
       }
-
       const oldData = current ? { ...current } : null;
       if (statusKind === "deleted") {
         const [deleted] = await tx.update(table).set({
@@ -231,6 +253,7 @@ async function syncOne(item: WarehouseSyncItem, requestId: string): Promise<Sync
       const isStationary = item.warehouse_type === WAREHOUSE_1C_TYPE.STATIONARY;
       const values: Record<string, unknown> = {
         name: item.name,
+        webName: current?.webName || item.name,
         id1c: item.id_1c,
         integrationStatus: item.status || current?.integrationStatus || null,
         deletedAt: statusKind === "active" ? null : current?.deletedAt ?? null,
@@ -251,7 +274,7 @@ async function syncOne(item: WarehouseSyncItem, requestId: string): Promise<Sync
         [entity] = await tx.update(table).set(values).where(eq(table.id, current.id)).returning();
       } else {
         const [sameName] = await tx.select({ id: table.id }).from(table)
-          .where(and(eq(table.name, item.name), isNull(table.deletedAt))).limit(1);
+          .where(and(or(eq(table.name, item.name), eq(table.webName, item.name)), isNull(table.deletedAt))).limit(1);
         if (sameName) {
           await recordChange(tx, {
             requestId, type, entityId: sameName.id, externalId: item.id_1c,
@@ -262,15 +285,13 @@ async function syncOne(item: WarehouseSyncItem, requestId: string): Promise<Sync
           return { outcome: "conflict", code: "warehouse_name_requires_manual_link", entityId: sameName.id };
         }
 
-        const newValues = type === "equipment"
-          ? values
-          : {
-              ...values,
-              currentBalanceTonnes: "0",
-              pvkjBalanceTonnes: "0",
-              equipmentType: "common",
-              isActive: true,
-            };
+        const newValues = {
+          ...values,
+          currentBalanceTonnes: "0",
+          pvkjBalanceTonnes: "0",
+          equipmentType: "common",
+          isActive: true,
+        };
         const insertedRows: any = await tx.insert(table).values(newValues).returning();
         entity = insertedRows[0] ?? insertedRows.rows?.[0];
       }

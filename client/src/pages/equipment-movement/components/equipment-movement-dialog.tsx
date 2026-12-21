@@ -14,6 +14,7 @@ import { getReadableZodError } from "@/lib/form-errors";
 import { useToast } from "@/hooks/use-toast";
 import { useErrorModal } from "@/hooks/use-error-modal";
 import { useMinimizableDialog } from "@/hooks/use-minimizable-dialog";
+import { getWarehouseDisplayName } from "@/pages/warehouses/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DateInput } from "@/components/ui/date-input";
@@ -480,7 +481,7 @@ export function EquipmentMovementDialog({
                     <Combobox
                       options={
                         watchMovementType === EQUIPMENT_MOVEMENT_TYPE.STORAGE_TO_TZK
-                          ? likWarehouses.map((w) => ({ label: w.name, value: w.id }))
+                          ? likWarehouses.map((w) => ({ label: getWarehouseDisplayName(w), value: w.id }))
                           : likEquipments.map((e) => ({ label: e.name, value: e.id }))
                       }
                       value={
@@ -534,7 +535,7 @@ export function EquipmentMovementDialog({
                     <Combobox
                       options={
                         watchMovementType === EQUIPMENT_MOVEMENT_TYPE.TZK_TO_STORAGE
-                          ? likWarehouses.map((w) => ({ label: w.name, value: w.id }))
+                          ? likWarehouses.map((w) => ({ label: getWarehouseDisplayName(w), value: w.id }))
                           : likEquipments.map((e) => ({ label: e.name, value: e.id }))
                       }
                       value={

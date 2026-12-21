@@ -50,6 +50,7 @@ import {
 } from "lucide-react";
 import { DELIVERY_ENTITY_TYPE } from "@shared/constants";
 import { AddDeliveryCostDialog } from "@/pages/delivery/components/delivery-cost-dialog";
+import { getWarehouseDisplayName } from "@/pages/warehouses/utils";
 
 const ENTITY_TYPE_LABELS: Record<string, string> = {
   base: "Базис",
@@ -123,7 +124,7 @@ function EntitySelector({
 }) {
   const entities = useMemo(() => {
     if (typeValue === DELIVERY_ENTITY_TYPE.BASE) return bases.map((b) => ({ value: b.id, label: b.name }));
-    if (typeValue === DELIVERY_ENTITY_TYPE.WAREHOUSE) return warehouses.map((w) => ({ value: w.id, label: w.name }));
+    if (typeValue === DELIVERY_ENTITY_TYPE.WAREHOUSE) return warehouses.map((w) => ({ value: w.id, label: getWarehouseDisplayName(w) }));
     if (typeValue === DELIVERY_ENTITY_TYPE.DELIVERY_LOCATION) return deliveryLocations.map((d) => ({ value: d.id, label: d.name }));
     return [];
   }, [typeValue, bases, warehouses, deliveryLocations]);

@@ -86,7 +86,7 @@ export function EquipmentCard({
                 className={`h-4 w-4 ${isLinked ? "text-orange-400" : "text-sky-400"}`}
               />
               {equipment.name}
-              <Integration1CSourceBadge id1c={equipment.id1c} />
+              <Integration1CSourceBadge id1c={equipment.id1c} showId={false} />
               {isInactive && <Badge variant="destructive">Неактивен</Badge>}
               {isLinked && (
                 <Badge variant="outline" className="text-[10px]">

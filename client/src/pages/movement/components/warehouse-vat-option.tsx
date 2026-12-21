@@ -1,10 +1,12 @@
 import { Badge } from "@/components/ui/badge";
 import type { ComboboxOption } from "@/components/ui/combobox";
 import { formatNumber } from "../utils";
+import { getWarehouseDisplayName } from "@/pages/warehouses/utils";
 
 interface WarehouseVatOptionData {
   id: string;
   name: string;
+  webName?: string | null;
   vatRateAssigned?: boolean | null;
   vatRate?: number | string | null;
 }
@@ -45,13 +47,13 @@ export function warehouseVatComboboxOption(
   const badgeLabel = getVatLabel(warehouse);
   const content = (
     <div className="flex min-w-0 items-center gap-2">
-      <span className="min-w-0 truncate">{warehouse.name}</span>
+      <span className="min-w-0 truncate">{getWarehouseDisplayName(warehouse)}</span>
       <WarehouseVatBadge warehouse={warehouse} />
     </div>
   );
   return {
     value: warehouse.id,
-    label: `${warehouse.name} ${badgeLabel}`,
+    label: `${getWarehouseDisplayName(warehouse)} ${badgeLabel}`,
     render: content,
     selectedRender: content,
   };

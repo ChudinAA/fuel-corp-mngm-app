@@ -199,7 +199,7 @@ export class WarehouseTransactionService {
         Number(warehouse.pvkjAverageVatPerTonne) > 0
       ) {
         throw new WarehouseVatRateError(
-          `Не удалось определить ставку НДС для остатка склада «${warehouse.name}». Внутреннее перемещение заблокировано, чтобы не смешать ставки.`,
+          `Не удалось определить ставку НДС для остатка склада «${warehouse.webName || warehouse.name}». Внутреннее перемещение заблокировано, чтобы не смешать ставки.`,
         );
       }
       await tx.update(warehouses).set({
@@ -219,7 +219,7 @@ export class WarehouseTransactionService {
   ) {
     if (isWarehouseVatRateAssigned(warehouse)) {
       const mismatch = getWarehouseVatRateMismatchMessage(
-        warehouse.name,
+        warehouse.webName || warehouse.name,
         { vatRateId: warehouse.vatRateId, vatRate: warehouse.vatRate },
         incoming,
       );

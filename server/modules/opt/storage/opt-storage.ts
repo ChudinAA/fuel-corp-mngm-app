@@ -122,7 +122,7 @@ export class OptStorage {
         buyerName: customers.name,
         carrierName: sql<string>`${logisticsCarriers.name}`,
         deliveryLocationName: sql<string>`${logisticsDeliveryLocations.name}`,
-        warehouseName: sql<string>`${warehouses.name}`,
+        warehouseName: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`,
       })
       .from(opt)
       .leftJoin(suppliers, eq(opt.supplierId, suppliers.id))

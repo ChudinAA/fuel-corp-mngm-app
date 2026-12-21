@@ -967,8 +967,9 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     await waitFor(
       cdp,
       `document.body.innerText.includes(${JSON.stringify(linkedEquipmentName)}) &&
-       Boolean(document.querySelector('[aria-label=${JSON.stringify(`Синхронизировано с 1С. ID: ${equipmentId1c}`)}]'))`,
-      "synced refueling equipment card with its 1C ID",
+       Boolean(document.querySelector('[aria-label="Синхронизировано с 1С"]')) &&
+       !document.querySelector('[aria-label^="Синхронизировано с 1С. ID:"]')`,
+      "refueling equipment card without exposing its 1C ID",
     );
 
     await openSupplierEditDialog(cdp, linkHistoryEntityId);

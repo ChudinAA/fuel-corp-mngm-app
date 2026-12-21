@@ -44,6 +44,7 @@ import type { Warehouse as WarehouseType } from "@shared/schema";
 import { BaseTypeBadge } from "@/components/base-type-badge";
 import { CounterpartyLinkHistory } from "@/components/integration-1c/counterparty-link-history";
 import { useAuth } from "@/hooks/use-auth";
+import { getWarehouseDisplayName } from "@/pages/warehouses/utils";
 import { AddBaseDialog } from "../directories/bases-dialog";
 import { DateInput } from "@/components/ui/date-input";
 import { format, parseISO } from "date-fns";
@@ -866,7 +867,7 @@ export function AddSupplierDialog({
                         <Combobox
                           options={freeWarehouses.map((w) => ({
                             value: w.id,
-                            label: w.name,
+                            label: getWarehouseDisplayName(w),
                           }))}
                           value={field.value || ""}
                           onValueChange={field.onChange}

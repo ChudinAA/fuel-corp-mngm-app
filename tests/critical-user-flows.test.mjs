@@ -3182,6 +3182,29 @@ test("authenticated refueling and OPT flows reconcile inventory, audit, and retr
 });
 
 test("warehouse inventory endpoint operates on tonne-only stock fields", async () => {
+  const inventoryUnitId = (
+    await pool.query(
+      "INSERT INTO units_of_measure (short_name, full_name) VALUES ($1, $2) RETURNING id",
+      [`inventory-${randomUUID()}`, "Inventory test unit"],
+    )
+  ).rows[0].id;
+  const inventoryNomenclatureName = `Inventory nomenclature ${randomUUID()}`;
+  const inventoryNomenclatureId = (
+    await pool.query(
+      "INSERT INTO nomenclature (product_type, name, unit_id) VALUES ('kerosene', $1, $2) RETURNING id",
+      [inventoryNomenclatureName, inventoryUnitId],
+    )
+  ).rows[0].id;
+  const inventoryNomenclatureOptions = await api(
+    "/api/warehouses/inventory-nomenclature?productType=kerosene",
+  );
+  assert.ok(
+    inventoryNomenclatureOptions.some((item) => item.id === inventoryNomenclatureId),
+    "warehouse editors can load nomenclature options for inventory",
+  );
+  await api("/api/warehouses/inventory-nomenclature?productType=service", {
+    expectedStatus: 400,
+  });
   const warehouseId = (
     await pool.query(
       `INSERT INTO warehouses
@@ -3210,6 +3233,7 @@ test("warehouse inventory endpoint operates on tonne-only stock fields", async (
       targetDate: "2026-10-02",
       targetBalanceTonnes: 1.23456,
       targetAverageCostPerTonne: 12345.67,
+      nomenclatureId: inventoryNomenclatureId,
     },
   });
   await waitForCompletedQueue(
@@ -3227,7 +3251,8 @@ test("warehouse inventory endpoint operates on tonne-only stock fields", async (
        tx.balance_after_tonnes,
        tx.sum,
        tx.price_per_tonne,
-       tx.average_cost_after_per_tonne
+       tx.average_cost_after_per_tonne,
+       tx.nomenclature_id
      FROM warehouses AS w
      JOIN warehouse_transactions AS tx ON tx.warehouse_id = w.id
      WHERE w.id = $1 AND tx.source_type = 'inventory'
@@ -3244,6 +3269,11 @@ test("warehouse inventory endpoint operates on tonne-only stock fields", async (
   assert.equal(Number(row.average_cost_after_per_tonne), 12345.67);
   assert.ok(Number.isFinite(Number(row.sum)));
   assert.equal(Number(row.price_per_tonne), 12345.67);
+  assert.equal(row.nomenclature_id, inventoryNomenclatureId);
+
+  const transactionHistory = await api(`/api/warehouses/${warehouseId}/transactions`);
+  const inventoryTransaction = transactionHistory.transactions.find((tx) => tx.sourceType === "inventory");
+  assert.equal(inventoryTransaction.nomenclatureName, inventoryNomenclatureName);
 });
 
 test("parallel warehouse and equipment recalculations preserve stock and report queue latency", async () => {

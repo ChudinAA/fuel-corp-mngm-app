@@ -13,7 +13,7 @@ export class RecalculationQueueService {
       .select({
         id: recalculationQueue.id,
         warehouseId: recalculationQueue.warehouseId,
-        recordName: warehouses.name,
+        recordName: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`,
         productType: recalculationQueue.productType,
         afterDate: recalculationQueue.afterDate,
         status: recalculationQueue.status,

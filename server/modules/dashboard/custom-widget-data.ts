@@ -206,7 +206,7 @@ async function queryBuilderSource(metricKey: string, config: CustomWidgetConfig,
   } else if (metricKey === "builder.warehouse") {
     expressions = {
       date: sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})`,
-      warehouse: warehouses.name,
+      warehouse: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`,
       type: warehouseTransactions.transactionType,
       product: warehouseTransactions.productType,
       quantity: warehouseTransactions.quantityTonnes,
@@ -664,7 +664,7 @@ async function queryRecentRecords(
     if (metricKey === "records.warehouse") {
       const rows = await db.select({
         date: sql<string>`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})`,
-        warehouse: warehouses.name,
+        warehouse: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`,
         type: warehouseTransactions.transactionType,
         product: warehouseTransactions.productType,
         quantity: warehouseTransactions.quantityTonnes,
@@ -689,7 +689,7 @@ async function queryRecentRecords(
     } else {
       const rows = await db.select({
         date: planEntries.date,
-        warehouse: warehouses.name,
+        warehouse: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`,
         type: planEntries.type,
         volume: planEntries.volumeTonnes,
         basis: bases.name,
@@ -940,7 +940,7 @@ async function queryRecentRecords(
       date: aircraftRefueling.refuelingDate,
       aircraft: aircraftRefueling.aircraftNumber,
       flight: aircraftRefueling.flightNumber,
-      warehouse: warehouses.name,
+      warehouse: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`,
       product: aircraftRefueling.productType,
       volume: aircraftRefueling.quantityTonnes,
     })
@@ -1262,7 +1262,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
     if (metric.key === "warehouse.monthly_stock_economics") {
       const authorizedWarehouses = await db.select({
         id: warehouses.id,
-        name: warehouses.name,
+        name: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`,
         limitVolumeTonnes: warehouses.limitVolumeTonnes,
         limitProductType: warehouses.limitProductType,
         limitExpiresAt: warehouses.limitExpiresAt,
@@ -1359,7 +1359,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
             END AS stock_value
           FROM period_snapshot
           CROSS JOIN (
-            SELECT id, name
+             SELECT id, COALESCE(web_name, name) AS name
             FROM warehouses
             WHERE id IN (${warehouseValues})
           ) selected_warehouses
@@ -1605,7 +1605,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           ? sql`CAST(${warehouses.pvkjBalanceTonnes} AS NUMERIC)`
           : sql`CAST(${warehouses.currentBalanceTonnes} AS NUMERIC) + CAST(${warehouses.pvkjBalanceTonnes} AS NUMERIC)`;
       const rows = await db.select({
-        label: warehouses.name,
+        label: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`,
         value: sql<string>`COALESCE(${warehouseExpression}, 0)::text`,
       })
         .from(warehouses)
@@ -1615,7 +1615,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           ...(config.warehouseIds?.length ? [inArray(warehouses.id, config.warehouseIds)] : []),
           ...(warehouseScope ? [warehouseScope] : []),
         ))
-        .orderBy(warehouses.name);
+        .orderBy(sql`COALESCE(${warehouses.webName}, ${warehouses.name})`);
       return {
         metric,
         startDate,
@@ -1816,7 +1816,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       if (!config.warehouseIds?.length) return { metric, startDate, endDate, series: [] };
       const authorizedWarehouses = await db.select({
         id: warehouses.id,
-        name: warehouses.name,
+        name: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`,
         limitVolumeTonnes: warehouses.limitVolumeTonnes,
         limitProductType: warehouses.limitProductType,
         limitExpiresAt: warehouses.limitExpiresAt,
@@ -1828,7 +1828,7 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
           isNull(warehouses.deletedAt),
           ...(warehouseScope ? [warehouseScope] : []),
         ))
-        .orderBy(warehouses.name);
+        .orderBy(sql`COALESCE(${warehouses.webName}, ${warehouses.name})`);
       if (!authorizedWarehouses.length) return { metric, startDate, endDate, series: [] };
       const warehouseIds = authorizedWarehouses.map(({ id }) => id);
       const endExclusiveForPlan = new Date(Date.parse(`${endDate}T00:00:00.000Z`) + 86_400_000)
@@ -1950,8 +1950,9 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
     if (isActual) {
       const dateExpression = sql`COALESCE(${warehouseTransactions.transactionDate}, ${warehouseTransactions.createdAt})`;
       const bucket = getBucketExpression(dateExpression, groupBy);
-      const label = config.breakdownBy === "warehouse" ? warehouses.name : sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`;
-      const group = config.breakdownBy === "warehouse" ? warehouses.name : bucket;
+      const warehouseName = sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`;
+      const label = config.breakdownBy === "warehouse" ? warehouseName : sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`;
+      const group = config.breakdownBy === "warehouse" ? warehouseName : bucket;
       const quantity = sql`ABS(CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC))`;
       const isExpenseExpression = sql`CASE
         WHEN ${warehouseTransactions.transactionType} = 'inventory' THEN CAST(${warehouseTransactions.quantityTonnes} AS NUMERIC) < 0
@@ -1991,8 +1992,9 @@ export async function queryCustomWidgetMetric(metricKey: string, config: CustomW
       };
     }
     const bucket = getBucketExpression(planEntries.date, groupBy);
-    const label = config.breakdownBy === "warehouse" ? warehouses.name : sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`;
-    const group = config.breakdownBy === "warehouse" ? warehouses.name : bucket;
+    const warehouseName = sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`;
+    const label = config.breakdownBy === "warehouse" ? warehouseName : sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`;
+    const group = config.breakdownBy === "warehouse" ? warehouseName : bucket;
     const rows = await db.select({
       label,
       productType: planEntries.productType,

@@ -242,7 +242,10 @@ export async function runAutoAssignment(opts: {
   /** Helper: human-readable name for any entity */
   function entityName(type: string, id: string): string {
     if (type === DELIVERY_ENTITY_TYPE.BASE) return basesMap.get(id) ?? `базис(${id.slice(0, 6)})`;
-    if (type === DELIVERY_ENTITY_TYPE.WAREHOUSE) return warehousesMap.get(id)?.name ?? `склад(${id.slice(0, 6)})`;
+    if (type === DELIVERY_ENTITY_TYPE.WAREHOUSE) {
+      const warehouse = warehousesMap.get(id);
+      return warehouse?.webName || warehouse?.name || `склад(${id.slice(0, 6)})`;
+    }
     return `точка(${id.slice(0, 6)})`;
   }
 
@@ -253,7 +256,8 @@ export async function runAutoAssignment(opts: {
       continue;
     }
 
-    const warehouseName = warehousesMap.get(entry.warehouseId)?.name ?? "Склад";
+    const assignedWarehouse = warehousesMap.get(entry.warehouseId);
+    const warehouseName = assignedWarehouse?.webName || assignedWarehouse?.name || "Склад";
     const warehouseBasisId = warehousePrimaryBasis.get(entry.warehouseId);
     const B = DELIVERY_ENTITY_TYPE.BASE;
     const W = DELIVERY_ENTITY_TYPE.WAREHOUSE;

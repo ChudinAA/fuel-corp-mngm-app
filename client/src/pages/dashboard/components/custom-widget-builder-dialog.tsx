@@ -13,6 +13,7 @@ import { useErrorModal } from "@/hooks/use-error-modal";
 import type { DashboardPeriod, WidgetDefinition } from "../types";
 import { formatDashboardNumber, formatDashboardRecordValue } from "../dashboard-value-formatting";
 import { PlanFactChart } from "./plan-fact-chart";
+import { getWarehouseDisplayName } from "@/pages/warehouses/utils";
 
 const CustomWidgetPreviewChart = lazy(() =>
   import("./custom-widget-preview-chart").then((module) => ({ default: module.CustomWidgetPreviewChart })),
@@ -1229,7 +1230,7 @@ export function CustomWidgetBuilderDialog({
                                   setPreview(null);
                                 }}
                               />
-                              <span>{warehouse.name}</span>
+                              <span>{getWarehouseDisplayName(warehouse)}</span>
                             </label>
                           ))}
                         </div>
@@ -1266,7 +1267,7 @@ export function CustomWidgetBuilderDialog({
                                 setPreview(null);
                               }}
                             />
-                            <span>{warehouse.name}</span>
+                            <span>{getWarehouseDisplayName(warehouse)}</span>
                           </label>
                         ))}
                       </div>
@@ -1365,7 +1366,7 @@ export function CustomWidgetBuilderDialog({
                               setPreview(null);
                             }}
                           />
-                          <span>{warehouse.name}</span>
+                          <span>{getWarehouseDisplayName(warehouse)}</span>
                         </label>
                       ))}
                       {!warehousesQuery.isLoading && !warehousesQuery.data?.length && (

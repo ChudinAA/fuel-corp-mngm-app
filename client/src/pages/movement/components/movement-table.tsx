@@ -53,6 +53,7 @@ import { TableColumnFilter } from "@/components/ui/table-column-filter";
 import { useMovementTable } from "../hooks/use-movement-table";
 import { cn } from "@/lib/utils";
 import { ProductTypeBadge } from "@/components/product-type-badge";
+import { getWarehouseDisplayName } from "@/pages/warehouses/utils";
 
 function isCreatedToday(createdAt: string | null | undefined): boolean {
   if (!createdAt) return false;
@@ -116,7 +117,7 @@ export function MovementTable({
   const carrierOptions = useMemo(() =>
     allCarriers.map((c: any) => ({ label: c.name, value: c.name })).sort((a: any, b: any) => a.label.localeCompare(b.label)), [allCarriers]);
   const warehouseOptions = useMemo(() =>
-    allWarehouses.map((w: any) => ({ label: w.name, value: w.name })).sort((a: any, b: any) => a.label.localeCompare(b.label)), [allWarehouses]);
+    allWarehouses.map((w: any) => ({ label: getWarehouseDisplayName(w), value: getWarehouseDisplayName(w) })).sort((a: any, b: any) => a.label.localeCompare(b.label)), [allWarehouses]);
   const supplierOptions = useMemo(() =>
     allSuppliers.map((s: any) => ({ label: s.name, value: s.name })).sort((a: any, b: any) => a.label.localeCompare(b.label)), [allSuppliers]);
 

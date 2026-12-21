@@ -4,6 +4,13 @@ export const formatNumber = (value: string | number) => {
   return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(num);
 };
 
+export function getWarehouseDisplayName(warehouse: {
+  name?: string | null;
+  webName?: string | null;
+} | null | undefined): string {
+  return warehouse?.webName?.trim() || warehouse?.name?.trim() || "";
+}
+
 export const formatCurrency = (value: string | number) => {
   const num = typeof value === 'string' ? parseFloat(value) : value;
   return new Intl.NumberFormat('ru-RU', { 

@@ -3,9 +3,11 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 
 export function Integration1CSourceBadge({
   id1c,
+  showId = true,
   className,
 }: {
   id1c?: string | null;
+  showId?: boolean;
   className?: string;
 }) {
   if (!id1c) return null;
@@ -16,7 +18,7 @@ export function Integration1CSourceBadge({
         <TooltipTrigger asChild>
           <span
             className="inline-flex"
-            aria-label={`Синхронизировано с 1С. ID: ${id1c}`}
+            aria-label={showId ? `Синхронизировано с 1С. ID: ${id1c}` : "Синхронизировано с 1С"}
           >
             <Badge
               variant="outline"
@@ -28,7 +30,7 @@ export function Integration1CSourceBadge({
         </TooltipTrigger>
         <TooltipContent className="pointer-events-auto max-w-md select-text">
           <p>Источник данных — 1С. Управляемые поля доступны для изменения только администратору.</p>
-          <code className="mt-1 block select-all break-all">{id1c}</code>
+          {showId && <code className="mt-1 block select-all break-all">{id1c}</code>}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

@@ -42,6 +42,7 @@ import {
 } from "lucide-react";
 import type { Base } from "@shared/schema";
 import type { WarehouseTransaction, WarehouseWithTonnes } from "../types";
+import { getWarehouseDisplayName } from "../utils";
 import { formatCurrency } from "../utils";
 import {
   formatPricePerTonne,
@@ -254,7 +255,7 @@ export function WarehouseDetailsDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <WarehouseIcon className="h-5 w-5 text-sky-400" />
-            {warehouse.name} - История операций
+            {getWarehouseDisplayName(warehouse)} - История операций
           </DialogTitle>
           <DialogDescription>
             Сводная информация по дням и детализация транзакций
@@ -577,7 +578,14 @@ function DailyRowGroup({
                           </div>
                         </TableCell>
                         <TableCell className="py-1">
-                          <ProductTypeBadge type={tx.productType} />
+                          <div className="space-y-1">
+                            <ProductTypeBadge type={tx.productType} />
+                            {tx.nomenclatureName && (
+                              <p className="max-w-[180px] truncate text-[11px] text-muted-foreground" title={tx.nomenclatureName}>
+                                {tx.nomenclatureName}
+                              </p>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell
                           className={`text-right py-1 font-medium text-xs ${Number(tx.quantityTonnes) > 0 ? "text-green-600" : "text-red-600"}`}

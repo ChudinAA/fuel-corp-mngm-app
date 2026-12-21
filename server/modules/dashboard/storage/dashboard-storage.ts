@@ -770,7 +770,7 @@ export class DashboardStorage implements IDashboardStorage {
       .limit(5);
 
     return warehousesList.map(wh => ({
-      name: wh.name,
+      name: wh.webName || wh.name,
       currentTonnes: Number(wh.currentBalanceTonnes),
     }));
   }

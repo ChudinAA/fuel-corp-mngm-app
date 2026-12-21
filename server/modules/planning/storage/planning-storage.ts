@@ -683,7 +683,7 @@ export class PlanningStorage implements IPlanningStorage {
     const movWarehouseRows =
       movWarehouseIdSet.size > 0
         ? await db
-            .select({ id: warehouses.id, name: warehouses.name })
+            .select({ id: warehouses.id, name: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})` })
             .from(warehouses)
             .where(inArray(warehouses.id, [...movWarehouseIdSet]))
         : [];
@@ -1311,7 +1311,7 @@ export class PlanningStorage implements IPlanningStorage {
 
       result.push({
         warehouseId: wh.id,
-        warehouseName: wh.name,
+        warehouseName: wh.webName || wh.name,
         plannedIncomeTonnes: tonneValues.plannedIncomeTonnes.toFixed(5),
         plannedExpenseTonnes: tonneValues.plannedExpenseTonnes.toFixed(5),
         balancePlanTonnes: tonneValues.balancePlanTonnes.toFixed(5),
@@ -1376,7 +1376,7 @@ export class PlanningStorage implements IPlanningStorage {
         .where(inArray(customers.id, customerIds)),
       warehouseIds.length > 0
         ? db
-            .select({ id: warehouses.id, name: warehouses.name })
+            .select({ id: warehouses.id, name: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})` })
             .from(warehouses)
             .where(inArray(warehouses.id, warehouseIds))
         : Promise.resolve([]),
@@ -1600,7 +1600,7 @@ export class PlanningStorage implements IPlanningStorage {
     const counterpartyIds = [...new Set(rows.map((r) => r.counterpartyId).filter(Boolean) as string[])];
 
     const [warehouseRows, supplierCps, customerCps] = await Promise.all([
-      db.select({ id: warehouses.id, name: warehouses.name }).from(warehouses).where(inArray(warehouses.id, warehouseIds)),
+      db.select({ id: warehouses.id, name: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})` }).from(warehouses).where(inArray(warehouses.id, warehouseIds)),
       counterpartyIds.length > 0
         ? db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).where(inArray(suppliers.id, counterpartyIds))
         : Promise.resolve([]),
@@ -1699,7 +1699,7 @@ export class PlanningStorage implements IPlanningStorage {
 
     return {
       warehouseId,
-      warehouseName: wh?.name || "—",
+      warehouseName: wh?.webName || wh?.name || "—",
       topLevelIncomeTonnes: topLevelIncome.toFixed(5),
       topLevelExpenseTonnes: topLevelExpense.toFixed(5),
     };

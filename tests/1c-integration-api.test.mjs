@@ -48,6 +48,7 @@ const ids = {
   stationaryWarehouse: randomUUID(),
   warehouseCounterparty: randomUUID(),
   mobileTank: randomUUID(),
+  unlinkedMobileTank: randomUUID(),
   manualWarehouse: randomUUID(),
   zeroCounterpartyWarehouse: randomUUID(),
   manualEquipment: randomUUID(),
@@ -346,6 +347,8 @@ after(async () => {
     const testWarehouseIds = [
       ids.supplierWarehouse,
       ids.stationaryWarehouse,
+      ids.mobileTank,
+      ids.unlinkedMobileTank,
       ids.manualWarehouse,
       ids.zeroCounterpartyWarehouse,
     ];
@@ -1495,6 +1498,17 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     [`Local base ${suffix}`, `Local location ${suffix}`],
   );
   localBaseId = localBase.rows[0].id;
+  await pool.query(
+    `INSERT INTO warehouses
+       (id_1c, name, web_name, warehouse_type, current_balance_tonnes,
+        pvkj_balance_tonnes, equipment_type, is_active)
+     VALUES ($1::uuid, $2, $3, 'stationary_warehouse', 0, 0, 'lik', true)`,
+    [ids.mobileTank, `Old 1C name ${suffix}`, `Custom base name ${suffix}`],
+  );
+  await pool.query(
+    "INSERT INTO equipments (id_1c, name) VALUES ($1::uuid, $2)",
+    [ids.mobileTank, `Legacy equipment name ${suffix}`],
+  );
 
   const syncedWarehouses = await fetchJson(`${apiRoot}/warehouses/sync`, {
     method: "POST",
@@ -1522,16 +1536,26 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
         name: `1C mobile tank ${suffix}`,
         status: "active",
       },
+      {
+        id_1c: ids.unlinkedMobileTank,
+        warehouse_type: "mobile_tank",
+        name: `1C unlinked mobile tank ${suffix}`,
+        status: "active",
+      },
     ] },
   });
   assert.equal(syncedWarehouses.response.status, 200, JSON.stringify(syncedWarehouses.data));
-  assert.deepEqual(syncedWarehouses.data.results.map((item) => item.outcome), ["created", "created", "created"]);
-  assert.deepEqual(syncedWarehouses.data.results.map((item) => item.type), ["warehouses", "warehouses", "equipment"]);
+  assert.deepEqual(syncedWarehouses.data.results.map((item) => item.outcome), ["created", "created", "updated", "conflict"]);
+  assert.deepEqual(syncedWarehouses.data.results.map((item) => item.type), ["warehouses", "warehouses", "warehouses", "warehouses"]);
+  assert.equal(syncedWarehouses.data.results[3].code, "mobile_tank_requires_manual_base_link");
 
-  const [supplierWarehouseRow, stationaryWarehouseRow, mobileTankRow, generatedSupplier] = await Promise.all([
+  const [supplierWarehouseRow, stationaryWarehouseRow, mobileTankRow, mobileTankEquipmentRow, unlinkedMobileRows, unlinkedMobileEquipmentRows, generatedSupplier] = await Promise.all([
     pool.query("SELECT id, id_1c, warehouse_type, supplier_id, supplier_1c_conflict_id FROM warehouses WHERE id_1c = $1::uuid", [ids.supplierWarehouse]),
     pool.query("SELECT warehouse_type, responsible_person_name, responsible_person_position FROM warehouses WHERE id_1c = $1::uuid", [ids.stationaryWarehouse]),
-    pool.query("SELECT id, name, id_1c FROM equipments WHERE id_1c = $1::uuid", [ids.mobileTank]),
+    pool.query("SELECT id, name, web_name, id_1c, equipment_type FROM warehouses WHERE id_1c = $1::uuid", [ids.mobileTank]),
+    pool.query("SELECT id, name FROM equipments WHERE id_1c = $1::uuid", [ids.mobileTank]),
+    pool.query("SELECT id FROM warehouses WHERE id_1c = $1::uuid", [ids.unlinkedMobileTank]),
+    pool.query("SELECT id FROM equipments WHERE id_1c = $1::uuid", [ids.unlinkedMobileTank]),
     pool.query("SELECT id, name, id_1c, warehouse_id FROM suppliers WHERE id_1c = $1", [ids.warehouseCounterparty]),
   ]);
   assert.equal(supplierWarehouseRow.rows[0].warehouse_type, "supplier_warehouse");
@@ -1540,7 +1564,13 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(generatedSupplier.rows[0].warehouse_id, supplierWarehouseRow.rows[0].id);
   assert.equal(stationaryWarehouseRow.rows[0].responsible_person_name, "Иванов Иван Иванович");
   assert.equal(stationaryWarehouseRow.rows[0].responsible_person_position, "Заведующий складом");
-  assert.equal(mobileTankRow.rows.length, 1, "mobile tank is stored as a refueling equipment record");
+  assert.equal(mobileTankRow.rows[0].name, `1C mobile tank ${suffix}`);
+  assert.equal(mobileTankRow.rows[0].web_name, `Custom base name ${suffix}`, "sync keeps the user-facing warehouse name");
+  assert.equal(mobileTankRow.rows[0].equipment_type, "lik", "mobile tank sync updates the explicitly linked LIK warehouse");
+  assert.equal(mobileTankEquipmentRow.rows.length, 1, "the legacy equipment record remains intact");
+  assert.equal(mobileTankEquipmentRow.rows[0].name, `Legacy equipment name ${suffix}`);
+  assert.equal(unlinkedMobileRows.rows.length, 0, "an unlinked mobile tank is not created as a warehouse");
+  assert.equal(unlinkedMobileEquipmentRows.rows.length, 0, "an unlinked mobile tank is not created as equipment");
 
   const repeatedWarehouseSync = await fetchJson(`${apiRoot}/warehouses/sync`, {
     method: "POST",
@@ -2147,7 +2177,7 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   const linkedUnitId = (await pool.query("SELECT id FROM units_of_measure WHERE id_1c = $1::uuid", [ids.unit])).rows[0].id;
   const linkedTypeId = (await pool.query("SELECT id FROM nomenclature_types WHERE id_1c = $1::uuid", [ids.nomenclatureType])).rows[0].id;
   const linkedWarehouseId = supplierWarehouseRow.rows[0].id;
-  const linkedEquipmentId = mobileTankRow.rows[0].id;
+  const linkedEquipmentId = mobileTankEquipmentRow.rows[0].id;
   for (const [path, body] of [
     [`/api/warehouses/${linkedWarehouseId}`, { name: "Изменённое название склада 1С" }],
     [`/api/warehouses/${linkedWarehouseId}`, { warehouseType: "stationary_warehouse" }],
@@ -2833,6 +2863,12 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   assert.equal(unrelatedAppendix.response.status, 400, "an unrelated supplier cannot append to the shared group contract");
 
   const localSharedNomenclature = await pool.query("SELECT id FROM nomenclature WHERE id_1c = $1::uuid", [ids.nomenclature]);
+  await pool.query(
+    `INSERT INTO contract_nomenclature
+       (contract_id, nomenclature_id, product_type, is_default)
+     VALUES ($1, $2, 'kerosene', true)`,
+    [sharedSupplierContractId, localSharedNomenclature.rows[0].id],
+  );
   const sharedPriceResponse = await fetchJson("/api/prices", {
     method: "POST",
     body: {

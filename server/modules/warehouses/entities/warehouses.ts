@@ -25,6 +25,7 @@ import { exchangeDeals } from "../../exchange-deals/entities/exchange-deals";
 import { bases } from "../../bases/entities/bases";
 import { warehouseServices } from "./warehouse-services";
 import { vatRates } from "../../catalogs/entities/vat-rates";
+import { nomenclature } from "../../catalogs/entities/nomenclature";
 
 export const warehouses = pgTable(
   "warehouses",
@@ -33,6 +34,7 @@ export const warehouses = pgTable(
     id1c: uuid("id_1c"),
     integrationStatus: text("integration_status"),
     name: text("name").notNull(),
+    webName: text("web_name"),
     supplierId: uuid("supplier_id"), // Link to auto-created supplier
     warehouseType: text("warehouse_type"),
     responsiblePersonName: text("responsible_person_name"),
@@ -146,6 +148,7 @@ export const warehouseTransactions = pgTable(
       precision: 18,
       scale: 6,
     }),
+    nomenclatureId: uuid("nomenclature_id").references(() => nomenclature.id),
     vatRateId: uuid("vat_rate_id").references(() => vatRates.id),
     vatRate: decimal("vat_rate", { precision: 8, scale: 4 }),
     vatPerTonne: decimal("vat_per_tonne", { precision: 22, scale: 6 }),
@@ -177,6 +180,7 @@ export const warehouseTransactions = pgTable(
       table.warehouseId,
       table.createdAt,
     ),
+    nomenclatureIdx: index("warehouse_transactions_nomenclature_idx").on(table.nomenclatureId),
   }),
 );
 
@@ -223,6 +227,10 @@ export const warehouseTransactionsRelations = relations(
     warehouse: one(warehouses, {
       fields: [warehouseTransactions.warehouseId],
       references: [warehouses.id],
+    }),
+    nomenclature: one(nomenclature, {
+      fields: [warehouseTransactions.nomenclatureId],
+      references: [nomenclature.id],
     }),
     vatRate: one(vatRates, {
       fields: [warehouseTransactions.vatRateId],
@@ -291,6 +299,7 @@ export type InsertUserWarehouseAccess = z.infer<typeof insertUserWarehouseAccess
 
 export const insertWarehouseSchema = z.object({
   name: z.string().min(1),
+  webName: z.string().nullable().optional(),
   id1c: z.string().uuid().nullable().optional(),
   warehouseType: z.enum([
     "supplier_warehouse",

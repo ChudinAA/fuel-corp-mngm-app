@@ -170,7 +170,7 @@ export class AircraftRefuelingStorage {
         supplierName: suppliers.name,
         supplierIsWarehouse: suppliers.isWarehouse,
         buyerName: customers.name,
-        warehouseName: sql<string>`${warehouses.name}`,
+        warehouseName: sql<string>`COALESCE(${warehouses.webName}, ${warehouses.name})`,
         equipmentName: equipments.name,
         basisName: sql<string | null>`(SELECT name FROM bases WHERE id = ${aircraftRefueling.basisId})`,
         customerBasisName: sql<string | null>`(SELECT name FROM bases WHERE id = ${aircraftRefueling.customerBasisId})`,
