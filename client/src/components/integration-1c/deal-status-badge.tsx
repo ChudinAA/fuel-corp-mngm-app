@@ -1,4 +1,12 @@
-import { Badge } from "@/components/ui/badge";
+import { badgeVariants } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import {
   Tooltip,
   TooltipContent,
@@ -6,6 +14,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { LockKeyhole } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 type DealStatus = "ready" | "missing_ids" | "invalid" | "exported" | "posted" | null;
 
@@ -30,26 +39,59 @@ export function OneCDealStatusBadge({
     posted: "Проведен в 1С",
   }[status];
 
+  const badgeClassName = cn(
+    badgeVariants({
+      variant: status === "missing_ids" || status === "invalid" ? "destructive" : "outline",
+    }),
+    "w-fit h-4 px-1 text-[9px] gap-1",
+  );
+
+  if (status === "missing_ids") {
+    const entities = [...new Set(missingEntities.filter(Boolean))];
+
+    return (
+      <Dialog>
+        <DialogTrigger asChild>
+          <button
+            type="button"
+            className={cn(badgeClassName, "cursor-pointer")}
+            aria-label="Показать, для каких сущностей не хватает ID 1С"
+          >
+            {label}
+          </button>
+        </DialogTrigger>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Не хватает ID_1C для выгрузки сделки</DialogTitle>
+            <DialogDescription>
+              Синхронизируйте указанные справочники с 1С, затем проверьте сделку повторно.
+            </DialogDescription>
+          </DialogHeader>
+          {entities.length > 0 ? (
+            <ul className="list-disc space-y-1 pl-5 text-sm">
+              {entities.map((entity) => <li key={entity}>{entity}</li>)}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Список недостающих сущностей не пришёл вместе с данными сделки. Обновите страницу; если сообщение повторится, сообщите администратору.
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
   return (
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Badge
-            variant={status === "missing_ids" || status === "invalid" ? "destructive" : "outline"}
-            className="w-fit h-4 px-1 text-[9px] cursor-help gap-1"
-          >
+          <span className={cn(badgeClassName, "cursor-help")} tabIndex={0}>
             {status === "posted" && <LockKeyhole className="h-2.5 w-2.5" aria-hidden="true" />}
             {status === "exported" && <span className="font-bold">1С</span>}
             {label}
-          </Badge>
+          </span>
         </TooltipTrigger>
         <TooltipContent className="max-w-sm">
-          {status === "missing_ids" && (
-            <>
-              <p className="font-medium">Не хватает ID_1C у сущностей:</p>
-              <p>{missingEntities.join(", ") || "Неизвестная сущность"}</p>
-            </>
-          )}
           {status === "invalid" && (
             <>
               <p className="font-medium">Сделка пока не готова к выгрузке:</p>
