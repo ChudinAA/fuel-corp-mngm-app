@@ -710,12 +710,15 @@ test("admin resolves supplier, customer and carrier conflicts from the 1C page",
     await waitFor(cdp, `Boolean(document.querySelector('[data-testid="contract-row-${orphanContract.rows[0].id}"]'))`, "contract row with a missing 1C counterparty");
     const visibleContract = await cdp.evaluate(`(() => {
       const rows = document.querySelectorAll('[data-testid="contract-row-${sharedContractId}"]');
-      return { count: rows.length, text: rows[0]?.innerText ?? "" };
+      return { count: rows.length, rowText: rows[0]?.innerText ?? "", groupText: rows[0]?.parentElement?.innerText ?? "" };
     })()`);
     assert.equal(visibleContract.count, 1, "the contract directory renders one row for the shared contract");
-    assert.ok(visibleContract.text.includes("Общая группа 1С"));
-    for (const row of supplierNames.rows) assert.ok(visibleContract.text.includes(row.name), `group name ${row.name} appears in the contract row`);
-    const visibleOrphanContract = await cdp.evaluate(`document.querySelector('[data-testid="contract-row-${orphanContract.rows[0].id}"]')?.innerText ?? ""`);
+    assert.ok(visibleContract.groupText.includes("Общая группа 1С"));
+    for (const row of supplierNames.rows) assert.ok(visibleContract.groupText.includes(row.name), `group name ${row.name} appears in the counterparty group`);
+    const visibleOrphanContract = await cdp.evaluate(`(() => {
+      const row = document.querySelector('[data-testid="contract-row-${orphanContract.rows[0].id}"]');
+      return row?.parentElement?.innerText ?? "";
+    })()`);
     assert.ok(visibleOrphanContract.includes("Не найден в приложении"));
     assert.ok(visibleOrphanContract.includes(`Id_1c: ${orphanCounterpartyId1c}`));
     assert.ok(visibleOrphanContract.includes("№ не указан"), "the directory identifies a missing contract number");

@@ -171,7 +171,7 @@ export function NomenclatureTab() {
                   const typeName = item.typeName || types.find((type) => type.id === item.nomenclatureTypeId)?.name || "Не задан";
                   const pending = defaultMutation.isPending && defaultMutation.variables?.item.id === item.id;
                    return <div key={item.id} data-testid={`nomenclature-row-${item.id}`} className="grid grid-cols-[minmax(0,1fr)_64px_36px] items-center gap-2 border-t px-3 py-3 transition-colors hover:bg-muted/20 sm:px-4 md:grid-cols-[minmax(0,1fr)_minmax(110px,.65fr)_minmax(100px,.7fr)_68px_36px] md:gap-2">
-                     <div className="min-w-0"><div className="flex min-w-0 items-center gap-1.5"><p className="truncate font-medium">{item.name}</p><Integration1CSourceBadge id1c={item.id1c} /></div><p className="truncate text-xs text-muted-foreground md:hidden">{item.unitShortName || "Ед. изм. не задана"} · {typeName}</p>
+                     <div className="min-w-0"><div className="flex min-w-0 items-start gap-1.5"><p className="line-clamp-2 min-w-0 flex-1 break-words font-medium" title={item.name}>{item.name}</p><Integration1CSourceBadge id1c={item.id1c} /></div><p className="truncate text-xs text-muted-foreground md:hidden">{item.unitShortName || "Ед. изм. не задана"} · {typeName}</p>
                        {isCatalogAdmin && item.id1c && <div className="mt-2 flex min-w-0 items-center gap-2">
                          <select
                            aria-label={`Тип продукта: ${item.name}`}

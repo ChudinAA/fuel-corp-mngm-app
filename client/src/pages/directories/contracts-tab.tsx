@@ -7,15 +7,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { Integration1CSourceBadge } from "@/components/integration-1c/source-badge";
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 import { EntityActionsMenu } from "@/components/entity-actions-menu";
 import { ContractCatalogDialog } from "./catalogs/contract-catalog-dialog";
+import { ContractNomenclatureManagerDialog } from "./catalogs/contract-nomenclature-manager-dialog";
 import { ContractNomenclatureTemplateDialog } from "./catalogs/contract-nomenclature-template-dialog";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { FilePlus2, FileText, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { FilePlus2, FileText, ListChecks, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
 
 const PAGE_SIZE = 100;
 
@@ -36,6 +38,13 @@ type Contract = {
   counterpartyGroupNames?: string[];
   contextOnly?: boolean;
   appendixCount?: number;
+  nomenclatureSelections?: Array<{
+    nomenclatureId: string;
+    productType: "kerosene" | "pvkj" | "service";
+    isDefault: boolean;
+    name: string;
+    unitShortName?: string | null;
+  }>;
 };
 type Party = { id: string; name: string };
 type ContractPage = {
@@ -62,6 +71,7 @@ export function ContractsTab() {
   const [editing, setEditing] = useState<Contract | null>(null);
   const [appendixParent, setAppendixParent] = useState<Contract | null>(null);
   const [deleting, setDeleting] = useState<Contract | null>(null);
+  const [managingNomenclature, setManagingNomenclature] = useState<Contract | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
@@ -128,6 +138,23 @@ export function ContractsTab() {
     onError: (error: Error) => toast({ title: "Ошибка", description: error.message, variant: "destructive" }),
   });
 
+  const defaultMutation = useMutation({
+    mutationFn: async ({ item, isDefault }: { item: Contract; isDefault: boolean }) => {
+      const response = await apiRequest("PATCH", `/api/contracts/${item.id}`, { isDefault });
+      if (!response.ok) {
+        let message = "Не удалось изменить договор по умолчанию";
+        try { message = (await response.json()).message || message; } catch { /* Use the visible fallback. */ }
+        throw new Error(message);
+      }
+    },
+    onSuccess: () => toast({ title: "Договор по умолчанию обновлён" }),
+    onError: (error: Error) => toast({ title: "Ошибка", description: error.message, variant: "destructive" }),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/contracts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/contracts/page"] });
+    },
+  });
+
   const visibleRows = useMemo(() => {
     const matches = new Map(matching.map((item) => [item.id, item]));
     const byId = new Map(contracts.map((item) => [item.id, item]));
@@ -145,6 +172,152 @@ export function ContractsTab() {
       return rows.map((item) => ({ item, contextOnly: !matches.has(item.id) }));
     });
   }, [contracts, matching]);
+  const visibleGroups = useMemo(() => {
+    const groups = new Map<string, {
+      key: string;
+      name: string;
+      type: Contract["counterpartyType"];
+      rows: typeof visibleRows;
+    }>();
+    for (const row of visibleRows) {
+      const item = row.item;
+      const ownerId = item.supplierId || item.buyerId || item.carrierId;
+      const groupIdentity = ownerId || item.counterparty1cId || item.counterpartyName || item.id;
+      const key = `${item.counterpartyType}:${groupIdentity}`;
+      const name = item.counterpartyGroupNames?.join(" · ")
+        || partyNames.get(ownerId || "")
+        || item.counterpartyName
+        || "Контрагент не найден";
+      const group = groups.get(key) || { key, name, type: item.counterpartyType, rows: [] };
+      if (item.counterpartyGroupNames?.length) group.name = item.counterpartyGroupNames.join(" · ");
+      group.rows.push(row);
+      groups.set(key, group);
+    }
+    return Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  }, [partyNames, visibleRows]);
+  const canEditContracts = hasPermission("directories", "edit");
+  const productTypeLabels: Record<"kerosene" | "pvkj" | "service", string> = {
+    kerosene: "Керосин",
+    pvkj: "ПВКЖ",
+    service: "Услуга",
+  };
+  const renderNomenclatureSummary = (item: Contract) => {
+    const selections = item.nomenclatureSelections ?? [];
+    const summary = (["kerosene", "pvkj", "service"] as const).flatMap((productType) => {
+      const matching = selections.filter((selection) => selection.productType === productType);
+      if (!matching.length) return [];
+      const defaultItem = matching.find((selection) => selection.isDefault);
+      return [{
+        productType,
+        count: matching.length,
+        defaultName: defaultItem?.name ?? "Не выбрана",
+      }];
+    });
+    const canManage = canEditContracts && (!item.id1c || isAdmin);
+    return (
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="min-w-0 flex-1 space-y-1">
+          {summary.length ? summary.map((entry) => (
+            <div key={entry.productType} className="flex min-w-0 items-center gap-1.5">
+              <Badge variant="outline" className="shrink-0 text-[10px]">
+                {productTypeLabels[entry.productType]} · {entry.count}
+              </Badge>
+              <span className="line-clamp-1 min-w-0 break-words text-xs text-muted-foreground" title={`По умолчанию: ${entry.defaultName}`}>
+                По умолчанию: {entry.defaultName}
+              </span>
+            </div>
+          )) : <span className="text-xs text-muted-foreground">Номенклатура не задана</span>}
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-8 shrink-0 gap-1.5 px-2 text-xs"
+          disabled={!canManage}
+          aria-label={`Управлять номенклатурой договора ${item.contractName}`}
+          title={canManage ? "Управлять номенклатурой договора" : "Недостаточно прав для изменения"}
+          onClick={() => setManagingNomenclature(item)}
+        >
+          <ListChecks className="h-3.5 w-3.5" />
+          Управлять
+        </Button>
+      </div>
+    );
+  };
+  const renderContractRow = ({ item, contextOnly }: { item: Contract; contextOnly: boolean }) => {
+    const canChangeDefault = canEditContracts && (!item.id1c || isAdmin);
+    const defaultSwitch = (
+      <label className="flex items-center justify-center gap-2 text-xs">
+        <span className="lg:hidden">По умолчанию</span>
+        <Switch
+          aria-label={`Договор по умолчанию: ${item.contractName}`}
+          checked={!!item.isDefault}
+          disabled={!canChangeDefault || defaultMutation.isPending}
+          onCheckedChange={(isDefault) => defaultMutation.mutate({ item, isDefault })}
+        />
+      </label>
+    );
+    return (
+      <div
+        key={item.id}
+        data-testid={`contract-row-${item.id}`}
+        className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-t px-3 py-3 transition-colors hover:bg-muted/30 sm:px-4 lg:grid-cols-[minmax(0,1.35fr)_90px_68px_120px_minmax(220px,1fr)_40px] lg:gap-3 ${item.parentContractId ? "bg-muted/15" : ""} ${contextOnly ? "opacity-70" : ""}`}
+      >
+        <div className={`min-w-0 ${item.parentContractId ? "pl-5 sm:pl-8" : ""}`}>
+          <div className="flex min-w-0 items-center gap-2">
+            {item.parentContractId && <span className="shrink-0 text-muted-foreground" aria-hidden="true">↳</span>}
+            <p className="truncate font-medium" title={item.contractName}>{item.contractName}</p>
+            {item.parentContractId && <Badge variant="secondary" className="hidden shrink-0 sm:inline-flex">Приложение</Badge>}
+            <Integration1CSourceBadge id1c={item.id1c} />
+          </div>
+          <p className="truncate text-sm text-muted-foreground">
+            № {item.contractNumber || "не указан"}
+            <span className="lg:hidden"> · {item.contractDate?.slice(0, 10) || "—"}</span>
+          </p>
+          {!item.parentContractId && (
+            <p className="text-xs text-muted-foreground lg:hidden">
+              {item.appendixCount ?? contracts.filter((contract) => contract.parentContractId === item.id).length} прил.
+            </p>
+          )}
+        </div>
+        <span className="hidden text-sm text-muted-foreground lg:block">{item.contractDate?.slice(0, 10) || "—"}</span>
+        <span className="hidden text-xs text-muted-foreground lg:block">
+          {item.parentContractId ? "" : `${item.appendixCount ?? contracts.filter((contract) => contract.parentContractId === item.id).length} прил.`}
+        </span>
+        <div className="hidden lg:flex">{defaultSwitch}</div>
+        <div className="hidden min-w-0 lg:flex">{renderNomenclatureSummary(item)}</div>
+        <div className="flex items-center justify-end gap-1">
+          {!item.parentContractId && hasPermission("directories", "create") && (
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8"
+              aria-label={`Добавить приложение к ${item.contractName}`}
+              title="Добавить приложение"
+              onClick={() => openAppendix(item)}
+            >
+              <FilePlus2 className="h-4 w-4" />
+            </Button>
+          )}
+          {(!item.id1c || isAdmin) && (
+            <EntityActionsMenu
+              triggerClassName="h-8 w-8"
+              audit={{ entityType: "counterparty_contracts", entityId: item.id, entityName: item.contractName }}
+              actions={[
+                { id: "edit", label: "Изменить", icon: Pencil, onClick: () => openEdit(item), permission: { module: "directories", action: "edit" } },
+                { id: "delete", label: "Удалить", icon: Trash2, onClick: () => setDeleting(item), variant: "destructive", permission: { module: "directories", action: "delete" } },
+              ]}
+            />
+          )}
+        </div>
+        <div className="col-span-2 flex min-w-0 items-center justify-between gap-3 lg:hidden">
+          {defaultSwitch}
+          {renderNomenclatureSummary(item)}
+        </div>
+      </div>
+    );
+  };
   const hasActiveFilters = Boolean(debouncedSearch.trim())
     || recordType !== "all"
     || partyType !== "all"
@@ -197,68 +370,45 @@ export function ContractsTab() {
           <span>Договоры и приложения</span>
           <span data-testid="contract-count">Загружено {loadedCount} из {totalMatching}</span>
         </div>
+        <div className="hidden grid-cols-[minmax(0,1.35fr)_90px_68px_120px_minmax(220px,1fr)_40px] gap-3 border-t bg-muted/20 px-4 py-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground lg:grid">
+          <span>Договор</span>
+          <span>Дата</span>
+          <span>Приложения</span>
+          <span className="text-center">По умолчанию</span>
+          <span>Номенклатура</span>
+          <span />
+        </div>
         {isLoading ? <div className="space-y-2 p-4">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-12 w-full" />)}</div> :
           isError ? <div className="flex items-center justify-between gap-3 p-5 text-sm text-destructive"><span>Не удалось загрузить договоры</span><Button size="sm" variant="outline" onClick={() => refetch()}>Повторить</Button></div> :
             visibleRows.length === 0 ? <div className="p-10 text-center"><FileText className="mx-auto mb-2 h-7 w-7 text-muted-foreground/60" /><p className="font-medium">{hasActiveFilters ? "Ничего не найдено" : "Договоров пока нет"}</p><p className="mt-1 text-sm text-muted-foreground">{hasActiveFilters ? "Измените поисковый запрос или фильтры." : "Создайте договор или приложение контрагента."}</p></div> :
-              visibleRows.map(({ item, contextOnly }) => (
-                <div key={item.id} data-testid={`contract-row-${item.id}`} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-t px-3 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_110px_76px_40px] sm:gap-3 sm:px-4 ${item.parentContractId ? "bg-muted/15" : ""} ${contextOnly ? "opacity-70" : ""}`}>
-                  <div className={`min-w-0 ${item.parentContractId ? "pl-5 sm:pl-8" : ""}`}>
-                    <div className="flex min-w-0 items-center gap-2">
-                      {item.parentContractId && <span className="shrink-0 text-muted-foreground" aria-hidden="true">↳</span>}
-                      <p className="truncate font-medium">{item.contractName}</p>
-                      {item.parentContractId && <Badge variant="secondary" className="hidden shrink-0 sm:inline-flex">Приложение</Badge>}
-                      {item.isDefault && <Badge variant="outline" className="shrink-0">По умолчанию</Badge>}
-                      <Integration1CSourceBadge id1c={item.id1c} />
+              visibleGroups.map((group) => {
+                const firstItem = group.rows[0]?.item;
+                const contractCount = new Set(group.rows.map(({ item }) => item.parentContractId || item.id)).size;
+                const countLabel = contractCount === 1 ? "договор" : contractCount < 5 ? "договора" : "договоров";
+                const partyTypeLabel = group.type === "supplier" ? "Поставщик" : group.type === "buyer" ? "Покупатель" : "Перевозчик";
+                const partyTypeClass = group.type === "supplier"
+                  ? "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                  : group.type === "buyer"
+                    ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300"
+                    : "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300";
+                const heading = firstItem && hasMissingCounterparty(firstItem)
+                  ? `Не найден в приложении · Id_1c: ${firstItem.counterparty1cId}`
+                  : group.name;
+                return (
+                  <section key={group.key} data-testid={`contract-party-group-${group.key}`} className="border-t first:border-t-0">
+                    <div className="flex min-w-0 items-center gap-2 bg-muted/20 px-3 py-2 sm:px-4">
+                      <Badge variant="outline" className={`shrink-0 text-[10px] ${partyTypeClass}`}>{partyTypeLabel}</Badge>
+                      {group.rows.some(({ item }) => item.counterpartyGroupNames?.length) && (
+                        <Badge variant="secondary" className="hidden shrink-0 text-[10px] sm:inline-flex">Общая группа 1С</Badge>
+                      )}
+                      <p className="min-w-0 flex-1 truncate text-sm font-medium" title={heading}>{heading}</p>
+                      <Badge variant="secondary" className="shrink-0 text-[10px]">{contractCount} {countLabel}</Badge>
                     </div>
-                    <p className="truncate text-sm text-muted-foreground">№ {item.contractNumber || "не указан"} <span className="sm:hidden">· {item.contractDate?.slice(0, 10) || "—"}</span></p>
-                    {item.counterpartyGroupNames?.length ? (
-                      <div className="mt-1 min-w-0 space-y-1 sm:hidden">
-                        <span className="flex items-center gap-1.5">
-                          <Badge variant="outline" className={`shrink-0 text-[10px] ${item.counterpartyType === "supplier" ? "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}`}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
-                          <Badge variant="secondary" className="shrink-0 text-[10px]">Общая группа 1С</Badge>
-                        </span>
-                        <p className="truncate text-xs text-muted-foreground" title={item.counterpartyGroupNames.join(" · ")}>{item.counterpartyGroupNames.join(" · ")}</p>
-                      </div>
-                    ) : (
-                      <span className="mt-1 flex min-w-0 items-center gap-1.5 sm:hidden">
-                        <Badge variant="outline" className={`shrink-0 text-[10px] ${item.counterpartyType === "supplier" ? "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}`}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
-                        {hasMissingCounterparty(item)
-                          ? <span className="truncate text-xs text-amber-700 dark:text-amber-300">Не найден · Id_1c: {item.counterparty1cId}</span>
-                          : <span className="truncate text-xs text-muted-foreground">{partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || item.counterpartyName}</span>}
-                      </span>
-                    )}
-                  </div>
-                  {item.counterpartyGroupNames?.length ? (
-                    <span className="hidden min-w-0 items-center gap-2 sm:flex">
-                      <Badge variant="outline" className={item.counterpartyType === "supplier" ? "shrink-0 border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "shrink-0 border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "shrink-0 border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
-                      <Badge variant="secondary" className="shrink-0">Общая группа 1С</Badge>
-                      <span className="truncate" title={item.counterpartyGroupNames.join(" · ")}>{item.counterpartyGroupNames.join(" · ")}</span>
-                    </span>
-                  ) : (
-                    <span className="hidden min-w-0 items-center gap-2 truncate text-sm sm:flex">
-                      <Badge variant="outline" className={item.counterpartyType === "supplier" ? "shrink-0 border-amber-600/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : item.counterpartyType === "buyer" ? "shrink-0 border-teal-600/30 bg-teal-500/10 text-teal-800 dark:text-teal-300" : "shrink-0 border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"}>{item.counterpartyType === "supplier" ? "Поставщик" : item.counterpartyType === "buyer" ? "Покупатель" : "Перевозчик"}</Badge>
-                      {hasMissingCounterparty(item)
-                        ? <span className="truncate text-amber-700 dark:text-amber-300">Не найден в приложении · Id_1c: {item.counterparty1cId}</span>
-                        : <span className="truncate">{partyNames.get(item.supplierId || item.buyerId || item.carrierId || "") || item.counterpartyName}</span>}
-                    </span>
-                  )}
-                  <span className="hidden text-sm text-muted-foreground sm:block">{item.contractDate?.slice(0, 10) || "—"}</span>
-                   <span className="hidden text-xs text-muted-foreground sm:block">{item.parentContractId ? "" : `${item.appendixCount ?? contracts.filter((c) => c.parentContractId === item.id).length} прил.`}</span>
-                  <div className="flex items-center justify-end gap-1">
-                    {!item.parentContractId && hasPermission("directories", "create") && <Button type="button" size="icon" variant="ghost" className="h-8 w-8" aria-label={`Добавить приложение к ${item.contractName}`} title="Добавить приложение" onClick={() => openAppendix(item)}><FilePlus2 className="h-4 w-4" /></Button>}
-                  {(!item.id1c || isAdmin) && (
-                    <EntityActionsMenu
-                      triggerClassName="h-8 w-8"
-                      audit={{ entityType: "counterparty_contracts", entityId: item.id, entityName: item.contractName }}
-                      actions={[
-                        { id: "edit", label: "Изменить", icon: Pencil, onClick: () => openEdit(item), permission: { module: "directories", action: "edit" } },
-                        { id: "delete", label: "Удалить", icon: Trash2, onClick: () => setDeleting(item), variant: "destructive", permission: { module: "directories", action: "delete" } },
-                      ]}
-                    />
-                  )}
-                  </div>
-                </div>
-              ))}
+                    {group.rows.map(renderContractRow)}
+                  </section>
+                );
+              })
+        }
       </div>
       {hasNextPage && (
         <div className="flex justify-center">
@@ -290,6 +440,11 @@ export function ContractsTab() {
         buyers={buyers}
         carriers={carriers}
         onOpenChange={(open) => { setDialogOpen(open); if (!open) { setEditing(null); setAppendixParent(null); } }}
+      />
+      <ContractNomenclatureManagerDialog
+        open={!!managingNomenclature}
+        contract={managingNomenclature}
+        onOpenChange={(open) => { if (!open) setManagingNomenclature(null); }}
       />
       <ContractNomenclatureTemplateDialog open={templateOpen} onOpenChange={setTemplateOpen} />
       <DeleteConfirmDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(null)} onConfirm={() => deleting && remove.mutate(deleting.id)} title="Удалить договор?" description="Удалённую запись можно восстановить через историю аудита." />
