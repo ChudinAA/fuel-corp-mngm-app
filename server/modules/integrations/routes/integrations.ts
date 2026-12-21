@@ -758,13 +758,9 @@ export function registerIntegrationRoutes(app: Express) {
   app.post(`${apiPrefix}/deals/status`, authenticateIntegration, updateDealStatusHandler());
 
   // Keep operation-specific routes available for existing 1C clients.
-  app.get(`${apiPrefix}/deals/:kind`, authenticateIntegration, (req, res) => {
-    const kind = req.params.kind as OneCDealKind;
-    if (!oneCDealKinds.includes(kind)) {
-      return res.status(404).json({ code: "unknown_deal_kind", message: "Неизвестный тип сделки" });
-    }
-    return listDealsHandler(kind)(req, res);
-  });
+  for (const kind of oneCDealKinds) {
+    app.get(`${apiPrefix}/deals/${kind}`, authenticateIntegration, listDealsHandler(kind));
+  }
   app.post(`${apiPrefix}/deals/:kind/:dealId/status`, authenticateIntegration, (req, res) => {
     const kind = req.params.kind as OneCDealKind;
     if (!oneCDealKinds.includes(kind)) {

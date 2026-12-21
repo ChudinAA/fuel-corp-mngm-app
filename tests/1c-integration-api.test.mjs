@@ -3363,6 +3363,17 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   const readyDeals = await fetchJson(`${apiRoot}/deals?operation_key=opt&limit=500`, { token: firstKey, cookie: null });
   assert.equal(readyDeals.response.status, 200, JSON.stringify(readyDeals.data));
   assert.equal(readyDeals.data.operation_key, "opt");
+  for (const operationKey of ["opt", "refueling", "lik_refueling", "abroad"]) {
+    const operationDeals = await fetchJson(
+      `${apiRoot}/deals?operation_key=${operationKey}&limit=1`,
+      { token: firstKey, cookie: null },
+    );
+    assert.equal(operationDeals.response.status, 200, `the shared GET supports ${operationKey}`);
+    assert.equal(operationDeals.data.operation_key, operationKey);
+  }
+  const missingOperationKey = await fetchJson(`${apiRoot}/deals`, { token: firstKey, cookie: null });
+  assert.equal(missingOperationKey.response.status, 400);
+  assert.equal(missingOperationKey.data.code, "invalid_operation_key");
   const exportedDeal = readyDeals.data.items.find((item) => item.id_web === oneCFixture.deal);
   assert.ok(exportedDeal, "a complete web deal with linked 1C references is exportable");
   assert.equal(exportedDeal.operation_type, "ОПТ");
