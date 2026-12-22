@@ -87,7 +87,6 @@ export function OneCDealStatusBadge({
         <TooltipTrigger asChild>
           <span className={cn(badgeClassName, "cursor-help")} tabIndex={0}>
             {status === "posted" && <LockKeyhole className="h-2.5 w-2.5" aria-hidden="true" />}
-            {status === "exported" && <span className="font-bold">1С</span>}
             {label}
           </span>
         </TooltipTrigger>
