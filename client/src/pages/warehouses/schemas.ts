@@ -11,6 +11,7 @@ export const newWarehouseFormSchema = z.object({
   webName: z.string().trim().min(1, "Укажите название склада"),
   id1c: z.union([z.string().uuid("Укажите корректный UUID"), z.literal("")]).optional(),
   warehouseType: z.string().optional(),
+  vatRateId: z.string().optional(),
   responsiblePersonName: z.string().optional(),
   responsiblePersonPosition: z.string().optional(),
   bases: z.array(

@@ -45,6 +45,7 @@ export interface NewWarehouseFormValues {
   webName: string;
   id1c?: string;
   warehouseType?: string;
+  vatRateId?: string;
   responsiblePersonName?: string;
   responsiblePersonPosition?: string;
   bases: { baseId: string }[];

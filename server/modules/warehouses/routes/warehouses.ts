@@ -12,8 +12,8 @@ import { AuditService } from "../../audit/services/audit-service";
 import { PRODUCT_TYPE, TRANSACTION_TYPE } from "@shared/constants";
 import { SSEService } from "../../../services/sse-service";
 import { db } from "../../../db";
-import { warehouses } from "@shared/schema";
-import { eq, sql } from "drizzle-orm";
+import { vatRates, warehouses } from "@shared/schema";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { RecalculationQueueService } from "../services/recalculation-queue-service";
 import { format } from "date-fns";
 import { insertWarehouseSchema } from "../entities/warehouses";
@@ -162,6 +162,7 @@ export function registerWarehousesOperationsRoutes(app: Express) {
 
         const data = {
           ...parsedWarehouse.data,
+          vatRateId: null,
           baseIds,
           services: parsedServices,
           createdById: req.session.userId!,
@@ -287,6 +288,41 @@ export function registerWarehousesOperationsRoutes(app: Express) {
         };
 
         if (updateData.storageCost === "") updateData.storageCost = null;
+        if (Object.prototype.hasOwnProperty.call(warehouseData, "vatRateId")) {
+          const [currentWarehouse] = await db.select({
+            id: warehouses.id,
+            vatRateAssigned: warehouses.vatRateAssigned,
+            vatRateId: warehouses.vatRateId,
+          }).from(warehouses).where(eq(warehouses.id, id)).limit(1);
+          if (!currentWarehouse) {
+            return res.status(404).json({ message: "Склад не найден" });
+          }
+          const requestedVatRateId = parsedWarehouse.data.vatRateId ?? null;
+          if (currentWarehouse.vatRateAssigned) {
+            if (requestedVatRateId !== currentWarehouse.vatRateId) {
+              return res.status(409).json({
+                message: "Ставка НДС склада уже закреплена и не может быть изменена",
+              });
+            }
+            delete updateData.vatRateId;
+          } else if (requestedVatRateId) {
+            const [selectedVatRate] = await db.select({
+              id: vatRates.id,
+              rate: vatRates.rate,
+            }).from(vatRates).where(and(
+              eq(vatRates.id, requestedVatRateId),
+              isNull(vatRates.deletedAt),
+            )).limit(1);
+            if (!selectedVatRate) {
+              return res.status(400).json({ message: "Выбранная ставка НДС не найдена" });
+            }
+            updateData.vatRateId = selectedVatRate.id;
+            updateData.vatRate = selectedVatRate.rate;
+            updateData.vatRateAssigned = true;
+          } else {
+            delete updateData.vatRateId;
+          }
+        }
 
         if (bases !== undefined) {
           updateData.baseIds = Array.isArray(bases)

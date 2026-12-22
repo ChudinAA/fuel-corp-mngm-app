@@ -168,7 +168,19 @@ export async function getOneCDealReadiness(
   ]);
   const missingWarehouseIds = allWarehouseIds.filter((id) => !warehouseById.has(id));
 
-  const [contracts, currenciesRows, vatRows, nomenclatureRows, warehousesExtra, mappingRows] =
+  const hasWarehousePurchase = deals.some((deal) =>
+    supplierById.get(deal.supplierId)?.isWarehouse &&
+    !priceById.get(deal.purchasePriceId),
+  );
+  const [
+    contracts,
+    currenciesRows,
+    vatRows,
+    nomenclatureRows,
+    warehousesExtra,
+    mappingRows,
+    rubCurrencyRows,
+  ] =
     await Promise.all([
       contractIds.length ? executor.select().from(counterpartyContracts)
         .where(inArray(counterpartyContracts.id, contractIds)) : [],
@@ -189,10 +201,18 @@ export async function getOneCDealReadiness(
             .where(inArray(counterparty1cMappings.id, mappingIds))
           : [];
       })(),
+      hasWarehousePurchase
+        ? executor.select().from(currencies)
+          .where(and(eq(currencies.code, "RUB"), isNull(currencies.deletedAt)))
+          .limit(1)
+        : [],
     ]);
 
   const contractById = new Map((contracts as any[]).map((row) => [row.id, row]));
-  const currencyById = new Map((currenciesRows as any[]).map((row) => [row.id, row]));
+  const currencyById = new Map([
+    ...(currenciesRows as any[]).map((row) => [row.id, row] as const),
+    ...(rubCurrencyRows as any[]).map((row) => [row.id, row] as const),
+  ]);
   const vatById = new Map((vatRows as any[]).map((row) => [row.id, row]));
   const nomenclatureById = new Map((nomenclatureRows as any[]).map((row) => [row.id, row]));
   const warehouseByIdExtended = new Map([
@@ -216,22 +236,9 @@ export async function getOneCDealReadiness(
     };
     const supplier = supplierById.get(deal.supplierId);
     const buyer = buyerById.get(deal.buyerId);
-    const supplierId1c = supplier?.deletedAt ? null : id1cForParty(supplier, "supplier", mappingById);
-    const buyerId1c = buyer?.deletedAt ? null : id1cForParty(buyer, "customer", mappingById);
-    addMissing("Поставщик", supplierId1c);
-    addMissing("Покупатель", buyerId1c);
-
     const purchasePrice = priceById.get(deal.purchasePriceId);
     const salePrice = priceById.get(deal.salePriceId);
-    const supplierContract = purchasePrice?.contractId
-      ? contractById.get(purchasePrice.contractId) : undefined;
-    const buyerContract = salePrice?.contractId
-      ? contractById.get(salePrice.contractId) : undefined;
-    const supplierContractId1c = supplierContract?.deletedAt ? null : supplierContract?.id1c ?? null;
-    const buyerContractId1c = buyerContract?.deletedAt ? null : buyerContract?.id1c ?? null;
-    addMissing("Договор поставки", supplierContractId1c);
-    addMissing("Договор покупателя", buyerContractId1c);
-
+    const warehousePurchase = Boolean(supplier?.isWarehouse && !purchasePrice);
     const supplierWarehouseId = supplier?.isWarehouse
       ? supplier.warehouseId ?? deal.warehouseId ?? null
       : null;
@@ -242,6 +249,22 @@ export async function getOneCDealReadiness(
       supplier?.isWarehouse &&
       ["stationary_warehouse", "custodian_warehouse"].includes(supplierWarehouse?.warehouseType),
     );
+    const supplierId1c = warehousePurchase || supplier?.deletedAt
+      ? null
+      : id1cForParty(supplier, "supplier", mappingById);
+    const buyerId1c = buyer?.deletedAt ? null : id1cForParty(buyer, "customer", mappingById);
+    if (!warehousePurchase) addMissing("Поставщик", supplierId1c);
+    addMissing("Покупатель", buyerId1c);
+
+    const supplierContract = purchasePrice?.contractId
+      ? contractById.get(purchasePrice.contractId) : undefined;
+    const buyerContract = salePrice?.contractId
+      ? contractById.get(salePrice.contractId) : undefined;
+    const supplierContractId1c = supplierContract?.deletedAt ? null : supplierContract?.id1c ?? null;
+    const buyerContractId1c = buyerContract?.deletedAt ? null : buyerContract?.id1c ?? null;
+    if (!warehousePurchase) addMissing("Договор поставки", supplierContractId1c);
+    addMissing("Договор покупателя", buyerContractId1c);
+
     const warehouseId1c = warehouseNeedsId && !supplierWarehouse?.deletedAt
       ? supplierWarehouse?.id1c ?? null
       : null;
@@ -257,8 +280,9 @@ export async function getOneCDealReadiness(
     addMissing("Номенклатура", nomenclatureId1c);
     addMissing("Тип номенклатуры", nomenclatureTypeId1c);
 
-    const purchaseVatId = deal.purchaseVatRateId ?? purchasePrice?.vatRateId ??
-      (supplierWarehouseId ? warehouseByIdExtended.get(supplierWarehouseId)?.vatRateId : null);
+    const purchaseVatId = warehousePurchase
+      ? (supplierWarehouse?.vatRateAssigned ? supplierWarehouse.vatRateId : null)
+      : deal.purchaseVatRateId ?? purchasePrice?.vatRateId;
     const saleVatId = deal.saleVatRateId ?? salePrice?.vatRateId;
     const purchaseVat = purchaseVatId ? vatById.get(purchaseVatId) : undefined;
     const saleVat = saleVatId ? vatById.get(saleVatId) : undefined;
@@ -267,8 +291,11 @@ export async function getOneCDealReadiness(
     addMissing("Ставка НДС (покупка)", purchaseVatRateId1c);
     addMissing("Ставка НДС (продажа)", saleVatRateId1c);
 
-    const purchaseCurrency = purchasePrice?.currencyId
-      ? currencyById.get(purchasePrice.currencyId) : undefined;
+    const purchaseCurrencyId = warehousePurchase
+      ? (rubCurrencyRows as any[])[0]?.id
+      : purchasePrice?.currencyId;
+    const purchaseCurrency = purchaseCurrencyId
+      ? currencyById.get(purchaseCurrencyId) : undefined;
     const saleCurrency = salePrice?.currencyId
       ? currencyById.get(salePrice.currencyId) : undefined;
     const purchaseCurrencyId1c = purchaseCurrency?.deletedAt ? null : purchaseCurrency?.id1c ?? null;

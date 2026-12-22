@@ -48,6 +48,13 @@ function linkedRecordGuard(kind: "warehouse" | "equipment") {
       if (Object.prototype.hasOwnProperty.call(body, "id1c") && !admin) {
         return res.status(403).json({ message: "Связать запись с ID 1С может только администратор" });
       }
+      if (
+        kind === "warehouse" &&
+        Object.prototype.hasOwnProperty.call(body, "vatRateId") &&
+        !admin
+      ) {
+        return res.status(403).json({ message: "Закрепить ставку НДС за складом может только администратор" });
+      }
 
       if (body.id1c) {
         if (typeof body.id1c !== "string" ||

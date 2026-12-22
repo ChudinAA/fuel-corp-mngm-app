@@ -309,6 +309,7 @@ export const insertWarehouseSchema = z.object({
   responsiblePersonName: z.string().nullable().optional(),
   responsiblePersonPosition: z.string().nullable().optional(),
   supplier1cConflictId: z.string().uuid().nullable().optional(),
+  vatRateId: z.string().uuid().nullable().optional(),
   supplierId: z.string().uuid().optional().nullable(),
   currentBalanceTonnes: z.string().optional(),
   averageCostPerTonne: z.string().optional().nullable(),

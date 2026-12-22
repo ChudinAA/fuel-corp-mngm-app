@@ -562,11 +562,6 @@ export function RefuelingPricingSection({
           value={warehouseStatus.message}
           status={warehouseStatus.status}
         />
-        <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground">
-          <span>НДС покупки{purchaseVatRate != null ? ` (${purchaseVatRate}%)` : " со склада"}: <strong className="text-foreground">{purchaseVatAmount != null ? formatCurrency(purchaseVatAmount) : "—"}</strong></span>
-          <span>НДС продажи{saleVatRate != null ? ` (${saleVatRate}%)` : ""}: <strong className="text-foreground">{saleVatAmount != null ? formatCurrency(saleVatAmount) : "—"}</strong></span>
-        </div>
-
         <CalculatedField
           label="Доступн. об-м Поставщика"
           value={
@@ -594,6 +589,16 @@ export function RefuelingPricingSection({
                 : undefined
           }
         />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="text-xs text-muted-foreground">
+          НДС покупки{purchaseVatRate != null ? ` (${purchaseVatRate}%)` : " со склада"}:{" "}
+          <span className="font-medium text-foreground">{purchaseVatAmount != null ? formatCurrency(purchaseVatAmount) : "—"}</span>
+        </div>
+        <div className="text-xs text-muted-foreground">
+          НДС продажи{saleVatRate != null ? ` (${saleVatRate}%)` : ""}:{" "}
+          <span className="font-medium text-foreground">{saleVatAmount != null ? formatCurrency(saleVatAmount) : "—"}</span>
+        </div>
       </div>
 
       <AddPriceDialog

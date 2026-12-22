@@ -71,6 +71,10 @@ export function AddWarehouseDialog({
     queryKey: ["/api/suppliers"],
     enabled: open,
   });
+  const { data: vatRates = [] } = useQuery<Array<{ id: string; name: string; rate: string }>>({
+    queryKey: ["/api/vat-rates"],
+    enabled: open && isAdmin,
+  });
 
   const allBases = (bases?.map((b) => ({ id: b.id, name: b.name, baseType: b.baseType })) || [])
     .sort((a: any, b: any) => a.name.localeCompare(b.name));
@@ -87,6 +91,7 @@ export function AddWarehouseDialog({
       webName: "",
       id1c: "",
       warehouseType: "",
+      vatRateId: "",
       responsiblePersonName: "",
       responsiblePersonPosition: "",
       bases: [{ baseId: "" }],
@@ -130,6 +135,7 @@ export function AddWarehouseDialog({
         webName: warehouseToEdit.webName || warehouseToEdit.name,
         id1c: warehouseToEdit.id1c || "",
         warehouseType: warehouseToEdit.warehouseType || "",
+        vatRateId: warehouseToEdit.vatRateId || "",
         responsiblePersonName: warehouseToEdit.responsiblePersonName || "",
         responsiblePersonPosition: warehouseToEdit.responsiblePersonPosition || "",
         bases: basesList,
@@ -153,6 +159,7 @@ export function AddWarehouseDialog({
         webName: "",
         id1c: "",
         warehouseType: "",
+        vatRateId: "",
         responsiblePersonName: "",
         responsiblePersonPosition: "",
         bases: [{ baseId: "" }],
@@ -215,6 +222,7 @@ export function AddWarehouseDialog({
         name: isEditing ? warehouseToEdit?.name : data.webName,
         webName: data.webName.trim(),
         warehouseType: data.warehouseType || null,
+        ...(isEditing ? { vatRateId: data.vatRateId || null } : {}),
         responsiblePersonName: data.warehouseType === WAREHOUSE_1C_TYPE.STATIONARY
           ? data.responsiblePersonName?.trim() || null
           : null,
@@ -407,6 +415,56 @@ export function AddWarehouseDialog({
                         {...field}
                       />
                     </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
+            {isEditing && isAdmin && (
+              <FormField
+                control={form.control}
+                name="vatRateId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Ставка НДС склада</FormLabel>
+                    <Select
+                      value={field.value || (warehouseToEdit?.vatRateAssigned ? "__no_vat__" : "__unassigned__")}
+                      onValueChange={(value) => field.onChange(value === "__unassigned__" ? "" : value)}
+                      disabled={!!warehouseToEdit?.vatRateAssigned}
+                    >
+                      <FormControl>
+                        <SelectTrigger data-testid="select-warehouse-vat-rate">
+                          <SelectValue placeholder="Ставка не закреплена" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {warehouseToEdit?.vatRateAssigned ? (
+                          warehouseToEdit.vatRateId ? (
+                            vatRates.some((rate) => rate.id === warehouseToEdit.vatRateId)
+                              ? null
+                              : (
+                                <SelectItem value={warehouseToEdit.vatRateId}>
+                                  Ставка НДС: {warehouseToEdit.vatRate}%
+                                </SelectItem>
+                              )
+                          ) : (
+                            <SelectItem value="__no_vat__">Без НДС</SelectItem>
+                          )
+                        ) : (
+                          <SelectItem value="__unassigned__">Ставка НДС не закреплена</SelectItem>
+                        )}
+                        {vatRates.map((rate) => (
+                          <SelectItem key={rate.id} value={rate.id}>
+                            {rate.name} ({rate.rate}%)
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {warehouseToEdit?.vatRateAssigned && (
+                      <p className="text-xs text-muted-foreground">
+                        Закреплённую ставку нельзя изменить, чтобы не смешивать НДС в остатках склада.
+                      </p>
+                    )}
                     <FormMessage />
                   </FormItem>
                 )}

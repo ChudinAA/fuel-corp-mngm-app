@@ -520,12 +520,20 @@ after(async () => {
   try {
     if (oneCFixture) {
       await pool.query("DELETE FROM opt WHERE id = $1", [oneCFixture.deal]);
+      await pool.query("DELETE FROM aircraft_refueling WHERE id = $1", [oneCFixture.warehouseDeal]);
+      await pool.query("DELETE FROM suppliers WHERE id = $1", [oneCFixture.warehouseSupplier]);
+      await pool.query("DELETE FROM warehouses WHERE id = $1", [oneCFixture.warehouseId]);
       await pool.query("DELETE FROM prices WHERE id = ANY($1::uuid[])", [[oneCFixture.purchasePrice, oneCFixture.salePrice]]);
       await pool.query("DELETE FROM counterparty_contracts WHERE id = ANY($1::uuid[])", [[oneCFixture.supplierContract, oneCFixture.buyerContract]]);
       await pool.query("DELETE FROM nomenclature WHERE id = $1", [oneCFixture.nomenclature]);
       await pool.query("DELETE FROM nomenclature_types WHERE id = $1", [oneCFixture.nomenclatureType]);
       await pool.query("DELETE FROM vat_rates WHERE id = ANY($1::uuid[])", [[oneCFixture.purchaseVat, oneCFixture.saleVat]]);
       await pool.query("DELETE FROM currencies WHERE id = $1", [oneCFixture.currency]);
+      if (oneCFixture.createdRubCurrency) {
+        await pool.query("DELETE FROM currencies WHERE id = $1", [oneCFixture.rubCurrency]);
+      } else if (oneCFixture.rubCurrencyOriginalId1c === null && oneCFixture.rubCurrency) {
+        await pool.query("UPDATE currencies SET id_1c = NULL WHERE id = $1", [oneCFixture.rubCurrency]);
+      }
       await pool.query("DELETE FROM suppliers WHERE id = $1", [oneCFixture.supplier]);
       await pool.query("DELETE FROM customers WHERE id = $1", [oneCFixture.buyer]);
     }
@@ -3339,6 +3347,14 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     purchaseVatId1c: randomUUID(),
     saleVat: randomUUID(),
     saleVatId1c: randomUUID(),
+    warehouseDeal: randomUUID(),
+    warehouseSupplier: randomUUID(),
+    warehouseId: randomUUID(),
+    warehouseId1c: randomUUID(),
+    rubCurrency: null,
+    rubCurrencyId1c: null,
+    rubCurrencyOriginalId1c: null,
+    createdRubCurrency: false,
   };
   await pool.query(
     "INSERT INTO suppliers (id, id_1c, name, is_foreign) VALUES ($1, $2, $3, false)",
@@ -3380,6 +3396,40 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
       oneCFixture.purchaseVat, oneCFixture.purchaseVatId1c, `1C export purchase VAT ${suffix}`,
       oneCFixture.saleVat, oneCFixture.saleVatId1c, `1C export sale VAT ${suffix}`,
     ],
+  );
+  const rubCurrencyResult = await pool.query(
+    "SELECT id, id_1c FROM currencies WHERE code = 'RUB' AND deleted_at IS NULL LIMIT 1",
+  );
+  if (rubCurrencyResult.rows[0]) {
+    oneCFixture.rubCurrency = rubCurrencyResult.rows[0].id;
+    oneCFixture.rubCurrencyOriginalId1c = rubCurrencyResult.rows[0].id_1c;
+    oneCFixture.rubCurrencyId1c = rubCurrencyResult.rows[0].id_1c || randomUUID();
+    if (!rubCurrencyResult.rows[0].id_1c) {
+      await pool.query("UPDATE currencies SET id_1c = $1 WHERE id = $2", [
+        oneCFixture.rubCurrencyId1c,
+        oneCFixture.rubCurrency,
+      ]);
+    }
+  } else {
+    oneCFixture.rubCurrency = randomUUID();
+    oneCFixture.rubCurrencyId1c = randomUUID();
+    oneCFixture.createdRubCurrency = true;
+    await pool.query(
+      "INSERT INTO currencies (id, id_1c, code, name) VALUES ($1, $2, 'RUB', 'Russian ruble')",
+      [oneCFixture.rubCurrency, oneCFixture.rubCurrencyId1c],
+    );
+  }
+  await pool.query(
+    `INSERT INTO warehouses
+       (id, id_1c, name, web_name, warehouse_type, equipment_type,
+        current_balance_tonnes, pvkj_balance_tonnes, vat_rate_id, vat_rate, vat_rate_assigned)
+     VALUES ($1, $2, $3, $3, 'stationary_warehouse', 'lik', 100, 0, $4, 20, true)`,
+    [oneCFixture.warehouseId, oneCFixture.warehouseId1c, `1C export warehouse ${suffix}`, oneCFixture.purchaseVat],
+  );
+  await pool.query(
+    `INSERT INTO suppliers (id, name, is_foreign, is_warehouse, warehouse_id)
+     VALUES ($1, $2, false, true, $3)`,
+    [oneCFixture.warehouseSupplier, `1C export warehouse supplier ${suffix}`, oneCFixture.warehouseId],
   );
   await pool.query(
     `INSERT INTO prices
@@ -3499,13 +3549,53 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
   const blockedDelete = await fetchJson(`/api/opt/${oneCFixture.deal}`, { method: "DELETE" });
   assert.equal(blockedDelete.response.status, 409, JSON.stringify(blockedDelete.data));
 
+  await pool.query(
+    `INSERT INTO aircraft_refueling
+       (id, refueling_date, product_type, nomenclature_id, nomenclature_unit_code, nomenclature_quantity,
+        supplier_id, buyer_id, warehouse_id, equipment_type, quantity_tonnes,
+        purchase_price_per_tonne, purchase_vat_rate_id, purchase_vat_rate, purchase_vat_amount, purchase_amount,
+        sale_price_per_tonne, sale_price_id, sale_vat_rate_id, sale_vat_rate, sale_vat_amount, sale_amount,
+        is_draft, is_approx_volume, is_planned_deal)
+     VALUES ($1, CURRENT_TIMESTAMP, 'kerosene', $2, 'TNE', 2, $3, $4, $5, 'lik', 2,
+        100, NULL, 20, 40, 240, 150, $6, $7, 20, 60, 360, false, false, false)`,
+    [
+      oneCFixture.warehouseDeal,
+      oneCFixture.nomenclature,
+      oneCFixture.warehouseSupplier,
+      oneCFixture.buyer,
+      oneCFixture.warehouseId,
+      oneCFixture.salePrice,
+      oneCFixture.saleVat,
+    ],
+  );
+  const warehouseDeals = await fetchJson(`${apiRoot}/deals?operation_key=lik_refueling&limit=500`, {
+    token: firstKey,
+    cookie: null,
+  });
+  assert.equal(warehouseDeals.response.status, 200, JSON.stringify(warehouseDeals.data));
+  const exportedWarehouseDeal = warehouseDeals.data.items.find((item) => item.id_web === oneCFixture.warehouseDeal);
+  assert.ok(exportedWarehouseDeal, "warehouse-funded refueling exports without supplier or purchase-contract IDs");
+  assert.equal(exportedWarehouseDeal.supplier_id_1c, null);
+  assert.equal(exportedWarehouseDeal.supplier_contract_id_1c, null);
+  assert.equal(exportedWarehouseDeal.warehouse_id_1c, oneCFixture.warehouseId1c);
+  assert.equal(exportedWarehouseDeal.purchase_vat_rate_id_1c, oneCFixture.purchaseVatId1c);
+  assert.equal(exportedWarehouseDeal.purchase_currency_id_1c, oneCFixture.rubCurrencyId1c);
+
   await pool.query("DELETE FROM opt WHERE id = $1", [oneCFixture.deal]);
+  await pool.query("DELETE FROM aircraft_refueling WHERE id = $1", [oneCFixture.warehouseDeal]);
+  await pool.query("DELETE FROM suppliers WHERE id = $1", [oneCFixture.warehouseSupplier]);
+  await pool.query("DELETE FROM warehouses WHERE id = $1", [oneCFixture.warehouseId]);
   await pool.query("DELETE FROM prices WHERE id = ANY($1::uuid[])", [[oneCFixture.purchasePrice, oneCFixture.salePrice]]);
   await pool.query("DELETE FROM counterparty_contracts WHERE id = ANY($1::uuid[])", [[oneCFixture.supplierContract, oneCFixture.buyerContract]]);
   await pool.query("DELETE FROM nomenclature WHERE id = $1", [oneCFixture.nomenclature]);
   await pool.query("DELETE FROM nomenclature_types WHERE id = $1", [oneCFixture.nomenclatureType]);
   await pool.query("DELETE FROM vat_rates WHERE id = ANY($1::uuid[])", [[oneCFixture.purchaseVat, oneCFixture.saleVat]]);
   await pool.query("DELETE FROM currencies WHERE id = $1", [oneCFixture.currency]);
+  if (oneCFixture.createdRubCurrency) {
+    await pool.query("DELETE FROM currencies WHERE id = $1", [oneCFixture.rubCurrency]);
+  } else if (oneCFixture.rubCurrencyOriginalId1c === null && oneCFixture.rubCurrency) {
+    await pool.query("UPDATE currencies SET id_1c = NULL WHERE id = $1", [oneCFixture.rubCurrency]);
+  }
 
   const rotated = await fetchJson("/api/admin/integrations/1c/api-key", { method: "POST", body: {} });
   assert.equal(rotated.response.status, 201);

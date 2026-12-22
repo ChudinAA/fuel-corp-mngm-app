@@ -80,11 +80,17 @@ export function PriceFormFields({
   const isLimitEnabled = contractLimitEnabled !== false;
   const { data: contractList = [] } = useQuery<any[]>({ queryKey: ["/api/contracts"] });
   const { data: nomenclatureList = [], isSuccess: nomenclatureLoaded } = useQuery<any[]>({ queryKey: ["/api/nomenclature"] });
-  const contractsForParty = contractList.filter((item) =>
+  const partyContracts = contractList.filter((item) =>
     counterpartyRole === COUNTERPARTY_ROLE.SUPPLIER
       ? item.supplierId === counterpartyId || item.counterpartyGroupMemberIds?.includes(counterpartyId)
       : item.buyerId === counterpartyId || item.counterpartyGroupMemberIds?.includes(counterpartyId),
   );
+  const savedContract = selectedContractId
+    ? contractList.find((item) => item.id === selectedContractId)
+    : undefined;
+  const contractsForParty = savedContract && !partyContracts.some((item) => item.id === savedContract.id)
+    ? [...partyContracts, savedContract]
+    : partyContracts;
   const selectedContract = contractsForParty.find((item) => item.id === selectedContractId);
   const missingContractDetails = selectedContract
     ? getMissingPriceContractDetails(selectedContract)
