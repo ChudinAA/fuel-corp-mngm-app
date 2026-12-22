@@ -286,6 +286,7 @@ export function registerWarehousesOperationsRoutes(app: Express) {
           ...parsedWarehouse.data,
           updatedById: req.session.userId,
         };
+        let requireVatRateUnassigned = false;
 
         if (updateData.storageCost === "") updateData.storageCost = null;
         if (Object.prototype.hasOwnProperty.call(warehouseData, "vatRateId")) {
@@ -319,6 +320,7 @@ export function registerWarehousesOperationsRoutes(app: Express) {
             updateData.vatRateId = selectedVatRate.id;
             updateData.vatRate = selectedVatRate.rate;
             updateData.vatRateAssigned = true;
+            requireVatRateUnassigned = true;
           } else {
             delete updateData.vatRateId;
           }
@@ -390,7 +392,9 @@ export function registerWarehousesOperationsRoutes(app: Express) {
           updateData.supplier1cConflictId = null;
         }
 
-        const item = await storage.warehouses.updateWarehouse(id, updateData);
+        const item = await storage.warehouses.updateWarehouse(id, updateData, {
+          requireVatRateUnassigned,
+        });
         if (!item) {
           return res.status(404).json({ message: "Склад не найден" });
         }
@@ -400,6 +404,11 @@ export function registerWarehousesOperationsRoutes(app: Express) {
         SSEService.notifyEntityChanged("warehouses-crud", SSEService.extractClientId(req.headers["x-client-id"]));
         res.json(item);
       } catch (error) {
+        if (error instanceof Error && error.message === "WAREHOUSE_VAT_RATE_ALREADY_ASSIGNED") {
+          return res.status(409).json({
+            message: "За время редактирования ставка НДС склада была закреплена. Обновите данные и повторите попытку",
+          });
+        }
         console.error("Warehouse update error:", error);
         res.status(500).json({ message: "Ошибка обновления склада" });
       }

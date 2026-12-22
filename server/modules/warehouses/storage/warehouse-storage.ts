@@ -156,7 +156,13 @@ export class WarehouseStorage {
 
   async updateWarehouse(
     id: string,
-    data: Partial<InsertWarehouse> & { baseIds?: string[]; services?: Array<{ serviceName?: string | null; serviceType: string; serviceValue: string }> },
+    data: Partial<InsertWarehouse> & {
+      vatRate?: string | null;
+      vatRateAssigned?: boolean;
+      baseIds?: string[];
+      services?: Array<{ serviceName?: string | null; serviceType: string; serviceValue: string }>;
+    },
+    options: { requireVatRateUnassigned?: boolean } = {},
   ): Promise<Warehouse | undefined> {
     const { baseIds, services, ...warehouseData } = data;
 
@@ -167,10 +173,17 @@ export class WarehouseStorage {
           ...warehouseData,
           updatedAt: sql`NOW()`,
         })
-        .where(eq(warehouses.id, id))
+        .where(options.requireVatRateUnassigned
+          ? and(eq(warehouses.id, id), eq(warehouses.vatRateAssigned, false))
+          : eq(warehouses.id, id))
         .returning();
 
-      if (!updated) return undefined;
+      if (!updated) {
+        if (options.requireVatRateUnassigned) {
+          throw new Error("WAREHOUSE_VAT_RATE_ALREADY_ASSIGNED");
+        }
+        return undefined;
+      }
 
       if (baseIds !== undefined) {
         await tx

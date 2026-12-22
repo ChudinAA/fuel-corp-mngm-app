@@ -170,7 +170,8 @@ export async function getOneCDealReadiness(
 
   const hasWarehousePurchase = deals.some((deal) =>
     supplierById.get(deal.supplierId)?.isWarehouse &&
-    !priceById.get(deal.purchasePriceId),
+    !priceById.get(deal.purchasePriceId) &&
+    (supplierById.get(deal.supplierId)?.warehouseId || deal.warehouseId),
   );
   const [
     contracts,
@@ -238,7 +239,6 @@ export async function getOneCDealReadiness(
     const buyer = buyerById.get(deal.buyerId);
     const purchasePrice = priceById.get(deal.purchasePriceId);
     const salePrice = priceById.get(deal.salePriceId);
-    const warehousePurchase = Boolean(supplier?.isWarehouse && !purchasePrice);
     const supplierWarehouseId = supplier?.isWarehouse
       ? supplier.warehouseId ?? deal.warehouseId ?? null
       : null;
@@ -248,6 +248,9 @@ export async function getOneCDealReadiness(
     const warehouseNeedsId = Boolean(
       supplier?.isWarehouse &&
       ["stationary_warehouse", "custodian_warehouse"].includes(supplierWarehouse?.warehouseType),
+    );
+    const warehousePurchase = Boolean(
+      supplier?.isWarehouse && !purchasePrice && supplierWarehouseId && warehouseNeedsId,
     );
     const supplierId1c = warehousePurchase || supplier?.deletedAt
       ? null

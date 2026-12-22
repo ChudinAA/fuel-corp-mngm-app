@@ -11,7 +11,8 @@ export interface IWarehouseStorage {
   createWarehouse(data: InsertWarehouse): Promise<Warehouse>;
   updateWarehouse(
     id: string,
-    data: Partial<InsertWarehouse>
+    data: Partial<InsertWarehouse> & { vatRate?: string | null; vatRateAssigned?: boolean },
+    options?: { requireVatRateUnassigned?: boolean },
   ): Promise<Warehouse | undefined>;
   deleteWarehouse(id: string): Promise<boolean>;
   getWarehouseTransactions(warehouseId: string): Promise<any[]>;
