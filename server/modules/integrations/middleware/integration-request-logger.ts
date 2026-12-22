@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { db } from "../../../db";
 import { integrationRequestLogs } from "../entities/integration";
+import { SSEService } from "../../../services/sse-service";
 
 declare global {
   namespace Express {
@@ -99,6 +100,8 @@ export function integrationRequestLogger(req: Request, res: Response, next: Next
       responseContentType: String(res.getHeader("content-type") ?? "").slice(0, 200) || null,
       responseContentLength: numericHeader(String(res.getHeader("content-length") ?? "")),
       responseSummary: summary,
+    }).then(() => {
+      SSEService.notifyEntityChanged("integration-request-logs");
     }).catch((error) => {
       console.error("[1C integration] Failed to write request log:", error?.message ?? error);
     });

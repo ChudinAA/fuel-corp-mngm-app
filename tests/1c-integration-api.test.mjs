@@ -3502,6 +3502,19 @@ test("1C API authenticates and syncs counterparties, contracts and catalogs with
     },
   });
   assert.equal(markedExported.response.status, 200, JSON.stringify(markedExported.data));
+  const exportedStatusChange = await pool.query(
+    `SELECT entity_type, entity_id, id_1c, operation, outcome, incoming_data
+     FROM integration_change_logs WHERE request_id = $1`,
+    [markedExported.requestId],
+  );
+  assert.equal(exportedStatusChange.rows.length, 1, "successful deal status POST is listed as a recent change");
+  assert.equal(exportedStatusChange.rows[0].entity_type, "deals");
+  assert.equal(exportedStatusChange.rows[0].entity_id, oneCFixture.deal);
+  assert.equal(exportedStatusChange.rows[0].id_1c, oneCFixture.deal, "deal change uses the web deal ID, not an external 1C ID");
+  assert.equal(exportedStatusChange.rows[0].operation, "status_update");
+  assert.equal(exportedStatusChange.rows[0].outcome, "exported");
+  assert.equal(exportedStatusChange.rows[0].incoming_data.operation_key, "opt");
+  assert.equal(exportedStatusChange.rows[0].incoming_data.document_1c.number, `1C-DOC-${suffix}`);
   const hiddenExportedDeal = await fetchJson(`${apiRoot}/deals?operation_key=opt`, { token: firstKey, cookie: null });
   assert.ok(!hiddenExportedDeal.data.items.some((item) => item.id_web === oneCFixture.deal));
 

@@ -704,6 +704,30 @@ export function registerIntegrationRoutes(app: Express) {
       const entityType = kind === "opt" ? "opt"
         : kind === "abroad" ? "refueling-abroad"
           : "refueling";
+      const statusChange = {
+        operation_key: kind,
+        id_web: deal.id,
+        status: deal.integration1cStatus,
+        version: deal.integration1cVersion,
+        document_1c: deal.document1cNumber
+          ? { number: deal.document1cNumber, date: deal.document1cDate }
+          : null,
+      };
+      try {
+        await db.insert(integrationChangeLogs).values({
+          requestId: req.integrationRequestId ?? randomUUID(),
+          entityType: "deals",
+          entityId: deal.id,
+          external1cId: deal.id,
+          operation: "status_update",
+          outcome: deal.integration1cStatus ?? parsed.data.status,
+          incomingData: statusChange,
+          newData: statusChange,
+        });
+        SSEService.notifyEntityChanged("integration-change-logs");
+      } catch (logError) {
+        console.error("[1C integration] Failed to write deal status change log:", (logError as Error)?.message);
+      }
       SSEService.notifyEntityChanged(
         entityType,
         SSEService.extractClientId(req.headers["x-client-id"]),

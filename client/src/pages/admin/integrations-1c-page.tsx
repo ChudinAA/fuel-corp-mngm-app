@@ -47,8 +47,10 @@ const typeNames: Record<string, string> = {
   nomenclature: "Номенклатура",
   nomenclature_types: "Вид номенклатуры",
   units_of_measure: "Единица измерения",
+  vat_rates: "Ставка НДС",
   warehouses: "Склад",
   equipment: "Средство заправки",
+  deals: "Сделка",
 };
 
 const typePluralNames: Record<string, string> = {
@@ -61,8 +63,10 @@ const typePluralNames: Record<string, string> = {
   units_of_measure: "Единицы измерения",
   currencies: "Валюты",
   exchange_rates: "Курсы валют",
+  vat_rates: "Ставки НДС",
   warehouses: "Склады",
   equipment: "Средства заправки",
+  deals: "Сделки",
 };
 
 const outcomeNames: Record<string, string> = {
@@ -72,6 +76,12 @@ const outcomeNames: Record<string, string> = {
   skipped: "Пропущено",
   error: "Ошибка",
   conflict: "Конфликт",
+  exported: "Выгружено в 1С",
+  posted: "Проведено в 1С",
+};
+
+const operationNames: Record<string, string> = {
+  status_update: "Изменение статуса",
 };
 
 async function checkResponse(response: Response) {
@@ -799,7 +809,7 @@ export default function Integration1CPage() {
               Последние изменения
               <Badge variant={changesPreview?.totalCount ? "secondary" : "outline"}>{changesPreview?.totalCount ?? 0}</Badge>
             </CardTitle>
-            <CardDescription className="mt-1 text-sm">Результаты синхронизации и изменения записей из 1С.</CardDescription>
+            <CardDescription className="mt-1 text-sm">Результаты синхронизации справочников и статусы сделок, полученные из 1С.</CardDescription>
           </div>
           <Button size="sm" variant="outline" disabled={!changesPreview?.totalCount} onClick={() => setChangesDialogOpen(true)}>
             <Eye className="mr-2 h-4 w-4" />Открыть список
@@ -859,11 +869,11 @@ export default function Integration1CPage() {
                     <Badge variant={row.outcome === "error" || row.outcome === "conflict" ? "destructive" : "secondary"}>
                       {outcomeNames[row.outcome] ?? row.outcome}
                     </Badge>
-                    <span className="text-xs text-muted-foreground">{row.operation}</span>
+                    <span className="text-xs text-muted-foreground">{operationNames[row.operation] ?? row.operation}</span>
                     {row.errorCode && <code className="text-xs text-destructive">{row.errorCode}</code>}
                   </div>
                   <p className="break-all text-xs text-muted-foreground">
-                    {new Date(row.createdAt).toLocaleString("ru-RU")} · Id_1c: {row.external1cId ?? "—"}
+                    {new Date(row.createdAt).toLocaleString("ru-RU")} · {row.entityType === "deals" ? "ID сделки" : "Id_1c"}: {row.external1cId ?? "—"}
                   </p>
                   <p className="break-all font-mono text-[11px] text-muted-foreground">Request ID: {row.requestId}</p>
                 </div>
@@ -873,7 +883,7 @@ export default function Integration1CPage() {
                   className="shrink-0"
                   onClick={() => setDetailDialog({
                     title: "Поля изменения",
-                    description: `${typeNames[row.entityType] ?? row.entityType} · ${row.external1cId ?? "без Id_1c"}`,
+                    description: `${typeNames[row.entityType] ?? row.entityType} · ${row.entityType === "deals" ? "ID сделки" : "Id_1c"}: ${row.external1cId ?? "—"}`,
                     data: { incoming: row.incomingData, old: row.oldData, new: row.newData, error: row.errorMessage },
                   })}
                 >

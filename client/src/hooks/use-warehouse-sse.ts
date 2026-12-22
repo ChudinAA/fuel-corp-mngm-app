@@ -102,6 +102,12 @@ const ENTITY_QUERY_KEYS: Record<string, string[][]> = {
     ["/api/refueling"],
     ...dashboardWidgetQueryKeysForEntity("warehouses-crud"),
   ],
+  "integration-change-logs": [
+    ["/api/admin/integrations/1c/changes"],
+  ],
+  "integration-request-logs": [
+    ["/api/admin/integrations/1c/logs"],
+  ],
   "warehouses-equipment-crud": [
     ["/api/warehouses-equipment"],
     ["/api/warehouses/equipment-map"],
