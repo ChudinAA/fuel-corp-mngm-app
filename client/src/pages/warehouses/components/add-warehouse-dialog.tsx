@@ -250,6 +250,7 @@ export function AddWarehouseDialog({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/warehouses"] });
       queryClient.invalidateQueries({ queryKey: ["/api/suppliers"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/refueling"] });
       toast({ 
         title: isEditing ? "Склад обновлен" : "Склад создан", 
         description: isEditing 

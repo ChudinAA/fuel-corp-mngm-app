@@ -98,6 +98,8 @@ const ENTITY_QUERY_KEYS: Record<string, string[][]> = {
   // Warehouse/equipment CRUD (not recalculation — that comes via warehouse_recalculated)
   "warehouses-crud": [
     ["/api/warehouses"],
+    // Refueling readiness depends on the warehouse's assigned VAT rate and 1C ID.
+    ["/api/refueling"],
     ...dashboardWidgetQueryKeysForEntity("warehouses-crud"),
   ],
   "warehouses-equipment-crud": [

@@ -1173,6 +1173,9 @@ test("authenticated refueling and OPT flows reconcile inventory, audit, and retr
   ];
   backdatedDeals.find((deal) => deal.productType === "service").nomenclatureId =
     null;
+  backdatedDeals.forEach((deal) => {
+    deal.id = originalIds.get(deal.productType);
+  });
   const editedOrder = await api(`/api/refueling/order/${anchorId}`, {
     method: "PUT",
     body: { deals: backdatedDeals },

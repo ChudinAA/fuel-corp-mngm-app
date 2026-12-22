@@ -456,8 +456,12 @@ export function registerRefuelingOperationsRoutes(app: Express) {
           }
         }
         const validatedDeals = await Promise.all(deals.map(async (deal) => {
-          const normalized = normalizeRefuelingInput(deal);
-          const existing = existingDeals.find((item) => item.id === deal.id)
+          const dealId = deal.id === undefined
+            ? undefined
+            : z.string().uuid().parse(deal.id);
+          const { id: _dealId, ...dealFields } = deal;
+          const normalized = normalizeRefuelingInput(dealFields);
+          const existing = existingDeals.find((item) => item.id === dealId)
             ?? (deal.productType === "service" ? undefined : existingDeals.find(
               (item) => item.productType === deal.productType,
             ));
@@ -471,7 +475,7 @@ export function registerRefuelingOperationsRoutes(app: Express) {
             nomenclatureQuantity: unitSnapshot.nomenclatureQuantity,
             updatedById: userId,
           });
-          return { ...validated, ...(typeof deal.id === "string" ? { id: deal.id } : {}) };
+          return { ...validated, ...(dealId ? { id: dealId } : {}) };
         }));
         for (const deal of validatedDeals) {
           const existingDeal = existingDeals.find((existing) => existing.id === deal.id)

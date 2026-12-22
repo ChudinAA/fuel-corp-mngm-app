@@ -32,7 +32,7 @@ export function OneCDealStatusBadge({
   if (!status) return null;
 
   const label = {
-    ready: "Готов к выгруз. 1С",
+    ready: "Готов к 1С",
     missing_ids: "Нет ID 1С",
     invalid: "Проверьте данные",
     exported: "Выгружен в 1С",
